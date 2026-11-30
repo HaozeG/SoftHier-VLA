@@ -44,13 +44,15 @@ python3 infra/kernel-runs/reproduce.py run                 # all 51 runs, serial
 ## Kernel source
 
 The hand-written kernels (SummaGEMM, FlatAttention, RMSNorm, LayerNorm, Activation, Eltwise) are in
-`implementation/` of the GVSoC fork [`HaozeG/gvsoc`](https://github.com/HaozeG/gvsoc/tree/gelu-layernorm-kernels/implementation),
-branch `gelu-layernorm-kernels`. This repo pins it as the submodule `third_party/softhier-kernels`, currently at
-`de53537` (the stage-1 kernels: frozen build `aa57690` plus the optional `GEMM_CHECK_ABS_TOL` check).
+`implementation/` of the GVSoC fork [`HaozeG/gvsoc`](https://github.com/HaozeG/gvsoc/tree/upstream-deployment-plan/implementation),
+branch `upstream-deployment-plan`. This repo pins it as the submodule `third_party/softhier-kernels`, currently at
+`3a24d2c` (the stage-1 kernels on branch `gelu-layernorm-kernels`, frozen build `aa57690` plus the optional
+`GEMM_CHECK_ABS_TOL` check at `de53537`, then pipelined Eltwise, per-tensor HBM placement, upstream's reshaped GEMM
+storage and the upstream RoPE kernel).
 
 ```bash
 git submodule update --init third_party/softhier-kernels   # shallow; its own submodules are not needed
-# to use newer kernels: commit them on gelu-layernorm-kernels, push, then
+# to use newer kernels: commit them on upstream-deployment-plan, push, then
 git submodule update --remote third_party/softhier-kernels && git add third_party/softhier-kernels
 ```
 

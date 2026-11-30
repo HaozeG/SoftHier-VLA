@@ -9,6 +9,6 @@
 [submodule "third_party/softhier-kernels"]
 	path = third_party/softhier-kernels
 	url = https://github.com/HaozeG/gvsoc.git
-	branch = gelu-layernorm-kernels
+	branch = upstream-deployment-plan
 	shallow = true
 	ignore = dirty
