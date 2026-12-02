@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from gemm_sweep import HERE, DATA, MESH, model_ns, parse_run
+from gemm_sweep import HERE, DATA, model_ns, parse_run
 import gemm_smallm_sweep as S
 from gemm_upstream import opt
 import attn_sweep as A
@@ -34,6 +34,7 @@ import row_kernels as RK
 sys.path.insert(0, str(HERE.parent / "workload-modeling"))
 from workload_modeling.deploy_plan import Plan, D  # noqa: E402
 from workload_modeling import smolvla_ops  # noqa: E402
+from workload_modeling import region as RG  # noqa: E402
 
 CSV = HERE / "results/plan_runs_h1.csv"
 PAGES = {"W1": (smolvla_ops.PLAN_LOWERING, HERE / "results/plan_pick_h1.csv"),
@@ -118,8 +119,8 @@ def gemm_cands(run, logical):
         if not fs:
             out.append((dict(c, fix="no runnable tile under the reshaped layout"), "unfit"))
         for f in fs:
-            if f["scale_x"] != f["scale_y"] and f["m_iter"] > 1:
-                out.append((f, "skipped_m_iter"))      # SummaGEMM.h:165, as gemm_upstream.py
+            if RG.C6_NONSQUARE_M_ITER.bad(f, RG.FULL):
+                out.append((f, "skipped_m_iter"))      # SummaGEMM.h:165, as gemm_upstream.py (filter C6)
             else:
                 out.append((f, None))
     fb = fallback(logical, [c for c, skip in out if skip is None])

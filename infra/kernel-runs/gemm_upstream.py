@@ -19,6 +19,9 @@ instead, as gemm_sweep.py does. Group spacing is gemm_smallm_sweep.write_cfg's (
 blocks; upstream's spacing of scale_x * n_tile is right only with one N step per group). Non-square groups with
 more than one M step are not run: SummaGEMM.h:165 steps X along M by summa_group_x (status skipped_m_iter).
 A setting identical to a gemm_sweep.py run reuses that run (same run_dir).
+opt(..., region=R) is the same rule with the mesh replaced by the cluster region R (scales capped at Rx, Ry, free
+groups Rx * Ry / (scale_x * scale_y)); the region plan uses it only as a seed (stage1-submesh-mapping.md §3.4).
+Without a region it is the baseline rule on the whole chip, unchanged.
 Raw results: results/gemm_upstream_h1.csv. Run folders: $SHVLA_DATA/stage1-h1/gemm/<shape>/<cand>/.
 """
 import argparse
@@ -26,9 +29,11 @@ import csv
 import subprocess
 from pathlib import Path
 
-from gemm_sweep import HERE, RUNS, SHAPES, MESH, CE, up, pow2_up, parse_run, shape_key, model_ns
+from gemm_sweep import HERE, RUNS, SHAPES, CE, up, pow2_up, parse_run, shape_key, model_ns
 import gemm_smallm_sweep as S
 import gemm_sweep as G
+from gemm_sweep import FULL
+from workload_modeling import region as RG
 
 CSV = HERE / "results/gemm_upstream_h1.csv"
 FIELDS = S.FIELDS
@@ -42,8 +47,11 @@ def _max_divisor(n, cap):
     return next(d for d in range(cap, 0, -1) if n % d == 0)
 
 
-def opt(M, N, K):
-    """soft_hier_je opt() on H1 (rules in the module docstring); returns its settings as candidate dicts."""
+def opt(M, N, K, region=None):
+    """soft_hier_je opt() on H1 (rules in the module docstring); returns its settings as candidate dicts.
+    region (seed use only): the mesh of the rule becomes the region; None = the whole chip (baseline)."""
+    R = region or FULL
+    R.require_supported()
     t = 4 * CE
     mt, nt = min(t, M), min(t, N)
     Mp, Np = up(M, mt), up(N, nt)
@@ -52,8 +60,8 @@ def opt(M, N, K):
         sx = pow2_up(sx); nt = -(-Np // sx); Np = sx * nt
     if not _is_pow2(sy):
         sy = pow2_up(sy); mt = -(-Mp // sy); Mp = sy * mt
-    sy, sx = min(sy, MESH), min(sx, MESH)
-    free = MESH * MESH // (sx * sy)
+    sy, sx = min(sy, R.ry), min(sx, R.rx)
+    free = R.n_clusters // (sx * sy)
     out = []
     g = 1
     while g * 2 <= free and K % (g * 2) == 0:
@@ -122,7 +130,7 @@ def main():
         M, N, K = sh
         for c in opt(M, N, K):
             key = (shape_key(sh), c["cand"])
-            skip = c["scale_x"] != c["scale_y"] and c["m_iter"] > 1
+            skip = RG.C6_NONSQUARE_M_ITER.bad(c, FULL)
             if a.cmd == "plan":
                 print(f"{shape_key(sh):>14} {c['cand']:<30} pad {c['m_size']}x{c['n_size']}x{c['k_size']} "
                       f"active {c['active']:>2} work {c['work_ratio']:<5} est {c['est_ns']:>7}"

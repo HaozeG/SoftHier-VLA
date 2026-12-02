@@ -4,19 +4,25 @@ The stage-1 baseline selects each kernel setting by upstream's rule (stage1-spec
 gives no valid run on H1, the smallest change to it is made and recorded in the returned `fix` field.
 
 attn_opt: implementation/scripts/kernels/auto_config/attn_auto.py opt() (:40-98).
+
+`attn_opt` takes an optional cluster region (workload_modeling.region), used only when it serves as a seed of the
+region plan (docs/designs/stage1-submesh-mapping.md §3.4): the mesh becomes the region. Without one it is the
+baseline rule on the whole chip, unchanged.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .region import FULL, Region
+
 TILE = 128          # 4 * redmule_ce_height (H1: RedMulE 32 high)
-MESH = (8, 8)       # H1 clusters (x, y)
+MESH = (FULL.rx, FULL.ry)   # chip clusters (x, y), from constants.yaml arch (H1: 8 x 8)
 
 
-def _opt_axis(n: int) -> tuple[int, int] | None:
+def _opt_axis(n: int, cap: int = MESH[0]) -> tuple[int, int] | None:
     """attn_auto opt() along one axis, as written: tile = min(128, n), assert n % tile == 0; scale = n / tile,
-    rounded up to a power of two with tile = n / scale (assert n % scale == 0); scale capped at the mesh side.
-    None where one of opt()'s asserts would fail."""
+    rounded up to a power of two with tile = n / scale (assert n % scale == 0); scale capped at the mesh side
+    (`cap`: the region side of that axis when a region is given). None where one of opt()'s asserts would fail."""
     tile = min(TILE, n)
     if n % tile:
         return None
@@ -26,7 +32,7 @@ def _opt_axis(n: int) -> tuple[int, int] | None:
         if n % s:
             return None
         tile = n // s
-    return min(s, MESH[0]), tile
+    return min(s, cap), tile
 
 
 @dataclass(frozen=True)
@@ -41,7 +47,7 @@ class AttnSetting:
     fix: str            # "" or the recorded changes to upstream's rule
 
 
-def attn_opt(hq: int, hkv: int, q: int, kv: int) -> AttnSetting:
+def attn_opt(hq: int, hkv: int, q: int, kv: int, region: Region | None = None) -> AttnSetting:
     """Rows Y = q * hq / hkv (the query heads of one KV head stacked), columns X = kv; block Br = sy * tile_y,
     Bc = sx * tile_x; async only when the batch (1 here) exceeds the free groups, so collective mode.
 
@@ -50,28 +56,35 @@ def attn_opt(hq: int, hkv: int, q: int, kv: int) -> AttnSetting:
       is padded to the smallest value for which opt() runs as written (q per head, so Y stays q_pad * hq / hkv).
     - head coverage: upstream does not check it. With G = 64 / (sx * sy) groups, a KV-head count above G and not
       a multiple of it leaves heads unprocessed (seen: 15x241x241x64 fails the output check), so the larger scale
-      is halved until the heads fit (hkv <= G or hkv % G == 0)."""
+      is halved until the heads fit (hkv <= G or hkv % G == 0).
+
+    region (seed use only): sy capped at the region height Ry (rows axis), sx at its width Rx (KV axis), and
+    G = Rx * Ry / (sx * sy). None = the whole chip (the baseline rule; the padding search then uses the chip's caps,
+    as before)."""
+    cx, cy = (region.rx, region.ry) if region is not None else MESH
+    if region is not None:
+        region.require_supported()
     r = hq // hkv
     fix = []
     qp = q
-    while _opt_axis(qp * r) is None:
+    while _opt_axis(qp * r, cy) is None:
         qp += 1
     kvp = kv
-    while _opt_axis(kvp) is None:
+    while _opt_axis(kvp, cx) is None:
         kvp += 1
     if (qp, kvp) != (q, kv):
         fix.append(f"padded q {q}->{qp}, kv {kv}->{kvp} so opt() runs as written")
-    sy, ty = _opt_axis(qp * r)
-    sx, tx = _opt_axis(kvp)
+    sy, ty = _opt_axis(qp * r, cy)
+    sx, tx = _opt_axis(kvp, cx)
     while True:
-        g = (MESH[0] * MESH[1]) // (sx * sy)
+        g = (cx * cy) // (sx * sy)
         if hkv <= g or hkv % g == 0:
             break
         if sy >= sx:
             sy //= 2
         else:
             sx //= 2
-    if (sx, sy) != _scales(qp * r, kvp):
+    if (sx, sy) != _scales(qp * r, kvp, cx, cy):
         fix.append(f"scale halved to {sx}x{sy} so all {hkv} KV heads are processed")
     # row tile: every run with Br / sy = 96 failed the output check (prefix 15x241x241, expert 15x50x291 and
     # 15x50x241 under the rules above; root cause not known), every pass had a multiple of 64 (64..256). Keep the
@@ -85,6 +98,8 @@ def attn_opt(hq: int, hkv: int, q: int, kv: int) -> AttnSetting:
                 below = [t for t in fits if t <= ty]
                 ty = max(below) if below else min(fits)
                 break
+            if sy == 1:     # not reached on the whole chip; on a small region the rule has no valid row tile
+                raise ValueError(f"attn_opt: no row tile that is a multiple of 64 for {qp * r} rows")
             sy //= 2
             ty = min(ty * 2, (qp * r) // sy)
         fix.append(f"row tile {ty0}->{ty}" + (f", sy {sy0}->{sy}" if sy != sy0 else "")
@@ -95,5 +110,5 @@ def attn_opt(hq: int, hkv: int, q: int, kv: int) -> AttnSetting:
     return AttnSetting(sx=sx, sy=sy, Br=Br, Bc=Bc, q_pad=qp, kv_pad=kvp, async_=0, fix="; ".join(fix))
 
 
-def _scales(y: int, x: int) -> tuple[int, int]:
-    return _opt_axis(x)[0], _opt_axis(y)[0]
+def _scales(y: int, x: int, cx: int = MESH[0], cy: int = MESH[1]) -> tuple[int, int]:
+    return _opt_axis(x, cx)[0], _opt_axis(y, cy)[0]

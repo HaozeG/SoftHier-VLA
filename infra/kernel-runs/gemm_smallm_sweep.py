@@ -21,6 +21,10 @@ Two stages (each run about 20 s; all tiles of all structures would be about 4,00
 tile per group structure (group shape, groups, strategy) with at least 16 active clusters; --mode tiles runs every
 tile of chosen structures. The model (workload_modeling.kernel_model, via gemm_sweep.model_ns) is kept only as a
 column (est_ns), not for selection.
+Region (stage1-submesh-mapping.md, step S4): enumerate_all(), candidates() and write_cfg() take a cluster region
+(default FULL = the whole chip): scale_x up to Rx, scale_y up to Ry, groups * scale_x * scale_y up to Rx * Ry;
+at FULL the same candidates and configs as before. The enumeration is not filtered for kernel legality
+(workload_modeling.region filters C4, C5, C6 are applied by the callers that rank candidates).
 Raw results: results/gemm_smallm_h1.csv. Run folders: $SHVLA_DATA/stage1-h1/gemm/<shape>/<cand>/.
 """
 import argparse
@@ -30,6 +34,7 @@ import subprocess
 from pathlib import Path
 
 from gemm_sweep import HERE, TEMPLATE, RUNS, TILES, L1_BUDGET, WORK_CAP, up, parse_run, shape_key, model_ns
+from gemm_sweep import FULL, apply_region_cfg
 
 CSV = HERE / "results/gemm_smallm_h1.csv"
 ABS_TOL = 0.02
@@ -69,21 +74,22 @@ def make_cand(M, N, K, sy, sx, nt, kt, g, strategy):
     return c
 
 
-def enumerate_all(M, N, K):
+def enumerate_all(M, N, K, region=FULL):
+    region.require_supported()
     out = []
-    for sy in (1, 2):
-        for sx in (1, 2, 4, 8):
+    for sy in (s for s in (1, 2) if s <= region.ry):
+        for sx in (s for s in (1, 2, 4, 8) if s <= region.rx):
             for nt in TILES:
                 for kt in TILES:
                     g = 2
-                    while g * sx * sy <= 64:
+                    while g * sx * sy <= region.n_clusters:
                         for st in ("splitN", "splitK"):
                             # square groups with splitN were swept by gemm_sweep.py (1x1 splitN = its scale 1)
                             if sx == sy and st == "splitN":
                                 continue
                             c = make_cand(M, N, K, sy, sx, nt, kt, g, st)
                             if c:
-                                out.append(c)
+                                out.append(c if region.is_full else dict(c, region=region))
                         g *= 2
     return out
 
@@ -92,10 +98,10 @@ def struct_key(c):
     return (c["scale_x"], c["scale_y"], c["groups"], c["strategy"])
 
 
-def candidates(M, N, K, mode, min_active=16, structs=None):
+def candidates(M, N, K, mode, min_active=16, structs=None, region=FULL):
     """mode 'struct': one tile per group structure (largest k_tile, then n_tile, within 6 % of the least padded work);
-    mode 'tiles': every tile of the given structures."""
-    out = [c for c in enumerate_all(M, N, K) if c["active"] >= min_active]
+    mode 'tiles': every tile of the given structures. min_active is capped at the region's cluster count."""
+    out = [c for c in enumerate_all(M, N, K, region) if c["active"] >= min(min_active, region.n_clusters)]
     if mode == "struct":
         groups = {}
         for c in out:
@@ -109,7 +115,7 @@ def candidates(M, N, K, mode, min_active=16, structs=None):
     return [c for c in out if struct_key(c) in structs]
 
 
-def write_cfg(path, M, N, K, c):
+def write_cfg(path, M, N, K, c, region=FULL):
     s = TEMPLATE.read_text()
     g, sk, sn = c["groups"], c["strategy"] == "splitK", c["strategy"] == "splitN"
     vals = dict(m_size=c["m_size"], n_size=c["n_size"], k_size=c["k_size"], m_tile=c["m_tile"],
@@ -127,7 +133,7 @@ def write_cfg(path, M, N, K, c):
     if sk:
         extra += f"        self.check_abs_tol = {ABS_TOL}\n"
     s = s.replace("        self.dtype", extra + "        self.dtype", 1)
-    path.write_text(s)
+    path.write_text(apply_region_cfg(s, region))
 
 
 def load_csv():

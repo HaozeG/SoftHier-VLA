@@ -82,6 +82,14 @@ repo.
 | `hbm_channel_count.py` | requests per HBM channel from an `hbm_ctrl` trace |
 | `hbm_bytes.py [--force] [--only TEXT]` | kernel HBM bytes per edge of every run folder in the results CSVs, from `run.log`'s DRAMSys counters minus the preload (`preload.h`) and the output-check reads; resumable (skips folders whose `run.log` is unchanged) -> `results/hbm_bytes_h1.csv` (read by the kernel mapping page: BWU, re-read, edge floor) |
 
+Cluster regions (design `docs/designs/stage1-submesh-mapping.md`, step S4): the candidate generators of
+`gemm_sweep.py`, `gemm_smallm_sweep.py`, `gemm_upstream.opt`, `plan_sweep.py` (`square_all`, `gemm_cands`,
+`attn_space`, `attn_cands`, `row_default_cands`) and `upstream_rules.attn_opt` take a region
+`workload_modeling.region.Region(x0, y0, rx, ry)`, default `FULL` (the chip mesh from `constants.yaml`), where they
+give the candidates of before (`tests/test_region.py`). The GEMM legality filters (C4, C5, C6) and their on/off
+switches are in `workload_modeling/region.py`; the region fields of a kernel config come from
+`region.region_cfg_fields` only (nothing at `FULL`).
+
 Recorded values come from `final_h1.csv` (GEMM, row kernels) and `attn_sweep_h1.csv` (FlatAttention), on one
 simulator stamp (patches 0001-0012) and the frozen kernel build (worktree diff kept as
 `~/.cache/softhier-vla/stage1-h1/kernel_build.diff`, hash in each row). The nine M = 50 expert GEMM picks from

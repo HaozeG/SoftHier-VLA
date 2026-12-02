@@ -10,12 +10,16 @@ says which wrong runs the rule explains and whether any checked run contradicts 
 (final_runs.py and the explorer take checked runs only); this list is the to-do for the kernel fixes.
 """
 import csv
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "workload-modeling"))
+from workload_modeling import region as RG  # noqa: E402
+
 RES = HERE / "results"
 OUT = HERE.parents[1] / "docs" / "analysis" / "wrong-output-runs-h1.md"
-MESH = 64
+MESH = RG.FULL.n_clusters   # the splitK rule compares with the whole chip (C4), not the region a run used
 
 
 def rows(name):
@@ -30,7 +34,9 @@ def gemm_info(r, src):
     n_iter = -(-(Np // g) // (sx * nt)) if st == "splitN" else -(-Np // (sx * nt))
     shape = r.get("orig_shape") or r["shape"]
     M, N, _ = (int(x) for x in r["shape"].split("x"))
-    return dict(src=src, shape=shape, cand=r["cand"], strategy=st, group=f"{sx}x{sy}", groups=g, active=g * sx * sy,
+    c = dict(scale_x=sx, scale_y=sy, groups=g, strategy=st, **{k: int(r[k]) for k in (
+        "m_size", "n_size", "k_size", "m_tile", "n_tile", "k_tile")})
+    return dict(c4=RG.C4_SPLITK_FULL_CHIP.bad(c, RG.FULL), c5=RG.C5_SPLITK_N_ITER.bad(c, RG.FULL),src=src, shape=shape, cand=r["cand"], strategy=st, group=f"{sx}x{sy}", groups=g, active=g * sx * sy,
                 n_iter=n_iter, tile=f"{r['m_tile']}x{r['n_tile']}x{r['k_tile']}",
                 pad=f"{r['m_size']}x{r['n_size']}x{r['k_size']}", time=r.get("time_ns") or "",
                 bad=int(r["bad"] or 0), out=M * N, max_ulp=r.get("max_ulp", ""), status=r["status"],
@@ -44,7 +50,8 @@ def main():
         g += [gemm_info(r, src) for r in rows(name) if r["status"] in ("ok", "wrong")]
     wrong = [x for x in g if x["status"] == "wrong"]
     sk = [x for x in g if x["strategy"] == "splitK"]
-    rule = lambda x: x["active"] == MESH and x["n_iter"] <= 2            # noqa: E731  (predicts "correct")
+    # predicts "correct": the region module's C4 and C5 filters, the same definitions the opt functions apply
+    rule = lambda x: not (x["c4"] or x["c5"])                            # noqa: E731
     explained = [x for x in wrong if x["strategy"] == "splitK" and not rule(x)]
     unexplained = [x for x in wrong if x not in explained]
     contra = [x for x in sk if x["status"] == "ok" and not rule(x)]
@@ -85,7 +92,7 @@ def main():
           "| --- | --- | --- | --- | ---: | ---: | ---: | --- | --- | ---: | ---: | --- |"]
     for x in sorted([x for x in wrong if x["strategy"] == "splitK"],
                     key=lambda x: ([int(v) for v in x["shape"].split("x")], x["cand"])):
-        cause = " + ".join(c for c, f in (("active < 64", x["active"] < MESH), ("N_iter >= 3", x["n_iter"] >= 3)) if f) \
+        cause = " + ".join(c for c, f in ((f"active < {MESH}", x["c4"]), ("N_iter >= 3", x["c5"])) if f) \
             or "not explained"
         L.append(f"| `{x['shape']}` | `{x['cand']}` | {x['src']} | {x['group']} | {x['groups']} | {x['active']} | "
                  f"{x['n_iter']} | {x['tile']} | {x['pad']} | {x['bad']:,} / {x['out']:,} | {x['max_ulp']} | {cause} |")
