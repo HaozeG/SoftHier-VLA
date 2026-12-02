@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Inputs of the S5 cost-model fit that live only in run folders, written to committed files (no simulation).
 
-    cost_inputs.py            -> results/tensor_edges_h1.csv, results/trace_dma_h1.json
+    cost_inputs.py            -> results/tensor_edges_h1.csv, results/trace_dma_h1.json, results/region_runs_h1.csv
 
 * results/tensor_edges_h1.csv: per GEMM / FlatAttention run folder named by a results CSV, the HBM edge of every
   preloaded array (preload.h, written by the kernel repo's hbm_layout.py), e.g. `X:west W:south Z_E:west`. The
@@ -16,10 +16,20 @@
   the kinds are inferred from the addresses (multicast window 0x30000000, HBM from 0xc0000000, zero memory
   0x18000000).
 
-Both are read by workload_modeling.cost_fit; the Perfetto traces and run folders stay outside git.
+* results/region_runs_h1.csv: the region runs of plan steps S1 and S3 (kernel branch region-mapping-kernels) and the
+  S2 reruns of the row kernels on the full mesh (region 8x8, src s2, the row-kernel model's full-mesh points),
+  one row per run folder with the setting as built (kernel_cfg.py: padded sizes, tiles, groups, FlatAttention blocks,
+  row-kernel shape and schedule), the region (REGION_RX / REGION_RY), the tensor edges (preload.h), the time and the
+  output check. S3: every passing row of results/region_smoke_h1.csv. S1: the sanity runs `san_*` at origin (0, 0)
+  (`*o44` / `*o24`, other origins, are left out, D6) that are not splitK (the S1 splitK sanity runs were built
+  before the race fix R-C5b, commit c4f8bcc), time and check from the run's .out file. The settings differ from the
+  CSV's setting names in the padding (e.g. 50x768x768 for Nosplit x2y1 on 2x1), so the model reads them from here.
+
+All three are read by workload_modeling.cost_fit; the Perfetto traces and run folders stay outside git.
 """
 import csv
 import json
+import os
 import re
 import statistics
 from math import gcd
@@ -88,6 +98,86 @@ def edges():
     print(f"wrote {EDGES_CSV.relative_to(HERE)} ({len(out)} runs)")
 
 
+REGION_CSV = RES / "region_runs_h1.csv"
+DATA = Path(os.environ.get("SHVLA_DATA", Path.home() / ".cache/softhier-vla")) / "stage1-h1"
+CFG = re.compile(r"^\s*self\.(\w+)\s*=\s*([^#\n]+)", re.M)
+PLACE = re.compile(r"HBM_PLACE = (\{.*\})")
+EXEC = re.compile(r"Execution period is (\d+) ns")
+CHECK = re.compile(r"check: .*bad (\d+)")
+REGION_FIELDS = ["src", "name", "region", "kernel", "type", "time_ns", "bad", "commit", "edges", "m_size", "n_size",
+                 "k_size", "m_tile", "n_tile", "k_tile", "sx", "sy", "groups", "strategy", "hq", "hkv", "q_pad",
+                 "kv_pad", "Br", "Bc", "async", "op", "pipeline", "run_dir"]
+S1_KERNEL = {"gemm": "gemm", "attn": "attn", "norm": "norm"}
+ROW_TYPE = {"norm": "rmsnorm", "lnorm": "layernorm", "acti": "activation", "rope": "rope"}
+
+
+def _cfg(d: Path) -> dict:
+    t = (d / "kernel_cfg.py").read_text()
+    out = {k: v.strip().strip("'\"") for k, v in CFG.findall(t)}
+    return out
+
+
+def _region_row(src, name, kernel, typ, d: Path, t_ns, bad) -> dict:
+    c = _cfg(d)
+    pl = preload(d)
+    row = dict(src=src, name=name, region=f"{c.get('region_rx', 8)}x{c.get('region_ry', 8)}", kernel=kernel, type=typ,
+               time_ns=t_ns, bad=bad, run_dir=str(d),
+               commit=(d / "kernel_repo_commit.txt").read_text().strip()[:7] if (d / "kernel_repo_commit.txt").exists()
+               else "",
+               edges=" ".join(f"{k}:{v[2]}" for k, v in sorted(pl.items())))
+    if kernel == "gemm":
+        st = ("splitK" if c["summa_group_splitk"] == "1" else "splitN" if c["summa_group_splitn"] == "1"
+              else "Nosplit")
+        row.update(m_size=c["m_size"], n_size=c["n_size"], k_size=c["k_size"], m_tile=c["m_tile"],
+                   n_tile=c["n_tile"], k_tile=c["k_tile"], sx=c["summa_scale_x"], sy=c["summa_scale_y"],
+                   groups=c["summa_group_number"], strategy=st)
+    elif kernel == "attn":
+        row.update(hq=c["num_head"], hkv=c["num_head_group"], q_pad=c["q_sequence_length"],
+                   kv_pad=c["kv_sequence_length"], sx=c["flatten_scale_x"], sy=c["flatten_scale_y"],
+                   Br=c["flatten_shape_y"], Bc=c["flatten_shape_x"], **{"async": c["flatten_async"]})
+    else:
+        op = c.get("op") or c.get("algo", "")
+        if kernel == "acti":
+            op += "_gate" * (c.get("gate_enable") == "1") + "_bias" * (c.get("bias_enable") == "1")
+        row.update(m_size=c["m_size"], n_size=c["n_size"], op=op, pipeline=c.get("pipeline", "0"))
+    return row
+
+
+def region_runs():
+    """results/region_runs_h1.csv from the S3 smoke CSV and the S1 sanity run folders (see the module docstring)."""
+    out = []
+    for r in csv.DictReader((RES / "region_smoke_h1.csv").open()):
+        if r["status"] != "ok" or not r["ns"]:
+            continue
+        out.append(_region_row("s3", f"{r['region']}/{r['type']}", r["kernel"], r["type"], Path(r["run_dir"]),
+                               r["ns"], r["bad"]))
+    seen = set()
+    for r in csv.DictReader((RES / "region_regress_h1.csv").open()):
+        k = r["kernel"]
+        if k in ("gemm", "attn") or r["status"] != "ok" or r["run_dir"] in seen:
+            continue
+        seen.add(r["run_dir"])
+        d = Path(r["run_dir"])
+        typ = ROW_TYPE.get(k) or ("elt_pipeline" if r["cand"] == "pipeline" else "elt_default")
+        out.append(_region_row("s2", f"{r['key']}/{r['cand']}", k, typ, d, r["new_ns"], r["bad"]))
+    s1 = DATA / "region-s1"
+    for d in sorted(s1.glob("san*")):
+        if not d.is_dir() or re.search(r"o\d\d", d.name) or "_K_" in d.name:
+            continue
+        o = d.with_suffix(".out").read_text() if d.with_suffix(".out").exists() else ""
+        m, b = EXEC.search(o), CHECK.search(o)
+        if not m or not b:
+            continue
+        kernel = S1_KERNEL[re.match(r"san\d?_(\w+?)_", d.name).group(1)]
+        out.append(_region_row("s1", d.name, kernel, {"norm": "rmsnorm"}.get(kernel, kernel), d, m.group(1),
+                               b.group(1)))
+    with REGION_CSV.open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=REGION_FIELDS)
+        w.writeheader()
+        w.writerows(out)
+    print(f"wrote {REGION_CSV.relative_to(HERE)} ({len(out)} runs)")
+
+
 def trace(d: Path, t0_ns: float, period: int) -> dict:
     pl = preload(d)
     groups = {}
@@ -130,5 +220,10 @@ def traces():
 
 
 if __name__ == "__main__":
-    edges()
-    traces()
+    import sys
+    if "--region" in sys.argv:     # region runs only (the other two files need the pre-region run folders)
+        region_runs()
+    else:
+        edges()
+        traces()
+        region_runs()

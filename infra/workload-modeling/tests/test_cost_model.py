@@ -33,7 +33,11 @@ def test_stored_params_match_fit():
     f = _data()[2]
     for fld in dataclasses.fields(P):
         stored, fitted = getattr(P, fld.name), getattr(f.P, fld.name)
-        if isinstance(stored, dict) or fld.name == "burst":
+        if fld.name == "row":
+            assert stored.keys() == fitted.keys()
+            for t in stored:
+                assert stored[t] == pytest.approx(fitted[t], rel=0.01), t
+        elif isinstance(stored, dict) or fld.name == "burst":
             assert stored == fitted, fld.name
         else:
             assert stored == pytest.approx(fitted, rel=0.01, abs=0.5), fld.name
@@ -86,3 +90,29 @@ def test_acceptance_full_mesh():
     s = F.summary(F.per_group(sw, "new"))
     assert s["groups"] == 21
     assert s["mean_rho"] >= 0.84 and s["within"] >= 17
+
+
+def test_rc5b_term_and_postfix_times():
+    runs, aruns, f = _data()
+    assert len(f.pairs) >= 14 and P.gemm_mnstep_red > 0
+    by = {x["r"]["run_dir"]: x for x in f.runs}
+    for p in f.pairs:            # every rerun pick carries its S2 time
+        assert any(x["t"] == p["new"] and x["t_src"] == "s2" for x in f.runs if x["s"] == p["s"])
+    assert all(x["t"] >= x["t_pre"] for x in by.values() if x["s"][-1] == "splitK")
+    assert all(x["t"] == x["t_pre"] for x in by.values() if x["s"][-1] != "splitK")
+
+
+def test_region_terms_fitted():
+    # kappa changes nothing at FULL or on sides >= 4; the row model reproduces its S3 runs
+    s = (64, 768, 768, 64, 192, 96, 4, 1, 8, "splitK")
+    for R in (FULL, Region(0, 0, 4, 4)):
+        assert CM.gemm_ns(*s, A, P, R)["est_ns"] == CM.gemm_ns(*s, A, dataclasses.replace(P, edge_link_factor=1.0), R)["est_ns"]
+    rr = F.region_runs()
+    for t in CM.ROW_TYPES:
+        xs = [x for x in rr if x["src"] == "s3" and x["type"] == t]
+        assert len(xs) == 15
+        assert statistics.mean(abs(CM.row_ns(t, x["rows"], x["n"], P, x["R"]) / x["t"] - 1) for x in xs) < 0.06
+    assert CM.row_rows("layernorm", 1024, Region(0, 0, 2, 2)) == 256 and CM.row_rows("rmsnorm", 50, FULL) == 1
+    # region model no worse than the stub on the S3 / S1 GEMM and attention runs
+    xs = [x for x in rr if x["kernel"] in ("gemm", "attn") and x["src"] != "s2"]
+    assert F.region_mae(xs, A, P) < F.region_mae(xs, A, dataclasses.replace(P, edge_link_factor=1.0))

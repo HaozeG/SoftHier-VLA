@@ -22,10 +22,19 @@ when sx > 1, output call (Br_s x d x Bc_s), a per-iteration constant; per (head,
 row reduction, O store. Head rounds ceil(hkv / G), G = clusters of the region / (sx * sy). Async mode (two heads in
 flight): K / V DMA, RedMulE calls and Spatz softmax of an iteration overlap (fitted to one async run, see the page).
 
-Region terms (unvalidated, plan step S5 part b): the reachable bandwidth of an edge is min(edge peak, NoC links
-from the region into that edge x link bandwidth) (west: one link per region row, south: one per region column);
-the splitK reduction factor and the attention groups use the region's group grid. At FULL every region term equals
-the full-mesh behaviour (8 links x 128 B/ns > 512 B/ns per edge).
+splitK after the race fix R-C5b (kernel c4f8bcc, plan step S5b): every splitK output step waits for RedMulE before
+its global barrier; the extra time per splitK output step is gemm_mnstep_red, fitted to the S2 rerun pairs.
+
+Region terms (plan step S5b, checked on the S3 / S1 region runs): the reachable bandwidth of an edge is
+min(edge peak, kappa x NoC links from the region into that edge x link bandwidth) (west: one link per region row,
+south: one per region column; kappa = edge_link_factor fitted to the region runs); the splitK reduction factor and the
+attention groups use the region's group grid. At FULL every region term equals the full-mesh behaviour
+(8 links x 128 B/ns > 512 B/ns per edge).
+
+Row kernels (RMSNorm, LayerNorm, Activation, Eltwise default / pipelined, RoPE; default parameters, D7): a time model
+for composing a region plan, not for tuning: t = c + n_loc x N x e, n_loc = the rows of the busiest cluster (rows
+dealt round-robin over the region's clusters, LayerNorm in blocks of 4 rows), N the row length, c and e per kernel
+type fitted to the S3 runs (row_ns).
 """
 
 from __future__ import annotations
@@ -34,10 +43,12 @@ from dataclasses import dataclass
 from math import gcd
 
 from . import constants, kernel_model as KM
-from .region import FULL, Region
+from .region import FULL, Region, attn_group_heads
 
 EDGES_GEMM = ("west", "south", "west")             # X, W, Z of the stage-1 sweeps (preload.h of every sweep run)
 EDGES_ATTN = ("west", "south", "south", "west")    # Q, K, V, O
+ROW_TYPES = ("rmsnorm", "layernorm", "activation", "elt_default", "elt_pipeline", "rope")
+ROW_BLOCK = {"layernorm": 4}                       # rows a cluster takes at once (LayerNorm.h block_tokens)
 
 
 @dataclass(frozen=True)
@@ -56,6 +67,8 @@ class Params:
     attn_iter: float            # ns per (head, i, j) iteration (estimate)
     attn_row: float             # ns per (head, i) row block (estimate)
     spatz_elem: float           # ns per score element per cluster for the softmax (estimate)
+    edge_link_factor: float = 1.0   # kappa of the reachable edge bandwidth on a region (estimate)
+    row: dict | None = None     # row-kernel type -> (const ns, ns per row element) (estimate)
 
 
 def params(c: constants.Constants | None = None, name: str = "h1") -> Params:
@@ -69,7 +82,8 @@ def params(c: constants.Constants | None = None, name: str = "h1") -> Params:
                   red_lat=v("reduce_latency"), gemm_call=v("gemm_call_const"), gemm_kstep=v("gemm_kstep_sync"),
                   gemm_mnstep=v("gemm_mnstep_sync"), gemm_mnstep_red=v("gemm_mnstep_red_sync"),
                   attn_call=v("attn_call_const"), attn_iter=v("attn_iter_const"), attn_row=v("attn_row_const"),
-                  spatz_elem=v("attn_spatz_elem"))
+                  spatz_elem=v("attn_spatz_elem"), edge_link_factor=v("edge_link_factor"),
+                  row={t: (v(f"row_{t}_const"), v(f"row_{t}_elem")) for t in ROW_TYPES})
 
 
 # ------------------------------------------------------------------------------------------- shared terms
@@ -81,10 +95,11 @@ def burst_bytes(row: int, P: Params) -> float:
 
 
 def edge_bpns(edge: str, P: Params, region: Region = FULL) -> float:
-    """Reachable HBM bandwidth of an edge from the region (stub, unvalidated off FULL): min(edge peak, links x link
-    bandwidth), one NoC link per region row into the west edge and per region column into the south edge."""
+    """Reachable HBM bandwidth of an edge from the region: min(edge peak, kappa x links x link bandwidth), one NoC
+    link per region row into the west edge and per region column into the south edge; kappa (edge_link_factor) fitted
+    to the S3 / S1 region runs (S5b)."""
     links = region.ry if edge == "west" else region.rx
-    return min(P.edge_bpns[edge], links * P.link_bpns)
+    return min(P.edge_bpns[edge], P.edge_link_factor * links * P.link_bpns)
 
 
 def load_ns(nbytes: float, loaders: int, edge: str, P: Params, region: Region = FULL) -> float:
@@ -164,8 +179,9 @@ def attn_terms(hq, hkv, q_pad, kv_pad, d, sx, sy, Br, Bc, async_, A: KM.Arch, P:
     Y = q_pad * (hq // hkv)                      # rows of one KV head (GQA folds its query heads into rows)
     Tr, Tc = Y // Br, kv_pad // Bc
     G = region.n_clusters // (sx * sy)
-    rounds = -(-hkv // G)                        # head rounds ceil(hkv / G)
-    Ga = min(G, hkv)                             # busy groups
+    heads = attn_group_heads(hkv, G)             # kernel head split (R-C9b): ceil(hkv / G) per group, later groups off
+    rounds = heads[0]                            # head rounds ceil(hkv / G)
+    Ga = len(heads)                              # busy groups (can be fewer than min(G, hkv), e.g. 12 heads, 8 groups: 6)
     Brs, Bcs = Br // sy, Bc // sx
     bQ, bKV = Brs * d * 2, Bcs * d * 2           # 1D transfers (contiguous slices)
     t_kv = (load_ns(bKV, Ga * sx, eK, P, region) + load_ns(bKV, Ga * sx, eV, P, region) - P.dma_lat
@@ -200,3 +216,25 @@ def attn_ns(hq, hkv, q_pad, kv_pad, d, sx, sy, Br, Bc, async_, A: KM.Arch, P: Pa
     t_pipe = (t["n_iter"] * (attn_iter_ns(t, P) + P.attn_iter) + t["t_rows0"] + P.attn_row * t["n_row"]
               + P.attn_call)
     return dict(t, t_pipe=t_pipe, est_ns=max(t_pipe, t["t_hbm"]))
+
+
+# ------------------------------------------------------------------------------------------- row kernels
+def row_rows(typ: str, rows: int, region: Region = FULL) -> int:
+    """Rows of the busiest cluster: rows (or blocks of ROW_BLOCK rows) dealt round-robin over the region's clusters
+    (sw/common/region.h region_row_rank, REGION_ROW_START)."""
+    b = ROW_BLOCK.get(typ, 1)
+    return b * -(-(-(-rows // b)) // region.n_clusters)
+
+
+def row_ns(typ: str, rows: int, n: int, P: Params, region: Region = FULL) -> float:
+    """Row-kernel time (ns, estimate) at default parameters: c + n_loc x n x e (type constants from P.row)."""
+    c, e = P.row[typ]
+    return c + row_rows(typ, rows, region) * n * e
+
+
+def row_anchored_ns(typ: str, rows: int, n: int, t_full: float, P: Params, region: Region) -> float:
+    """Row-kernel time on a region anchored at the kernel's measured full-mesh time t_full (S2 rerun): t_full plus the
+    per-row cost of the extra rows of the busiest cluster. For any W1 row key, including shapes and ops the fit did
+    not see (the type's per-element cost is carried over)."""
+    _, e = P.row[typ]
+    return t_full + (row_rows(typ, rows, region) - row_rows(typ, rows, FULL)) * n * e

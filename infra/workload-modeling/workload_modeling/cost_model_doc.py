@@ -11,6 +11,7 @@ Every number on the page is computed here from constants.yaml and infra/kernel-r
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 import math
 import statistics
@@ -102,13 +103,21 @@ class Data:
         # S5 model: fit from the committed results (cost_fit), values with the stored parameters (constants.yaml)
         self.P = cm.params(self.c)
         self.all_runs, self.aruns = cost_fit.gemm_runs(), cost_fit.attn_runs()
-        self.fit = cost_fit.fit(self.all_runs, self.aruns, self.c)
+        self.fit = cost_fit.fit(self.all_runs, self.aruns, self.c)                  # S5b (stored)
+        self.fit_a = cost_fit.fit(self.all_runs, self.aruns, self.c, rc5b=False)    # S5a, pre-fix times
+        self.post = self.fit.runs                                                    # post-fix splitK times
         for x in self.all_runs:
-            x["new"] = cm.gemm_ns(*x["s"], self.A, self.P, FULL, x["edges"])["est_ns"]
+            x["new"] = cm.gemm_ns(*x["s"], self.A, self.fit_a.P, FULL, x["edges"])["est_ns"]
             x["old"] = km.gemm_ns(*x["s"], self.A)["est_ns"]
-        by_dir = {x["r"]["run_dir"]: x for x in self.all_runs}
+        for x in self.post:
+            x["new"] = cm.gemm_ns(*x["s"], self.A, self.P, FULL, x["edges"])["est_ns"]
+            x["s5a"] = cm.gemm_ns(*x["s"], self.A, self.fit_a.P, FULL, x["edges"])["est_ns"]
+            x["old"] = km.gemm_ns(*x["s"], self.A)["est_ns"]
+        by_dir = {x["r"]["run_dir"]: x for x in self.post}
         for x in self.runs:
-            x["s5"] = by_dir[x["r"]["run_dir"]]["new"]
+            y = by_dir[x["r"]["run_dir"]]
+            x["s5"], x["t5"], x["s5a"] = y["new"], y["t"], y["s5a"]
+        self.rr = cost_fit.region_runs()
         for x in self.aruns:
             x["new"] = cm.attn_ns(*cost_fit.attn_args(x), self.A, self.P, FULL, x["edges"])["est_ns"]
             q, kv = _shape(x["shape"])[1:3]
@@ -163,10 +172,15 @@ class Data:
             b = min(t)
             top = lambda key: min(xs, key=lambda x: x[key])["t"] / b       # noqa: E731
             bx = min(xs, key=lambda x: x["t"])
+            t5 = [x["t5"] for x in xs]
+            b5 = min(xs, key=lambda x: x["t5"])
+            top5 = lambda key: min(xs, key=lambda x: x[key])["t5"] / b5["t5"]      # noqa: E731
             out.append(dict(shape=sh, n=len(xs), rho_old=spearman([x["old"] for x in xs], t),
                             rho_new=spearman([x["model"] for x in xs], t), top_old=top("old"), top_new=top("model"),
                             ratio=bx["t"] / bx["model"], best_cand=bx["cand"], best_src=bx["src"],
-                            rho_s5=spearman([x["s5"] for x in xs], t), top_s5=top("s5"), ratio_s5=bx["t"] / bx["s5"],
+                            rho_s5a=spearman([x["s5a"] for x in xs], t), top_s5a=top("s5a"),
+                            rho_s5=spearman([x["s5"] for x in xs], t5), top_s5=top5("s5"),
+                            ratio_s5=b5["t5"] / b5["s5"], best5_cand=b5["cand"],
                             s5_cand=min(xs, key=lambda x: x["s5"])["cand"]))
         return out
 
@@ -180,7 +194,7 @@ def _cls(shape: str) -> str:
     return "M = 50" if m == 50 else ("M = 192, 241" if m < 1024 else "M >= 1024")
 
 
-def scatter_svg(d: Data, key: str = "model", label: str = "kernel_model") -> str:
+def scatter_svg(d: Data, key: str = "model", label: str = "kernel_model", tkey: str = "t") -> str:
     """Model time vs measured time of every checked GEMM run, log-log, with the y = x line and 2x / 4x guides."""
     W, H, L, R, T, B = 640, 460, 64, 150, 20, 52
     lo, hi = 1e2, 1e6
@@ -205,8 +219,8 @@ def scatter_svg(d: Data, key: str = "model", label: str = "kernel_model") -> str
                  f'{"measured = model" if k == 1 else f"{k}x"}</text>')
     for x in sorted(d.runs, key=lambda x: _cls(x["shape"])):
         c = COLORS[_cls(x["shape"])]
-        s.append(f'<circle cx="{X(x[key]):.1f}" cy="{Y(x["t"]):.1f}" r="3" fill="{c}" fill-opacity="0.7">'
-                 f'<title>{x["shape"]} {x["cand"]}: model {x[key] / 1e3:.2f} us, measured {x["t"] / 1e3:.2f} us'
+        s.append(f'<circle cx="{X(x[key]):.1f}" cy="{Y(x[tkey]):.1f}" r="3" fill="{c}" fill-opacity="0.7">'
+                 f'<title>{x["shape"]} {x["cand"]}: model {x[key] / 1e3:.2f} us, measured {x[tkey] / 1e3:.2f} us'
                  f'</title></circle>')
     s.append(f'<text x="{(L + W - R) / 2:.0f}" y="{H - 12}" text-anchor="middle" fill="#1f2328">'
              f'model time, us ({label}, log)</text>')
@@ -227,12 +241,14 @@ S5_KEYS = (("L", "noc_link_bits"), ("P_e", "hbm_channels_west"), ("P_e", "hbm_ch
            ("λ_dma", "dma_latency"), ("λ_bc", "bcast_latency"), ("λ_red", "reduce_latency"),
            ("c_0", "gemm_call_const"), ("c_k", "gemm_kstep_sync"), ("c_mn", "gemm_mnstep_sync"),
            ("c_mn,red", "gemm_mnstep_red_sync"), ("c_a", "attn_call_const"), ("c_it", "attn_iter_const"),
-           ("c_row", "attn_row_const"), ("σ", "attn_spatz_elem"))
+           ("c_row", "attn_row_const"), ("σ", "attn_spatz_elem"), ("κ", "edge_link_factor"))
+ROW_KEYS = tuple((f"c_{t}", f"row_{t}_const") for t in cm.ROW_TYPES) + tuple((f"e_{t}", f"row_{t}_elem")
+                                                                            for t in cm.ROW_TYPES)
 S5_FIELD = {"dram_burst": "burst", "dma_latency": "dma_lat", "bcast_latency": "bcast_lat",
             "reduce_latency": "red_lat", "gemm_call_const": "gemm_call", "gemm_kstep_sync": "gemm_kstep",
             "gemm_mnstep_sync": "gemm_mnstep", "gemm_mnstep_red_sync": "gemm_mnstep_red",
             "attn_call_const": "attn_call", "attn_iter_const": "attn_iter", "attn_row_const": "attn_row",
-            "attn_spatz_elem": "spatz_elem"}
+            "attn_spatz_elem": "spatz_elem", "edge_link_factor": "edge_link_factor"}
 
 
 def s5_model_section(d: Data) -> list[str]:
@@ -270,7 +286,9 @@ def s5_model_section(d: Data) -> list[str]:
         r"t_{dma})\right) & K_{it} > 1 \\ \mathrm{ld}(B_Z, n_{mid}, e_Z) + t_{red} & K_{it} = 1 \end{cases}",
         "```", "",
         "**Pipeline**, `S = M_it N_it` output steps, fitted constants `c_0` per call, `c_k` per K step, `c_mn` per "
-        "output step, `c_{mn,red}` per output step with a reduction (global barrier):", "",
+        "output step, `c_{mn,red}` per splitK output step: since the race fix R-C5b of the region kernels (plan step "
+        "S1, kernel `c4f8bcc`) every cluster waits for its RedMulE before the end-of-step global barrier of a splitK "
+        "step, so the last call of the step no longer overlaps the barrier (fitted to the S2 reruns, 4.2):", "",
         "```math",
         r"t_{pipe} = c_0 + S\left(t_{dma} + (K_{it}-1)\,t_k + t_{call}\right) + (S-1)\,x_{mid} + "
         r"\mathrm{ld}(B_Z, n_{last}, e_Z) + t_{red} + c_k\, S K_{it} + c_{mn} S + c_{mn,red}\,[\text{splitK}]\, S",
@@ -292,8 +310,12 @@ def s5_model_section(d: Data) -> list[str]:
         "rounds:", "",
         "```math",
         r"G = \frac{|R|}{s_x s_y},\qquad \text{rounds} = \left\lceil \frac{H_{kv}}{G} \right\rceil,\qquad "
-        r"G_a = \min(G, H_{kv})",
+        r"G_a = \left\lceil \frac{H_{kv}}{\text{rounds}} \right\rceil",
         "```", "",
+        "`G_a` = busy groups: the region kernels give each group `⌈H_kv / G⌉` heads in group order and disable the "
+        "groups after the last head (`region.attn_group_heads`, R-C9b), so `G_a` can be below `min(G, H_kv)` (5 heads "
+        "on 4 groups: 3 busy). On the full-mesh runs both rules agree; on the W1 attention shapes over the 15 "
+        "regions the S5 order of `attn_space` keeps every first choice (S5b check).", "",
         "Per iteration `(head, i, j)`: K and V slice loads (`B_KV = 2 B_cs d`, by `G_a s_x` clusters) and column "
         "multicast, score call `B_rs x B_cs x d` and output call `B_rs x d x B_cs`, row max and row sum "
         "reduction + broadcast when `s_x > 1`, Spatz softmax `σ` per score element:", "",
@@ -318,15 +340,25 @@ def s5_model_section(d: Data) -> list[str]:
         "```", "",
         "with HBM bytes Q and O `H_kv Y d · 2` each, K and V `H_kv T_r kv_pad d · 2` each (K / V re-read per row "
         "block).", "",
-        "### 3.4 Region terms (stubs, not validated)", "",
-        "Every S5 function takes a `Region` (`workload_modeling.region`, plan step S4). The terms a region changes "
-        "and that the full-mesh runs cannot validate are stubs, equal to the full-mesh behaviour at `FULL`:", "",
-        f"* reachable edge bandwidth `min(P_e, links x L)`, one NoC link per region row into the west edge and per "
-        f"region column into the south edge (at `FULL`: 8 x {P.link_bpns:.0f} = "
-        f"{8 * P.link_bpns:,.0f} B/ns > {P.edge_bpns['west']:.0f} B/ns, so `P_e`);",
-        "* the splitK reduction factor `ρ` on the region's group grid;",
-        "* attention groups `G = |R| / (s_x s_y)` and head rounds (exact from the kernel, not a fit).", "",
-        "Part b of S5 checks them on the region runs of S3 and S6.", ""]
+        "### 3.4 Region terms", "",
+        "Every S5 function takes a `Region` (`workload_modeling.region`, plan step S4). The terms a region changes, "
+        "each equal to the full-mesh behaviour at `FULL` (checked on the region runs in 5.4):", "",
+        f"* reachable edge bandwidth `min(P_e, κ links L)`, one NoC link per region row into the west edge and per "
+        f"region column into the south edge, `κ` fitted to the region runs (S5b; {P.edge_link_factor:g}); at `FULL` "
+        f"and on any side of 4 or more: {P.edge_link_factor:g} x 4 links x {P.link_bpns:.0f} B/ns = "
+        f"{4 * P.edge_link_factor * P.link_bpns:,.0f} B/ns >= {P.edge_bpns['west']:.0f} B/ns, so `P_e`;",
+        "* the splitK reduction factor `ρ` on the region's group grid (rule of 3.2, unchanged);",
+        "* attention groups `G = |R| / (s_x s_y)`, head rounds and busy groups (exact from the kernel, not a fit).", "",
+        "### 3.5 Row kernels (`cost_model.row_ns`)", "",
+        "Row kernels run at default parameters (D7), so they need no ranking model; composing a region plan needs "
+        "their time on each region. Each kernel deals rows round-robin over the region's clusters "
+        "(`sw/common/region.h` `region_row_rank`; LayerNorm in blocks of 4 rows), so the busiest cluster has "
+        "`n_loc = b ⌈⌈M / b⌉ / |R|⌉` rows (`b` = 4 for LayerNorm, else 1) of `N` elements each; per type:", "",
+        "```math", r"t_{row} = c_{type} + n_{loc}\, N\, e_{type}", "```", "",
+        "`c` and `e` fitted per type on its 15 S3 runs (one W1 shape on 15 regions). For a W1 row key on a region "
+        "the anchored form starts from the key's measured full-mesh time (S2 rerun) and adds only the extra rows: "
+        "`t_8x8 + (n_loc(R) - n_loc(8x8)) N e_type` (`row_anchored_ns`); it covers shapes and ops the fit did not "
+        "see. Estimates, for composition only, not for tuning.", ""]
 
 
 def _pct(v):
@@ -345,7 +377,13 @@ def s5_param_section(d: Data) -> list[str]:
         fld = S5_FIELD.get(key)
         now = f"{getattr(f.P, fld):.4g}" if fld else ""
         L.append(f"| `{sym}` | `arch.h1.{key}` | {e.value} {e.unit} | {e.label} | {now} | {e.source} |")
+    for sym, key in ROW_KEYS:
+        e = c.get(f"arch.h1.{key}")
+        typ = key[4:].rsplit("_", 1)[0]
+        now = f.P.row[typ][0 if key.endswith("_const") else 1]
+        L.append(f"| `{sym}` | `arch.h1.{key}` | {e.value} {e.unit} | {e.label} | {now:.4g} | {e.source} |")
     ok = all(abs(getattr(f.P, fl) - getattr(P, fl)) <= max(0.5, 0.01 * abs(getattr(f.P, fl))) for fl in S5_FIELD.values())
+    ok = ok and all(abs(a - b) <= 0.01 * abs(a) + 1e-9 for t in P.row for a, b in zip(f.P.row[t], P.row[t]))
     L += ["", f"Stored values {'match' if ok else 'DO NOT match'} the fit (within rounding: 1 % or 0.5 ns).", "",
           "### 4.2 How each value was fitted", "",
           f"1. **DRAM burst.** Mean |error| of the model's kernel bytes per edge against the measured bytes "
@@ -377,21 +415,54 @@ def s5_param_section(d: Data) -> list[str]:
     for r in sorted(f.dma["red_rows"], key=lambda r: (r["rho"], r["setting"], r["bytes"])):
         L.append(f"| `{r['setting']}` | {r['rho']} | {r['bytes']:,.0f} | {r['dur']:.0f} | "
                  f"{f.dma['red_lat'] + r['rho'] * r['bytes'] / P.link_bpns:.0f} |")
+    pr = f.pairs
+    dS = sorted(p["delta"] / p["S"] for p in pr)
+    n_corr = sum(x["t_src"] == "corrected" for x in d.post)
+    n_s2 = sum(x["t_src"] == "s2" for x in d.post)
+    fa = d.fit_a.P
     L += ["", "This replaces the 300 ns guess `t_red` of kernel_model.", "",
-          f"3. **GEMM constants** `c_0, c_k, c_mn, c_mn,red`: weighted least squares (relative error) of the "
-          f"measured times on the pipeline terms, over the {f.n_gemm_train} checked GEMM runs of the sweep sources "
-          f"(gemm_sweep, gemm_smallm_sweep, gemm_upstream, gemm_transpose); {f.n_gemm_fit} rows used (runs whose "
-          f"model is HBM-bound are left out of the fit: {f.n_gemm_train - f.n_gemm_fit}); a negative coefficient is clipped at 0 and the rest refitted "
-          "(`c_mn,red`: the global barrier of splitK steps shows no cost beyond `c_mn`). The plan sources are not "
-          "used (held out, 5.2).", "",
-          f"4. **FlatAttention constants** `c_a, c_it, c_row, σ`: the same least squares over the {f.n_attn_train} "
+          f"3. **splitK after the race fix R-C5b** (S5b). The S2 rerun (`region_regress_h1.csv`) ran the plan picks "
+          f"with the region kernels; the splitK picks got slower because the first core now waits for RedMulE before "
+          f"the end-of-step global barrier. {len(pr)} distinct (setting, pre-fix time) pairs are attributed to R-C5b; "
+          f"per pair the difference new - old over the output steps `S`: {dS[0]:.0f} to {dS[-1]:.0f} ns, median "
+          f"**{f.P.gemm_mnstep_red:.0f} ns** = `c_mn,red` (median, not least squares, so the one large pair does not "
+          "set it; a form `a S + b S K_it` lowers the mean error from about 200 to 150 ns, driven by the K_it = 24 "
+          "pair alone, and is not used). The difference is not proportional to the call time (it exceeds it on "
+          "`50x32x720`), so it is a step constant: barrier time no longer hidden behind the last call.", "",
+          "| key | setting | build of the old run | S | K_it | old ns | new ns | new - old | model term |",
+          "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for p in sorted(pr, key=lambda p: p["delta"] / p["S"]):
+        L.append(f"| `{p['key']}` | `{p['cand']}` | {p['old_build']} | {p['S']} | {p['K']} | {p['old']:,} | "
+                 f"{p['new']:,} | {p['delta']:+,} | {f.P.gemm_mnstep_red * p['S']:+,.0f} |")
+    L += ["", f"The pre-fix splitK times are then made post-fix (estimate where not rerun): the {n_s2} plan runs the "
+          f"S2 rerun repeated take their S2 time; the other {n_corr} checked splitK runs (sweep sources and the plan "
+          f"candidates S2 did not rerun) take their pre-fix time plus `c_mn,red S`. Every fit and validation below "
+          "uses these post-fix times unless marked S5a. The smallest pair (`241x960x960_xfrom`, +3 ns, K_it = 4) is not "
+          "explained; code placement (M1, up to 7 %) and old builds of some pre-fix runs are part of the spread.", "",
+          f"4. **GEMM constants** `c_0, c_k, c_mn`: weighted least squares (relative error) of the post-fix times on "
+          f"the pipeline terms (with `c_mn,red S` in the base), over the {f.n_gemm_train} checked GEMM runs of the "
+          f"sweep sources (gemm_sweep, gemm_smallm_sweep, gemm_upstream, gemm_transpose); {f.n_gemm_fit} rows used "
+          f"(runs whose model is HBM-bound are left out of the fit: {f.n_gemm_train - f.n_gemm_fit}); a negative "
+          "coefficient is clipped at 0 and the rest refitted. The plan sources are not used (held out, 5.2). S5a "
+          f"(pre-fix times, `c_mn,red` a fourth free constant, clipped at 0) had `c_0` {fa.gemm_call:.0f}, `c_k` "
+          f"{fa.gemm_kstep:.0f}, `c_mn` {fa.gemm_mnstep:.0f} ns; S5b: {f.P.gemm_call:.0f}, {f.P.gemm_kstep:.0f}, "
+          f"{f.P.gemm_mnstep:.0f} ns.", "",
+          f"5. **FlatAttention constants** `c_a, c_it, c_row, σ`: the same least squares over the {f.n_attn_train} "
           "checked `attn_sweep` runs (`c_row` clipped at 0). Cross-check of `σ`: the Spatz busy time per score "
           "element in the traced attention runs (`trace_summary_h1.json`) is "
           + (lambda v: f"{v[0]:.3f} to {v[-1]:.3f} ns (median {statistics.median(v):.3f}, {len(v)} runs)")(
               cost_fit.spatz_trace_check(d.A, P))
           + f", the fit gives {P.spatz_elem:.3f} ns. The async form (Spatz overlapping RedMulE) rests on one "
           "checked async run in the training set (`12x1024x1024x64 async_s8x4_b1024x1024`); a second one "
-          "(36 heads) is in the held-out plan runs.", ""]
+          "(36 heads) is in the held-out plan runs.", "",
+          "6. **Region terms** (S5b) on the region runs (`region_runs_h1.csv`, written by `cost_inputs.py` from the "
+          "run folders: S3 smoke runs on 15 regions, S1 sanity runs at origin (0, 0) that are not splitK), all "
+          "other constants fixed: `κ` = the value in 1, 1.25, ..., 4 with the smallest mean |model / measured - 1| "
+          "over the GEMM and attention region runs ("
+          + ", ".join(f"{k:g}: {_pct(v)}" for k, v in cost_fit.fit_edge_factor(d.rr, d.A, P)[1].items()
+                      if k in (1, 1.5, 2, 2.5, 3, 4))
+          + f"; chosen {P.edge_link_factor:g}); row kernels: `c`, `e` per type by the step-4 least squares on the "
+          "15 S3 runs of the type.", ""]
     return L
 
 
@@ -399,57 +470,79 @@ def s5_validation_section(d: Data, ps: list[dict]) -> list[str]:
     near = lambda k: sum(p[k] <= 1.06 for p in ps)          # noqa: E731
     mean = lambda k: statistics.mean(p[k] for p in ps)      # noqa: E731
     rs = sorted(p["ratio_s5"] for p in ps)
-    A, P = d.A, d.P
-    plan = [x for x in d.all_runs if x["kind"] == "plan"]
+    A, P, f = d.A, d.P, d.fit
+    plan = [x for x in d.post if x["kind"] == "plan"]
     so, sn = cost_fit.summary(cost_fit.per_group(plan, "old")), cost_fit.summary(cost_fit.per_group(plan, "new"))
-    lo = cost_fit.summary(cost_fit.loso(d.all_runs, A, P))
-    f = d.fit
-    cd, cc = cost_fit.plan_heldout_clean(d.all_runs, A, P)
+    lo = cost_fit.summary(cost_fit.loso(d.post, A, P))
+    cd, cc = cost_fit.plan_heldout_clean(d.post, A, P)
     misses = [p for p in ps if p["top_s5"] > 1.06]
     ok = mean("rho_s5") >= 0.84 and near("top_s5") >= 17
     n_hbm = sum(cm.gemm_ns(*x["s"], A, P, FULL, x["edges"])["t_hbm"] >= cm.gemm_ns(*x["s"], A, P, FULL, x["edges"])
                 ["t_pipe"] for x in d.all_runs)
+    cfg = (("S5a on pre-fix times (as published before S5b)", d.all_runs, d.fit_a.P, True),
+           ("S5a constants on post-fix times", d.post, d.fit_a.P, True),
+           ("S5b refit on post-fix times (stored)", d.post, P, False))
     L = ["", "### 5.2 S5 model against kernel_model (GEMM, full mesh)", "",
-         f"Same runs and method as 5.1. Mean rank correlation **{mean('rho_s5'):.2f}** (kernel_model "
-         f"{mean('rho_new'):.2f}); first choice within 6 % of the fastest on **{near('top_s5')} of {len(ps)}** shapes "
-         f"(kernel_model {near('top_new')}). Measured / model of each shape's fastest run: {rs[0]:.2f}x to "
-         f"{rs[-1]:.2f}x (median {rs[len(rs) // 2]:.2f}x; kernel_model 1.1x to 13.1x). Plan acceptance (no worse "
-         f"than kernel_model: mean correlation >= 0.84, >= 17 of 21 within 6 %): **{'met' if ok else 'not met'}**. "
-         "These are training rows for the four GEMM constants (and the traced runs for the latencies); the "
-         "held-out checks follow the table.", "",
-         "| shape | runs | rank corr. kernel_model | rank corr. S5 | top choice kernel_model | top choice S5 | "
-         "measured / model kernel_model | measured / model S5 |",
-         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+         "**Before and after the R-C5b refit** (S5b). Sweep shapes: mean rank correlation and first choice within "
+         "6 % of the fastest, per shape (21 shapes, transposed runs left out); plan: the same per plan variant (held "
+         "out); leave one shape out: GEMM constants refitted without the shape; clean plan: nothing fitted on plan "
+         "runs (latencies from sweep traces, constants refitted). Post-fix times: S2 time where rerun, otherwise "
+         "pre-fix + `c_mn,red S` (estimate, 4.2 step 3).", "",
+         "| model and data | sweep corr. | sweep within 6 % | plan corr. | plan within 6 % | leave one out corr. | "
+         "within 6 % | clean plan corr. | within 6 % |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for lab, rs_, Pv, fr in cfg:
+        v = cost_fit.full_mesh_validation(rs_, A, Pv, fr)
+        L.append(f"| {lab} | {v['sweep']['mean_rho']:.3f} | {v['sweep']['within']} / {v['sweep']['groups']} | "
+                 f"{v['plan']['mean_rho']:.3f} | {v['plan']['within']} / {v['plan']['groups']} | "
+                 f"{v['loso']['mean_rho']:.3f} | {v['loso']['within']} / {v['loso']['groups']} | "
+                 f"{v['clean']['mean_rho']:.3f} | {v['clean']['within']} / {v['clean']['groups']} |")
+    L += ["", "The refit changes the ranking little: the R-C5b term adds the same `c_mn,red S` to the model and to "
+          "the corrected times, so only splitK runs move against their Nosplit / splitN neighbours. The one first "
+          "choice lost (`50x1600x720`, 19 to 18 of 21) is lost by the data change alone (S5a constants on post-fix "
+          "times lose it too): its model pick is a splitK run whose post-fix time is now 9 % above the fastest. The plan rows are not fully held out for splitK any more: `c_mn,red` is the "
+          f"median over {len(f.pairs)} plan picks rerun in S2, and those picks carry their S2 times.", "",
+          f"Per shape, S5b on post-fix times: mean rank correlation **{mean('rho_s5'):.2f}** (kernel_model "
+          f"{mean('rho_new'):.2f} and S5a {mean('rho_s5a'):.2f} on the pre-fix times); first choice within 6 % of the "
+          f"fastest on **{near('top_s5')} of {len(ps)}** shapes (kernel_model {near('top_new')}, S5a {near('top_s5a')}). "
+          f"Measured / model of each shape's fastest run: {rs[0]:.2f}x to {rs[-1]:.2f}x (median "
+          f"{rs[len(rs) // 2]:.2f}x; kernel_model 1.1x to 13.1x). Plan acceptance (no worse than kernel_model: mean "
+          f"correlation >= 0.84, >= 17 of 21 within 6 %): **{'met' if ok else 'not met'}**. These are training rows "
+          "for the GEMM constants (and the traced runs for the latencies); the held-out checks follow the table.", "",
+          "| shape | runs | rank corr. kernel_model | rank corr. S5a | rank corr. S5b | top choice kernel_model | "
+          "top choice S5a | top choice S5b | measured / model kernel_model | measured / model S5b |",
+          "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for p in ps:
-        L.append(f"| `{p['shape']}` | {p['n']} | {p['rho_new']:.2f} | {p['rho_s5']:.2f} | {p['top_new']:.2f} | "
-                 f"{p['top_s5']:.2f} | {p['ratio']:.2f} | {p['ratio_s5']:.2f} |")
-    L += ["", S5_FIG, "",
-          ("First-choice misses of S5: " + "; ".join(
-              f"`{p['shape']}` {p['top_s5']:.2f}x (S5 picks `{p['s5_cand']}`, fastest `{p['best_cand']}`)"
-              for p in misses) + "." if misses else "S5 has no first-choice miss."), "",
-          "**Held out.**", "",
+        L.append(f"| `{p['shape']}` | {p['n']} | {p['rho_new']:.2f} | {p['rho_s5a']:.2f} | {p['rho_s5']:.2f} | "
+                 f"{p['top_new']:.2f} | {p['top_s5a']:.2f} | {p['top_s5']:.2f} | {p['ratio']:.2f} | "
+                 f"{p['ratio_s5']:.2f} |")
+    L += ["", "kernel_model and S5a columns: pre-fix times (as in 5.1); S5b: post-fix times.", "", S5_FIG, "",
+          ("First-choice misses of S5b: " + "; ".join(
+              f"`{p['shape']}` {p['top_s5']:.2f}x (S5b picks `{p['s5_cand']}`, fastest `{p['best5_cand']}`)"
+              for p in misses) + "." if misses else "S5b has no first-choice miss."), "",
+          "**Held out** (S5b, post-fix times).", "",
           f"* *Another run source* (the plan runs, `plan_runs_h1.csv` and `plan_sweep_h1.csv`: the plan's padded, "
           f"head-major shapes, {len(plan)} checked GEMM runs, ranked per plan variant with at least 4 runs, "
-          f"{sn['groups']} variants). The four GEMM constants are not fitted on them, but the three latencies use "
+          f"{sn['groups']} variants). The three GEMM constants are not fitted on them; the three latencies use "
           f"the traces of plan runs too ({f.dma['n_traces'] - cd['n_traces']} of {f.dma['n_traces']} distinct traced "
-          f"runs). With the stored parameters: mean rank correlation {sn['mean_rho']:.2f} for S5 against "
-          f"{so['mean_rho']:.2f} for kernel_model; first choice within 6 % on {sn['within']} against {so['within']} "
-          f"of {sn['groups']}; measured / model of the fastest run {sn['ratio_min']:.2f}x to {sn['ratio_max']:.2f}x "
-          f"(kernel_model {so['ratio_min']:.2f}x to {so['ratio_max']:.2f}x). With nothing fitted on plan runs "
-          f"(latencies from the {cd['n_traces']} sweep-source traces only, GEMM constants refitted): "
-          f"{cc['mean_rho']:.2f}, {cc['within']} of {cc['groups']} within 6 %. Those sweep-only latencies are "
-          f"`λ_dma` {cd['dma_lat']:.1f} ns, `λ_bc` {cd['bcast_lat']:.1f} ns and `λ_red` {cd['red_lat']:.1f} ns: "
-          f"the sweep traces hold only {cd['n_red']} reductions, all 2D, where `ρ = max(s_x, s_y)` overestimates "
-          "the time, so the 1D part of the reduction rule rests on plan traces. The plan sweep's candidates were "
-          "themselves chosen by kernel_model's ranking, which favours kernel_model here.",
-          f"* *Leave one shape out* (the four GEMM constants refitted 21 times without the shape scored; burst and "
-          "latencies kept): mean rank "
-          f"correlation {lo['mean_rho']:.2f}, first choice within 6 % on {lo['within']} of {lo['groups']}, measured / "
-          f"model of the fastest run {lo['ratio_min']:.2f}x to {lo['ratio_max']:.2f}x.", "",
-          "**Which terms help** (same least squares where a variant has constants):", "",
+          f"runs) and `c_mn,red` the S2 reruns of plan picks. With the stored parameters: mean rank correlation "
+          f"{sn['mean_rho']:.2f} for S5b against {so['mean_rho']:.2f} for kernel_model; first choice within 6 % on "
+          f"{sn['within']} against {so['within']} of {sn['groups']}; measured / model of the fastest run "
+          f"{sn['ratio_min']:.2f}x to {sn['ratio_max']:.2f}x (kernel_model {so['ratio_min']:.2f}x to "
+          f"{so['ratio_max']:.2f}x). With the latencies from the {cd['n_traces']} sweep-source traces only (GEMM "
+          f"constants refitted): {cc['mean_rho']:.2f}, {cc['within']} of {cc['groups']} within 6 %. Those sweep-only "
+          f"latencies are `λ_dma` {cd['dma_lat']:.1f} ns, `λ_bc` {cd['bcast_lat']:.1f} ns and `λ_red` "
+          f"{cd['red_lat']:.1f} ns: the sweep traces hold only {cd['n_red']} reductions, all 2D, where "
+          "`ρ = max(s_x, s_y)` overestimates the time, so the 1D part of the reduction rule rests on plan traces. "
+          "The plan sweep's candidates were themselves chosen by kernel_model's ranking, which favours kernel_model "
+          "here.",
+          f"* *Leave one shape out* (the GEMM constants refitted 21 times without the shape scored; burst, latencies "
+          f"and `c_mn,red` kept): mean rank correlation {lo['mean_rho']:.2f}, first choice within 6 % on "
+          f"{lo['within']} of {lo['groups']}, measured / model of the fastest run {lo['ratio_min']:.2f}x to "
+          f"{lo['ratio_max']:.2f}x.", "",
+          "**Which terms help** (same least squares where a variant has constants; post-fix times):", "",
           "| model | mean rank corr. (sweep shapes) | within 6 % | mean rank corr. (plan, held out) | within 6 % |",
           "| --- | ---: | ---: | ---: | ---: |"]
-    for lab, a, b in cost_fit.ablations(d.all_runs, A, P):
+    for lab, a, b in cost_fit.ablations(d.post, A, P):
         L.append(f"| {lab} | {a['mean_rho']:.2f} | {a['within']} / {a['groups']} | {b['mean_rho']:.2f} | "
                  f"{b['within']} / {b['groups']} |")
     L += ["", "Fitted synchronisation constants alone lift kernel_model on its own training shapes but not on the "
@@ -488,19 +581,153 @@ def s5_validation_section(d: Data, ps: list[dict]) -> list[str]:
     return L
 
 
+def s5_region_section(d: Data) -> list[str]:
+    A, P = d.A, d.P
+    rep = cost_fit.region_report(d.rr, A, P, d.fit_a.P)
+    s3 = [r for r in rep if r["src"] == "s3"]
+    s1 = [r for r in rep if r["src"] == "s1"]
+    err = lambda r, k: abs(r[k] / r["t"] - 1)                                     # noqa: E731
+    types = ("gemm_nosplit", "gemm_splitN", "gemm_splitK", "attn") + cm.ROW_TYPES
+    regs = sorted({r["region"] for r in s3}, key=lambda g: (-eval(g.replace("x", "*")), g))
+    mae = lambda xs, k: _pct(statistics.mean(err(r, k) for r in xs)) if xs and all(r.get(k) is not None for r in xs) \
+        else "-"                                                                   # noqa: E731
+    L = ["### 5.4 Regions (S5b)", "",
+         f"Region runs: the S3 smoke runs ({len(s3)} passing runs, one W1 shape per kernel type on {len(regs)} regions "
+         "at origin (0, 0): GEMM `expert 50x720x720` Nosplit / splitN / splitK, FlatAttention `expert 15x50x241` "
+         "collective, six row kernels at default parameters) and the S1 sanity runs at origin (0, 0) that are not "
+         f"splitK ({len(s1)} runs on 2x4 and 4x4); settings as built from each run's `kernel_cfg.py` "
+         "(`region_runs_h1.csv`; padding differs per setting, e.g. 50x768x768 for Nosplit x2y1). All runs use the "
+         "region kernels (`aef360b`; S1: `b8aecc7` / `3eb5bb0`, before the splitK fix, so S1 splitK runs are left "
+         "out). No new simulation.", "",
+         "**Mean |model / measured - 1| per kernel type** (S3 runs). S5a: pre-fix constants with the stub edge term "
+         "(`κ` = 1); before: S5b constants, `κ` = 1; after: stored parameters (`κ` fitted, row-kernel model); "
+         "anchored: row kernels from their S2 full-mesh time (3.5).", "",
+         "| type | runs | S5a | before region terms | after | anchored |", "| --- | ---: | ---: | ---: | ---: | ---: |"]
+    for t in types:
+        xs = [r for r in s3 if r["type"] == t]
+        an = [r for r in xs if r.get("anchored") is not None]
+        L.append(f"| {t} | {len(xs)} | {mae(xs, 's5a')} | {mae(xs, 'before')} | {mae(xs, 'after')} | "
+                 f"{mae(an, 'anchored') if an else '-'} |")
+    g1 = [r for r in s1]
+    L += [f"| S1 sanity (GEMM, attention, RMSNorm) | {len(g1)} | | {mae([r for r in g1 if r['before'] is not None], 'before')} "
+          f"| {mae(g1, 'after')} | |", ""]
+    # edge bandwidth
+    gm = [r for r in s3 + s1 if r["kernel"] in ("gemm", "attn")]
+    aff = [r for r in gm if r["after"] / r["before"] < 0.98]
+    be = [r["bytes_err"] for r in s3 if r.get("bytes_err") is not None]
+    util = []
+    for x in d.rr:
+        if x["src"] == "s3" and x["bytes"]:
+            for e in ("west", "south"):
+                links = x["R"].ry if e == "west" else x["R"].rx
+                util.append(x["bytes"][e] / x["t"] / min(P.edge_bpns[e], links * P.link_bpns))
+    L += ["**Edge bandwidth a region reaches.** Measured kernel bytes per edge over the run time stay below the "
+          f"S5a stub `min(P_e, links L)` on every S3 run (largest {max(util):.2f} of it, splitN on 1x8 and 1x4): an "
+          "average over the run cannot show a peak cap, it only does not contradict it. The model's traffic matches "
+          f"the counters on every S3 GEMM run (largest per-edge error {_pct(max(be))}). The check that tells the "
+          f"forms apart is the run time where the edge term binds in the model: on {len(aff)} GEMM / attention runs "
+          "(regions with a side of 1 or 2), median measured / model - 1 and mean |model / measured - 1|: stub "
+          f"(`κ` = 1) {_pct(statistics.median(r['t'] / r['before'] for r in aff) - 1)}, {mae(aff, 'before')}; "
+          f"no edge cap at all {_pct(statistics.median(r['t'] / r['nocap'] for r in aff) - 1)}, {mae(aff, 'nocap')} "
+          f"(up to {max(r['t'] / r['nocap'] for r in aff):.2f}x under-predicted); `κ` = {P.edge_link_factor:g} "
+          f"{_pct(statistics.median(r['t'] / r['after'] for r in aff) - 1)}, {mae(aff, 'after')}; the runs the edge "
+          f"term does not touch: {_pct(statistics.median(r['t'] / r['after'] for r in gm if r not in aff) - 1)} "
+          "(4.2 step 6 for the grid). So a region reaches about "
+          f"{P.edge_link_factor:g} links' worth of bandwidth per region row (west) or column (south), not one "
+          "(estimate; which NoC paths carry it is not modelled).", ""]
+    # rho
+    sk = [r for r in s3 if r.get("rho") is not None and r["rho"] > 1]
+    L += ["**Reduction factor ρ on the region's group grid.** The S3 runs have no traces, so ρ shows only in the "
+          "total time. splitK runs on S3 with ρ > 1 (the rest have ρ = 1): "
+          + "; ".join(f"{r['region']} `{r['setting'].split(' ')[0]}` ρ = {r['rho']}: measured / model "
+                      f"{r['t'] / r['after']:.2f} (ρ = 1: {r['t'] / r['rho1']:.2f})" for r in sk)
+          + ". The reduction is a small part of these runs; both forms are within the spread of the other region "
+          "runs. Consistent with the rule, not isolated by these runs (S6 traces could).", ""]
+    # sync dependence
+    ks = cost_fit.kstep_split_fit(d.post, A, P)
+    cls = lambda r: ("1 cluster" if r["sxsy"] == 1 else "1 row (s_y = 1)" if "y1g" in r["setting"]  # noqa: E731
+                     else "2D")
+    L += ["**Do the fitted sync constants depend on group or region size?** GEMM measured / model (after) by group "
+          "shape and active clusters (`g s_x s_y`), S3 and S1 runs:", "",
+          "| group | active clusters | runs | median | min | max | residual per K step, median (ns) |",
+          "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]
+    gg = [r for r in s3 + s1 if r["kernel"] == "gemm"]
+    for c_ in ("1 cluster", "1 row (s_y = 1)", "2D"):
+        for lab, cond in (("<= 8", lambda r: r["active"] <= 8), (">= 16", lambda r: r["active"] >= 16)):
+            xs = [r for r in gg if cls(r) == c_ and cond(r)]
+            if not xs:
+                continue
+            q = sorted(r["t"] / r["after"] for r in xs)
+            L.append(f"| {c_} | {lab} | {len(xs)} | {statistics.median(q):.2f} | {q[0]:.2f} | {q[-1]:.2f} | "
+                     f"{statistics.median((r['t'] - r['after']) / r['n_kstep'] for r in xs):+.0f} |")
+    at = [r for r in s3 + s1 if r["kernel"] == "attn"]
+    small = [r for r in gg if cls(r) != "2D" and r["active"] <= 8]
+    big = [r for r in gg if cls(r) == "2D" or r["active"] >= 16]
+    L += ["", f"Groups of one cluster or one row with at most 8 active clusters run faster than the model (median "
+          f"{statistics.median(r['t'] / r['after'] for r in small):.2f}, residual about "
+          f"{abs(statistics.median((r['t'] - r['after']) / r['n_kstep'] for r in small)):.0f} ns per K step against "
+          f"`c_k` = {P.gemm_kstep:.0f} ns); 2D groups and groups with 16 or more active clusters sit at median "
+          f"{statistics.median(r['t'] / r['after'] for r in big):.2f}. The full-mesh runs do not show it: splitting `c_k` by multicast "
+          f"direction on the sweep sources gives `c_k0` {ks[1]:.0f}, `+[s_x > 1]` {ks[2]:.0f}, `+[s_y > 1]` "
+          f"{ks[3]:.0f} ns, i.e. no group-shape dependence (on the full mesh one-cluster groups come with 64 groups "
+          "and heavy edge contention, so the two causes are confounded there). Not fitted: the trend is clear on "
+          "the region runs but its cause (cheap synchronisation in small groups or a smaller transfer cost per "
+          "load when few clusters share an edge) is not isolated, and one GEMM shape is too narrow a base. "
+          "FlatAttention: " + "; ".join(
+              f"s{k} {statistics.median(r['t'] / r['after'] for r in at if r['setting'].startswith('attn_s' + k)):.2f}"
+              for k in sorted({r['setting'][6:9] for r in at}))
+          + " (median measured / model by group shape); with 5 head rounds and `s_x` >= 4: "
+          + ", ".join(f"{r['region']} `{r['setting'].split(' ')[0]}` {r['t'] / r['after']:.2f}"
+                      for r in sorted(at, key=lambda r: r["region"]) if r.get("rounds", 1) >= 5 and r["sxsy"] >= 4)
+          + ": the per-round collective cost along `s_x` is under-counted when rounds repeat. The full-mesh training set has no `s_x = 1` setting, so `c_it` "
+          "cannot be split there either; reported, not fitted. Ranking inside one region is what S6 checks.", ""]
+    # row kernels
+    fm = cost_fit.row_fullmesh_check(d.rr, P)
+    L += ["**Row kernels** (3.5). Fitted per type on the S3 runs:", "",
+          "| type | S3 shape | c (ns) | e (ns per element) | S3 mean error | full-mesh runs of the op at other "
+          "shapes: measured / model |", "| --- | --- | ---: | ---: | ---: | --- |"]
+    for t in cm.ROW_TYPES:
+        xs = [r for r in s3 if r["type"] == t]
+        c, e = P.row[t]
+        oth = ", ".join(f"{z['rows']}x{z['n']} {z['t'] / z['model']:.2f}" for z in fm if z["type"] == t)
+        L.append(f"| {t} | {xs[0]['setting']} | {c:.0f} | {e:.4f} | {mae(xs, 'after')} | {oth} |")
+    sn = [r for r in s1 if r["kernel"] not in ("gemm", "attn")]
+    L += ["", "On its own shape the form `c + n_loc N e` holds within a few % from 1 to 50 rows per cluster "
+          "(15 regions). Carried to other shapes at 8 x 8 (S2 reruns) it is off by up to 1.9x (RoPE view mode, "
+          "pipelined Eltwise on `3072x768` with input and output on one edge, where the HBM edge, absent from the row "
+          "model, binds), which is why composition uses the anchored form: each W1 key's own full-mesh time plus the "
+          "per-row cost of the extra rows. Held out: the two S1 RMSNorm runs (2x4, 4x4): "
+          + ", ".join(f"{r['region']} {r['t'] / r['after']:.2f} (anchored {r['t'] / r['anchored']:.2f})"
+                      for r in sn if r.get("anchored")) + " (measured / model).", ""]
+    # per run table
+    L += ["**Every region run** (measured / model; before = `κ` 1, after = stored parameters):", "",
+          "| src | region | type | setting | measured ns | S5a | before | after | anchored |",
+          "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |"]
+    f2 = lambda r, k: f"{r['t'] / r[k]:.2f}" if r.get(k) else "-"                  # noqa: E731
+    for r in sorted(rep, key=lambda r: (types.index(r["type"]) if r["type"] in types else 99, r["src"] != "s3",
+                                        -r["n_clusters"], r["region"])):
+        L.append(f"| {r['src']} | {r['region']} | {r['type']} | `{r['setting']}` | {r['t']:,} | {f2(r, 's5a')} | "
+                 f"{f2(r, 'before')} | {f2(r, 'after')} | {f2(r, 'anchored')} |")
+    return L + [""]
+
+
 def s5_limits_section(d: Data, ps, at_ratio) -> list[str]:
     rs = sorted(p["ratio_s5"] for p in ps)
     return ["", "## 6. Limits and next steps", "",
             f"* **Absolute level.** S5 is within {rs[0]:.2f}x to {rs[-1]:.2f}x of the fastest run of each shape "
             "(kernel_model: 1.1x to 13.1x). Its synchronisation constants are fitted, not derived from the barrier "
-            "implementation; they are per K step and per output step on the full mesh and may change with the "
-            "group size on a region (part b).",
-            "* **Region terms are stubs** (3.4): reachable edge bandwidth from a region, the reduction factor on the "
-            "region's group grid. Part b fits or checks them on the S3 and S6 region runs.",
+            "implementation. On regions, groups of one cluster or one row with few active clusters run about 8 % "
+            "faster than the model and FlatAttention with repeated head rounds and `s_x` >= 4 up to 21 % slower "
+            "(5.4); both reported, not fitted.",
+            "* **Region terms** (5.4): `κ` fitted on one GEMM shape and one attention shape per region; `ρ` on "
+            "regions consistent but not isolated (no traces); the row-kernel model holds on its own shape, other "
+            "shapes go through the anchored form. S6 (several shapes per stage, every legal candidate, traces) is "
+            "the check of ranking on a region: first-choice gap and rank correlation per region.",
+            "* **splitK times.** The sweep sources were not rerun after the race fix R-C5b; their splitK times are "
+            "pre-fix times plus `c_mn,red S` (estimate, from 20 S2 pairs with a spread of 3 to 1306 ns).",
             "* **Async FlatAttention** rests on one checked async run (training) plus one held out.",
-            "* **Kernel build.** All fitted values come from runs of the kernels before the region branch (plan step "
-            "S1); S1's splitK race fix (C5b) makes splitK runs slower, so the constants are refitted when the S2 "
-            "reruns exist.",
+            "* **Kernel build.** The full-mesh constants come from runs of the kernels before the region branch, "
+            "corrected for R-C5b (4.2 step 3); code placement moves times by up to 7 % (M1).",
             "* **Correctness is not modelled.** splitK with idle clusters or more than 2 N steps per group gives wrong "
             "output (`wrong-output-runs-h1.md`); the legality filters in `workload_modeling.region` remove such "
             "settings, the model ranks what remains.",
@@ -752,6 +979,7 @@ def render(d: Data) -> str:
         L.append(f"| `{p['shape']}` | {p['n']} | {p['rho_old']:.2f} | {p['rho_new']:.2f} | {p['top_old']:.2f} | "
                  f"{p['top_new']:.2f} | {p['ratio']:.2f} |")
     L += s5_validation_section(d, ps)
+    L += s5_region_section(d)
     # ---------------------------------------------------------------- 6. limits
     L += s5_limits_section(d, ps, at_ratio)
     return "\n".join(L)
@@ -760,7 +988,7 @@ def render(d: Data) -> str:
 def write(d: Data | None = None) -> None:
     d = d or Data()
     OUT_SVG.write_text(scatter_svg(d) + "\n")
-    OUT_SVG_S5.write_text(scatter_svg(d, "s5", "S5 model") + "\n")
+    OUT_SVG_S5.write_text(scatter_svg(d, "s5", "S5 model", "t5") + "\n")
     md = render(d)
     OUT_MD.write_text(md + "\n")
     svg = OUT_SVG.read_text()

@@ -14,12 +14,23 @@ Fit, in this order (every step deterministic, pure Python):
      measured kernel bytes of every checked GEMM run (both edges).
   2. DMA latency, multicast latency, reduction latency: medians over the traced GEMM runs of (transfer time -
      bandwidth part of the model), per transfer kind.
-  3. GEMM constants (per call, per K step, per output step, per output step with a group reduction): weighted
-     least squares on relative error, t_meas ~ t_pipe0 + c . counts, over the training GEMM runs (sweep sources),
-     runs whose model is HBM-bound left out of the fit; constants clipped at 0.
-  4. FlatAttention constants (per call, per iteration, per row block, Spatz ns per score element): the same on the
+  3. R-C5b (plan step S5b): the splitK race fix of the region kernels (kernel c4f8bcc: the first core waits for
+     RedMulE before the end-of-step global barrier) makes every splitK output step longer. The extra time per splitK
+     output step (gemm_mnstep_red) is the median over the distinct S2 rerun pairs (results/region_regress_h1.csv,
+     attribution R-C5b: the same setting before and after the fix) of (new - old) / output steps. Every pre-fix splitK
+     time is then made post-fix: the S2 rerun time where the run was rerun, otherwise the pre-fix time plus that term
+     (estimate; the sweep sources were not rerun).
+  4. GEMM constants (per call, per K step, per output step): weighted least squares on relative error,
+     t ~ t_pipe0 + c_mn,red S_splitK + c . counts, over the training GEMM runs (sweep sources, post-fix times), runs
+     whose model is HBM-bound left out of the fit; constants clipped at 0. (S5a, before the fix: c_mn,red was a fourth
+     free constant of this fit, clipped at 0; `fit(..., rc5b=False)` reproduces it.)
+  5. FlatAttention constants (per call, per iteration, per row block, Spatz ns per score element): the same on the
      attn_sweep runs (async runs: which of DMA, RedMulE and Spatz sets the pace is decided with the current
      Spatz value, 5 rounds).
+  6. Region terms (S5b) on the region runs (results/region_runs_h1.csv: S3 smoke runs on 15 regions, S1 sanity runs
+     that are not splitK): edge_link_factor kappa, the grid value in 1, 1.25, ..., 4 with the smallest mean
+     |model / measured - 1| over the GEMM and FlatAttention region runs (all other constants fixed; at FULL kappa has
+     no effect). Row kernels: per type, c and e of t = c + n_loc N e by the same least squares on the S3 runs.
 Held out: the plan sources (another run source on the plan's padded, head-major shapes) for both kernels, and
 leave-one-shape-out over the 21 sweep shapes for GEMM.
 """
@@ -34,7 +45,7 @@ import statistics
 from pathlib import Path
 
 from . import constants, cost_model as CM, kernel_model as KM
-from .region import FULL
+from .region import FULL, Region
 
 REPO = Path(__file__).resolve().parents[3]
 RES = REPO / "infra" / "kernel-runs" / "results"
@@ -92,7 +103,8 @@ def gemm_runs() -> list[dict]:
                         if h and h["status"] == "ok" else None)
                 out.append(dict(src=src, kind=kind, shape=shape, cand=r["cand"],
                                 group=shape if kind == "sweep" else r.get("vid") or r["key"],
-                                s=setting(r), t=int(r["time_ns"]), r=r, bytes=meas,
+                                s=setting(r), t=int(r["time_ns"]), t_pre=int(r["time_ns"]), t_src="measured",
+                                r=r, bytes=meas,
                                 edges=_edges(TENSOR, CM.EDGES_GEMM, edges.get(r["run_dir"]))))
     return out
 
@@ -251,18 +263,72 @@ def fit_dma(P, sweep_only: bool = False) -> dict:
 GEMM_C = ("gemm_call", "gemm_kstep", "gemm_mnstep", "gemm_mnstep_red")
 
 
-def fit_gemm(runs, A, P) -> tuple[Params, int]:
+def fit_gemm(runs, A, P, free_red: bool = False) -> tuple[Params, int]:
+    """Step 4. free_red: c_mn,red is a fourth free constant (S5a); otherwise it is kept at P's value (the R-C5b term
+    of step 3) and moved into the base of each row."""
+    names = GEMM_C if free_red else GEMM_C[:3]
     rows = []
     for x in runs:
         t = CM.gemm_terms(*x["s"], A, P, FULL, x["edges"])
         x["_terms"] = t
-        rows.append((x, (x["t"], t["t_pipe0"], [1.0, t["n_kstep"], t["n_mnstep"], t["n_mnstep_red"]])))
+        cnt = [1.0, t["n_kstep"], t["n_mnstep"], t["n_mnstep_red"]]
+        base = t["t_pipe0"] + (0.0 if free_red else P.gemm_mnstep_red * t["n_mnstep_red"])
+        rows.append((x, (x["t"], base, cnt[:len(names)])))
     used = [r for _, r in rows]
     for _ in range(5):
         c = wls(used)
-        Pn = dataclasses.replace(P, **dict(zip(GEMM_C, c)))
+        Pn = dataclasses.replace(P, **dict(zip(names, c)))
         used = [r for x, r in rows if r[1] + sum(a * b for a, b in zip(c, r[2])) >= x["_terms"]["t_hbm"]]
     return Pn, len(used)
+
+
+# ------------------------------------------------------------------------------------------- R-C5b (S5b)
+def s2_pairs(runs) -> list[dict]:
+    """Distinct (setting, pre-fix time) pairs of the S2 rerun attributed to R-C5b: the pre-fix run (a plan-source run
+    of `runs`), the S2 time with the fixed kernel, the difference and the output steps S = M_it N_it."""
+    by_dir = {x["r"]["run_dir"]: x for x in runs}
+    out, seen = [], set()
+    for r in _rows("region_regress_h1.csv"):
+        if r.get("kernel") != "gemm" or "R-C5b" not in r.get("attribution", "") or r.get("status") != "ok":
+            continue
+        x = by_dir.get(r["old_run_dir"])
+        if x is None:
+            continue
+        sig = (x["s"], int(r["old_ns"]))
+        if sig in seen:
+            continue
+        seen.add(sig)
+        m_it, n_it, k_it = KM.iterations(*x["s"])
+        out.append(dict(key=r["key"], setting=r["setting"], cand=x["cand"], s=x["s"], old=int(r["old_ns"]),
+                        new=int(r["new_ns"]), delta=int(r["new_ns"]) - int(r["old_ns"]), S=m_it * n_it,
+                        K=k_it, old_build=r.get("old_kernel", "")))
+    return out
+
+
+def fit_wait(pairs) -> float:
+    """Step 3: median over the distinct pairs of (new - old) / S (ns per splitK output step, estimate)."""
+    return statistics.median(p["delta"] / p["S"] for p in pairs)
+
+
+def postfix(runs, wait: float) -> list[dict]:
+    """Copies of the runs with post-fix splitK times: the S2 rerun time of a rerun plan run, otherwise the pre-fix
+    time plus wait x S (t_src: measured, s2, corrected). Non-splitK runs are unchanged."""
+    s2 = {}
+    for r in _rows("region_regress_h1.csv"):
+        if r.get("kernel") == "gemm" and "R-C5b" in r.get("attribution", "") and r.get("status") == "ok":
+            s2[r["old_run_dir"]] = int(r["new_ns"])
+    out = []
+    for x in runs:
+        y = dict(x)
+        if x["s"][-1] == "splitK":
+            new = s2.get(x["r"]["run_dir"])
+            if new is not None:
+                y.update(t=new, t_src="s2")
+            else:
+                m_it, n_it, _ = KM.iterations(*x["s"])
+                y.update(t=round(x["t_pre"] + wait * m_it * n_it), t_src="corrected")
+        out.append(y)
+    return out
 
 
 ATTN_C = ("attn_call", "attn_iter", "attn_row", "spatz_elem")
@@ -294,8 +360,9 @@ Params = CM.Params
 def seed_params(c: constants.Constants | None = None) -> Params:
     """Parameters with every fitted value zeroed (the fit's starting point; measured values from constants)."""
     P = CM.params(c)
-    zero = {f.name: 0.0 for f in dataclasses.fields(P) if f.name not in ("link_bpns", "edge_bpns", "burst")}
-    return dataclasses.replace(P, **zero)
+    zero = {f.name: 0.0 for f in dataclasses.fields(P)
+            if f.name not in ("link_bpns", "edge_bpns", "burst", "edge_link_factor", "row")}
+    return dataclasses.replace(P, **zero, edge_link_factor=1.0, row=None)
 
 
 @dataclasses.dataclass
@@ -307,9 +374,13 @@ class Fit:
     n_gemm_train: int
     n_gemm_fit: int      # training runs not HBM-bound (the rows of the least squares)
     n_attn_train: int
+    pairs: list = dataclasses.field(default_factory=list)   # S2 R-C5b pairs (rc5b fit only)
+    runs: list = dataclasses.field(default_factory=list)    # the GEMM runs the fit used (post-fix times if rc5b)
 
 
-def fit(runs=None, aruns=None, c=None) -> Fit:
+def fit(runs=None, aruns=None, c=None, rc5b: bool = True) -> Fit:
+    """The full fit. rc5b=True (S5b, stored in constants.yaml): steps 1-5 with post-fix splitK times. rc5b=False:
+    the S5a fit on the pre-fix times (c_mn,red a free constant), kept for the before / after comparison."""
     c = c or constants.load()
     A = KM.arch(c)
     runs = runs if runs is not None else gemm_runs()
@@ -319,19 +390,93 @@ def fit(runs=None, aruns=None, c=None) -> Fit:
     P = dataclasses.replace(P, burst=burst)
     dma = fit_dma(P)
     P = dataclasses.replace(P, dma_lat=dma["dma_lat"], bcast_lat=dma["bcast_lat"], red_lat=dma["red_lat"])
+    pairs = []
+    if rc5b:
+        pairs = s2_pairs(runs)
+        P = dataclasses.replace(P, gemm_mnstep_red=fit_wait(pairs))
+        runs = postfix(runs, P.gemm_mnstep_red)
     train = [x for x in runs if x["kind"] == "sweep"]
-    P, nfit = fit_gemm(train, A, P)
+    P, nfit = fit_gemm(train, A, P, free_red=not rc5b)
     atrain = [x for x in aruns if x["kind"] == "train"]
     P = fit_attn(atrain, A, P)
-    return Fit(burst, scores, dma, P, len(train), nfit, len(atrain))
+    if rc5b:
+        rr = region_runs()
+        P = dataclasses.replace(P, edge_link_factor=fit_edge_factor(rr, A, P)[0], row=fit_rows(rr))
+    return Fit(burst, scores, dma, P, len(train), nfit, len(atrain), pairs, runs)
 
 
-def loso(runs, A, P) -> list[dict]:
+# ------------------------------------------------------------------------------------------- regions (S5b)
+def region_runs() -> list[dict]:
+    """Region runs (results/region_runs_h1.csv, written by kernel-runs/cost_inputs.py): src (s3, s1, s2), region,
+    kernel type, measured time, the setting as built, tensor edges, measured kernel bytes per edge if any."""
+    hbm = {r["run_dir"]: r for r in _rows("hbm_bytes_h1.csv")}
+    out = []
+    for r in _rows("region_runs_h1.csv"):
+        if str(r.get("bad") or "0") != "0":
+            continue
+        rx, ry = map(int, r["region"].split("x"))
+        x = dict(src=r["src"], name=r["name"], region=r["region"], R=Region(0, 0, rx, ry), kernel=r["kernel"],
+                 type=r["type"], t=int(r["time_ns"]), r=r)
+        if r["kernel"] == "gemm":
+            x["s"] = tuple(int(r[k]) for k in ("m_size", "n_size", "k_size", "m_tile", "n_tile", "k_tile", "sx",
+                                               "sy", "groups")) + (r["strategy"],)
+            x["edges"] = _edges(TENSOR, CM.EDGES_GEMM, r["edges"])
+        elif r["kernel"] == "attn":
+            x["a"] = (int(r["hq"]), int(r["hkv"]), int(r["q_pad"]), int(r["kv_pad"]), 64, int(r["sx"]), int(r["sy"]),
+                      int(r["Br"]), int(r["Bc"]), int(r["async"]))
+            x["edges"] = _edges(ATTN_TENSOR, CM.EDGES_ATTN, r["edges"])
+        else:
+            x.update(rows=int(r["m_size"]), n=int(r["n_size"]), op=r["op"])
+        h = hbm.get(r["run_dir"])
+        x["bytes"] = ({e: float(h[f"kernel_{e}"]) for e in ("west", "south")}
+                      if h and h["status"] == "ok" else None)
+        out.append(x)
+    return out
+
+
+def region_model(x: dict, A, P) -> float:
+    """Model time of a GEMM or FlatAttention region run."""
+    if x["kernel"] == "gemm":
+        return CM.gemm_ns(*x["s"], A, P, x["R"], x["edges"])["est_ns"]
+    return CM.attn_ns(*x["a"], A, P, x["R"], x["edges"])["est_ns"]
+
+
+def region_mae(xs, A, P) -> float:
+    return statistics.mean(abs(region_model(x, A, P) / x["t"] - 1) for x in xs)
+
+
+KAPPA_GRID = tuple(1 + 0.25 * i for i in range(13))
+
+
+def fit_edge_factor(rr, A, P) -> tuple[float, dict]:
+    """Step 6a: kappa with the smallest mean |model / measured - 1| over the GEMM and attention region runs (S3, S1).
+    Returns (kappa, {kappa: MAE})."""
+    xs = [x for x in rr if x["kernel"] in ("gemm", "attn") and x["src"] in ("s3", "s1")]
+    sc = {k: region_mae(xs, A, dataclasses.replace(P, edge_link_factor=k)) for k in KAPPA_GRID}
+    return min(sc, key=sc.get), sc
+
+
+def row_s3_op(rr) -> dict:
+    """The op of each row-kernel type in the S3 runs (one W1 shape per type)."""
+    return {x["type"]: x["op"] for x in rr if x["src"] == "s3" and x["kernel"] not in ("gemm", "attn")}
+
+
+def fit_rows(rr) -> dict:
+    """Step 6b: per row-kernel type, (c, e) of t = c + n_loc N e, least squares on relative error over the S3 runs."""
+    out = {}
+    for typ in CM.ROW_TYPES:
+        xs = [x for x in rr if x["src"] == "s3" and x["type"] == typ]
+        c, e = wls([(x["t"], 0.0, [1.0, CM.row_rows(typ, x["rows"], x["R"]) * x["n"]]) for x in xs])
+        out[typ] = (c, e)
+    return out
+
+
+def loso(runs, A, P, free_red: bool = False) -> list[dict]:
     """Leave one sweep shape out: refit the GEMM constants without it, score it."""
     train = [x for x in runs if x["kind"] == "sweep"]
     out = []
     for sh in sorted({x["shape"] for x in train if x["src"] != "gemm_transpose"}):
-        Pk, _ = fit_gemm([x for x in train if x["shape"] != sh], A, P)
+        Pk, _ = fit_gemm([x for x in train if x["shape"] != sh], A, P, free_red)
         xs = [x for x in train if x["shape"] == sh and x["src"] != "gemm_transpose"]
         for x in xs:
             x["loso"] = CM.gemm_ns(*x["s"], A, Pk, FULL, x["edges"])["est_ns"]
@@ -385,12 +530,12 @@ def spatz_trace_check(A, P) -> list[float]:
     return sorted(out)
 
 
-def plan_heldout_clean(runs, A, P) -> tuple[dict, dict]:
+def plan_heldout_clean(runs, A, P, free_red: bool = False) -> tuple[dict, dict]:
     """The plan-source held-out check with nothing fitted on plan runs: latencies from the sweep-source traces only,
     GEMM constants refitted on top. Returns (latencies, plan summary)."""
     d = fit_dma(P, sweep_only=True)
     Pc = dataclasses.replace(P, dma_lat=d["dma_lat"], bcast_lat=d["bcast_lat"], red_lat=d["red_lat"])
-    Pc, _ = fit_gemm([x for x in runs if x["kind"] == "sweep"], A, Pc)
+    Pc, _ = fit_gemm([x for x in runs if x["kind"] == "sweep"], A, Pc, free_red)
     xs = [dict(x, clean=CM.gemm_ns(*x["s"], A, Pc, FULL, x["edges"])["est_ns"]) for x in runs if x["kind"] == "plan"]
     return d, summary(per_group(xs, "clean"))
 
@@ -426,30 +571,130 @@ def ablations(runs, A, P) -> list[tuple[str, dict, dict]]:
     return [(lab, summary(per_group(sw, k)), summary(per_group(pl, k))) for k, lab in names]
 
 
+def full_mesh_validation(runs, A, P, free_red: bool = False) -> dict:
+    """The cost-model page's full-mesh numbers for one data set and parameter set: sweep shapes, plan variants, leave
+    one shape out (constants refitted), the plan check with nothing fitted on plan runs."""
+    xs = [dict(x, new=CM.gemm_ns(*x["s"], A, P, FULL, x["edges"])["est_ns"]) for x in runs]
+    sw = [x for x in xs if x["kind"] == "sweep" and x["src"] != "gemm_transpose"]
+    pl = [x for x in xs if x["kind"] == "plan"]
+    return dict(sweep=summary(per_group(sw, "new")), plan=summary(per_group(pl, "new")),
+                loso=summary(loso(runs, A, P, free_red)), clean=plan_heldout_clean(runs, A, P, free_red)[1],
+                sweep_pg=per_group(sw, "new"), plan_pg=per_group(pl, "new"))
+
+
 def main():
     c = constants.load()
     A = KM.arch(c)
     runs, aruns = gemm_runs(), attn_runs()
+    old = fit(runs, aruns, c, rc5b=False)
     f = fit(runs, aruns, c)
     print("burst", f.burst, {k: round(v, 4) for k, v in f.burst_scores.items()})
-    print("dma", {k: round(v, 1) if isinstance(v, float) else v for k, v in f.dma.items()})
-    print("params", f.P)
-    print("gemm train", f.n_gemm_train, "fit rows", f.n_gemm_fit, "attn train", f.n_attn_train)
-    Pc = CM.params(c)
-    for x in runs:
-        x["new"] = CM.gemm_ns(*x["s"], A, f.P, FULL, x["edges"])["est_ns"]
-        x["old"] = KM.gemm_ns(*x["s"], A)["est_ns"]
-    sw = [x for x in runs if x["kind"] == "sweep" and x["src"] != "gemm_transpose"]
-    for key in ("old", "new"):
-        print("sweep", key, summary(per_group(sw, key)))
-        print("plan ", key, summary(per_group([x for x in runs if x["kind"] == "plan"], key)))
-    print("loso ", summary(loso(runs, A, f.P)))
-    for x in aruns:
-        x["new"] = CM.attn_ns(*attn_args(x), A, f.P, FULL, x["edges"])["est_ns"]
-    for lab, a, b in ablations(runs, A, f.P):
-        print(f"{lab:70} sweep rho {a['mean_rho']:.3f} within {a['within']}/{a['groups']} | plan rho {b['mean_rho']:.3f} within {b['within']}/{b['groups']}")
-    print("stored params equal fit:", Pc == f.P)
+    print("dma", {k: round(v, 1) if isinstance(v, float) else v for k, v in f.dma.items() if k != "red_rows"})
+    print("S5a params", old.P)
+    print("S5b params", f.P)
+    print("pairs", len(f.pairs), "wait", f.P.gemm_mnstep_red)
+    for lab, rs, P, fr in (("S5a on pre-fix", runs, old.P, True), ("S5a on post-fix", f.runs, old.P, True),
+                           ("S5b on post-fix", f.runs, f.P, False)):
+        v = full_mesh_validation(rs, A, P, fr)
+        print(f"{lab:18}", {k: (round(v[k]["mean_rho"], 3), v[k]["within"], v[k]["groups"])
+                            for k in ("sweep", "plan", "loso", "clean")})
+    print("stored params equal fit:", CM.params(c) == f.P)
 
 
 if __name__ == "__main__":
     main()
+
+
+# ------------------------------------------------------------------------------------------- region report (S5b)
+def _setting_name(x: dict) -> str:
+    if x["kernel"] == "gemm":
+        Mp, Np, Kp, mt, nt, kt, sx, sy, g, st = x["s"]
+        return f"{st}_x{sx}y{sy}g{g}_t{mt}x{nt}x{kt} @{Mp}x{Np}x{Kp}"
+    if x["kernel"] == "attn":
+        hq, hkv, qp, kvp, _, sx, sy, Br, Bc, a = x["a"]
+        return f"attn_s{sx}x{sy}_b{Br}x{Bc}{'_async' if a else ''} @{qp}x{kvp}"
+    return f"{x['op'] or x['type']} {x['rows']}x{x['n']}"
+
+
+def row_anchor(x: dict, rr) -> dict | None:
+    """The S2 full-mesh rerun of the same row kernel (type, op, rows, row length) as region run x, if any."""
+    return next((y for y in rr if y["src"] == "s2" and y["type"] == x["type"] and y["op"] == x["op"]
+                 and y["rows"] == x["rows"] and y["n"] == x["n"]), None)
+
+
+def region_report(rr, A, P, Pa=None) -> list[dict]:
+    """Per region run (S3 and S1; S2 rows are anchors only): measured time, model before the region terms (kappa = 1,
+    the S5a stub; row kernels: no model), after (stored parameters), for row kernels the anchored model, and with
+    Pa the S5a parameters (pre-fix constants, stub)."""
+    Pb = dataclasses.replace(P, edge_link_factor=1.0)
+    out = []
+    for x in rr:
+        if x["src"] == "s2":
+            continue
+        row = dict(src=x["src"], region=x["region"], type=x["type"], kernel=x["kernel"], setting=_setting_name(x),
+                   t=x["t"], n_clusters=x["R"].n_clusters)
+        if x["kernel"] in ("gemm", "attn"):
+            row.update(before=region_model(x, A, Pb), after=region_model(x, A, P),
+                       s5a=region_model(x, A, Pa) if Pa else None,
+                       nocap=region_model(x, A, dataclasses.replace(P, edge_link_factor=1e6)))
+            if x["kernel"] == "gemm":
+                t = CM.gemm_terms(*x["s"], A, P, x["R"], x["edges"])
+                row.update(n_kstep=t["n_kstep"], sxsy=x["s"][6] * x["s"][7], g=x["s"][8],
+                           active=x["s"][6] * x["s"][7] * x["s"][8], strategy=x["s"][9])
+                if x["bytes"]:
+                    mb = CM.gemm_traffic(*x["s"], P, x["edges"])
+                    row["bytes_err"] = max(abs(x["bytes"][e] / mb[e] - 1) for e in mb if mb[e])
+                if x["s"][9] == "splitK":
+                    with _rho_one():
+                        row["rho1"] = region_model(x, A, P)
+                    row["rho"] = CM.reduce_factor(*x["s"][6:9], x["R"])
+            else:
+                row.update(sxsy=x["a"][5] * x["a"][6], rounds=CM.attn_terms(*x["a"], A, P, x["R"], x["edges"])["rounds"])
+        else:
+            row.update(before=None, after=CM.row_ns(x["type"], x["rows"], x["n"], P, x["R"]),
+                       n_loc=CM.row_rows(x["type"], x["rows"], x["R"]))
+            a = row_anchor(x, rr)
+            if a:
+                row["anchored"] = CM.row_anchored_ns(x["type"], x["rows"], x["n"], a["t"], P, x["R"])
+        out.append(row)
+    return out
+
+
+class _rho_one:
+    """Context: splitK reduction factor 1 everywhere (sensitivity check of the rho rule on regions)."""
+    def __enter__(self):
+        self.f = CM.reduce_factor
+        CM.reduce_factor = lambda sx, sy, g, region=FULL: 1
+    def __exit__(self, *a):
+        CM.reduce_factor = self.f
+
+
+def row_fullmesh_check(rr, P) -> list[dict]:
+    """The row model (fitted on one shape per type, S3) on the S2 full-mesh reruns of the same type and op at other
+    shapes: how far the per-element cost carries to other shapes (one entry per distinct (type, op, shape, time))."""
+    ops = row_s3_op(rr)
+    out, seen = [], set()
+    for x in rr:
+        if x["src"] != "s2" or ops.get(x["type"]) != x["op"]:
+            continue
+        sig = (x["type"], x["rows"], x["n"], x["t"])
+        if sig in seen:
+            continue
+        seen.add(sig)
+        out.append(dict(type=x["type"], name=x["name"], rows=x["rows"], n=x["n"], t=x["t"],
+                        model=CM.row_ns(x["type"], x["rows"], x["n"], P, FULL)))
+    return out
+
+
+def kstep_split_fit(runs, A, P) -> list[float]:
+    """Does the per-K-step constant depend on the group shape on the full mesh? c_0, c_k0, c_k,x [s_x > 1],
+    c_k,y [s_y > 1], c_mn by the step-4 least squares on the sweep sources (post-fix times)."""
+    rows = []
+    for x in runs:
+        if x["kind"] != "sweep":
+            continue
+        t = CM.gemm_terms(*x["s"], A, P, FULL, x["edges"])
+        sx, sy, nk = x["s"][6], x["s"][7], t["n_kstep"]
+        rows.append((x["t"], t["t_pipe0"] + P.gemm_mnstep_red * t["n_mnstep_red"],
+                     [1.0, nk, nk * (sx > 1), nk * (sy > 1), t["n_mnstep"]]))
+    return wls(rows)
