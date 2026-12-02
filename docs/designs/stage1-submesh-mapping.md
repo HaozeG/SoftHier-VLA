@@ -301,8 +301,8 @@ entry in the wiki patch log `softhier-kernel-repo` (finding ID, change, upstream
 | L1 | region sides powers of two; origin a multiple of the side on each axis (multicast masks match coordinate bits, `floonoc_router.cpp` `check_target`) | region placement | in force (D2, D6); S3: all 15 region shapes at (0, 0), 10 kernel types pass; S1 also at (4, 4), (2, 4) |
 | L2 | group dims powers of two and dividing the region sides | GEMM / attention group shapes | in force; filter in `region.gemm_fits` |
 | L3 | splitK needs a power-of-two group count (asserted in `gemm_config.py`) | GEMM candidates | in force |
-| L4 | FlatAttention async mode handles heads in pairs: each group's head count must be even, the last group's included | attention candidates | in force; needs an opt filter |
-| L5 | FlatAttention `Br / sy` must be a multiple of 4 | attention candidates | in force; needs an opt filter |
+| L4 | FlatAttention async mode handles heads in pairs: each group's head count must be even, the last group's included | attention candidates | in force; filter `region.attn_legal` (S4b) |
+| L5 | FlatAttention `Br / sy` must be a multiple of 4 | attention candidates | in force; filter `region.attn_legal` (S4b) |
 | L6 | `12x1024x1024x64 async_s4x8_b1024x512` fails the output check; cause not investigated | attention candidates | open |
 | M1 | timing moves with code placement: shifting `main` by 16 B moved RMSNorm 50x720 from 1594 to 1703 ns (+7 %) | comparing runs built from different binaries | measurement noise to account for in S2 and S7 |
 
