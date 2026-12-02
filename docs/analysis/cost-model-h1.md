@@ -98,7 +98,7 @@ The search space is larger than two settings, so a model is needed to choose wha
 ```mermaid
 flowchart LR
   S["GEMM shape"] --> E["enumerate valid settings<br/>tiles 32-256, scales 1-8, groups, split;<br/>L1 fits, padded work <= 2.5x"]
-  E --> M["rank with kernel_model<br/>(estimate)"]
+  E --> M["rank with kernel_model or S5<br/>(estimate)"]
   M -->|"top N + K-tile variants<br/>+ best of each scale"| SIM["GVSoC runs<br/>with output check"]
   U["upstream opt() settings"] --> SIM
   TR["transposed GEMM<br/>(where block fill < 1)"] --> SIM
@@ -108,15 +108,19 @@ flowchart LR
 | | upstream | ours |
 | --- | --- | --- |
 | candidates | rules give 1-2 | every valid setting (hundreds to thousands per shape) |
-| filter | none | `kernel_model` ranking, top N simulated |
+| filter | none | model ranking (`kernel_model` for the baseline plans, the S5 model for the region sweep), top N simulated |
 | decision | fastest simulated | fastest simulated that passes the output check |
 | needs a cost model | no | yes, for ranking only |
 
 Rules for the W1 preset (`infra/kernel-runs/final_runs.py`): per kernel, the fastest checked run over every result set (stage-1 sweeps, upstream settings, transposed GEMM, pipelined Eltwise), re-run once on the current kernel build, then written to `constants.yaml` by `to_constants.py`. A run with wrong output is never a pick.
 
-## 3. The model (`workload_modeling/kernel_model.py`)
+Two ranking models exist (section 3). The switch is `gemm_sweep.RANK_MODEL` / `model_ns(..., model=)` for GEMM and `plan_sweep.ATTN_RANK` / `attn_space(..., rank=)` for FlatAttention. Both default to today's ranking (`kernel_model`, padded work per busy cluster), so the baseline plans h1_plan and h1_psweep keep their candidate lists (`tests/test_region.py`); the region sweep (plan steps S6, S7) passes `s5`.
 
-One model, used by the GEMM sweeps to rank candidates (`gemm_sweep.model_ns`) and by the kernel explorer (model time in the candidate tooltips, the block fill in the MFU split).
+## 3. The models
+
+### 3.1 kernel_model (`workload_modeling/kernel_model.py`): the baseline plans' ranking
+
+Used by the GEMM sweeps of the baseline plans to rank candidates (`gemm_sweep.model_ns`, default) and by the kernel explorer (model time in the candidate tooltips, the block fill in the MFU split).
 
 **RedMulE call.** The simulator's rule (1.4) plus a fixed overhead per call, clock `f`:
 
@@ -156,13 +160,101 @@ c_o = \frac{t_{busy}}{M_{it} N_{it} K_{it}}\,f - T_{array}(m_t, n_t, k_t)
 
 median 160 cycles; 29 of 30 runs within 160 ± 15 cycles (range 160 to 256). The array part follows the simulator's rule exactly; the overhead is constant per call whatever the tile.
 
-Not modelled: NoC broadcast and reduction traffic, barriers, pipeline fill and drain, the store of the last tile. These are why the absolute times are short (section 5).
+Not modelled in kernel_model: NoC broadcast and reduction traffic, barriers, pipeline fill and drain, the store of the last tile. These are why its absolute times are short (section 5.1); the S5 model (3.2) adds them.
 
 **MFU split** in the kernel explorer (measured MFU, with the model's block fill):
 
 ```math
 \text{MFU} = \underbrace{\frac{1}{\text{work ratio}}\, f_{array}}_{f_{pad}} \cdot \underbrace{\frac{\text{active clusters}}{64}}_{f_{occ}} \cdot f_{rest}
 ```
+
+### 3.2 S5 model, GEMM (`workload_modeling/cost_model.py` `gemm_ns`)
+
+Plan step S5 (`stage1-submesh-mapping.md` §5.4, §9.1). It follows one cluster through `SummaGEMMRun` (SummaGEMM.h): per output step `(m, n)` the first X / W tiles are loaded before any RedMulE call; each later K step's DMA (X load + row multicast, W load + column multicast, on the same DM core) overlaps the running call; every K step ends with a group barrier and a RedMulE wait; the Z tile is stored (splitK: reduced over the groups first) during the next step, and the last one after the loop by every storing cluster at once. Symbols as in 3.1; `L` NoC link bandwidth, `P_e` HBM peak of edge `e`, `b(r)` the bytes a row of `r` bytes moves in whole DRAM bursts.
+
+**Transfers.** A load of `B` bytes while `n` clusters load the same tensor from edge `e`, and a multicast:
+
+```math
+\mathrm{ld}(B, n, e) = \lambda_{dma} + \max\!\left(\frac{B}{L},\ \frac{n B}{P_e}\right),\qquad \mathrm{bc}(B) = \lambda_{bc} + \frac{B}{L}
+```
+
+with tile bytes `B_X = m_t b(2k_t)`, `B_W = k_t b(2n_t)`, `B_Z = m_t b(2n_t)`; X is loaded by `g s_y` clusters, W by `g s_x`:
+
+```math
+t_{dma} = \mathrm{ld}(B_X, g s_y, e_X) + [s_x{>}1]\,\mathrm{bc}(B_X) + \mathrm{ld}(B_W, g s_x, e_W) + [s_y{>}1]\,\mathrm{bc}(B_W),\qquad t_k = \max(t_{call},\ t_{dma})
+```
+
+**splitK reduction** of a Z tile over the groups, `ρ` = reductions sharing a link (groups numbered row-major on the region's group grid: along a column `s_y`, along a row `s_x`, both `max(s_x, s_y)`; read from the traces, 4.2):
+
+```math
+t_{red} = [\text{splitK}]\left(\lambda_{red} + \rho\,\frac{B_Z}{L}\right)
+```
+
+**Stores.** `n_last = s_x s_y` (splitK: group 0 only) or `g s_x s_y` clusters store the last tile at once; during the loop `store_step = ⌈s_x / K_it⌉` clusters per group row store per K step (`n_mid = n_last min(s_x, store_step) / s_x`). The part of a mid store not hidden behind the call:
+
+```math
+x_{mid} = \begin{cases} \max\!\left(0,\ \mathrm{ld}(B_Z, n_{mid}, e_Z) + t_{red} - \max(0, t_{call} - t_{dma})\right) & K_{it} > 1 \\ \mathrm{ld}(B_Z, n_{mid}, e_Z) + t_{red} & K_{it} = 1 \end{cases}
+```
+
+**Pipeline**, `S = M_it N_it` output steps, fitted constants `c_0` per call, `c_k` per K step, `c_mn` per output step, `c_{mn,red}` per output step with a reduction (global barrier):
+
+```math
+t_{pipe} = c_0 + S\left(t_{dma} + (K_{it}-1)\,t_k + t_{call}\right) + (S-1)\,x_{mid} + \mathrm{ld}(B_Z, n_{last}, e_Z) + t_{red} + c_k\, S K_{it} + c_{mn} S + c_{mn,red}\,[\text{splitK}]\, S
+```
+
+**HBM per edge.** Bytes the kernel moves: X and W tiles re-read per group and K step, Z written once (splitK by group 0), each row in whole bursts; tensors on the edge their run placed them (sweeps: X and Z west, W south; transposed and some plan runs: X south, `tensor_edges_h1.csv`):
+
+```math
+B_X = g\, S K_{it}\, s_y B_X^{tile},\quad B_W = g\, S K_{it}\, s_x B_W^{tile},\quad B_Z = g_Z\, S\, s_x s_y B_Z^{tile},\qquad t_{HBM} = \max_e \frac{\sum_{T \text{ on } e} B_T}{P_e}
+```
+
+**Time** (estimate):
+
+```math
+t = \max(t_{pipe},\ t_{HBM})
+```
+
+Cost: a few dozen arithmetic operations per candidate, closed form (thousands of candidates per shape in well under a second).
+
+### 3.3 S5 model, FlatAttention (`cost_model.attn_ns`)
+
+New (there was none: the sweeps ranked attention by padded work per busy cluster). From `flatcoll_run` (FlatAttention.h): rows of one KV head `Y = q_pad H_q / H_kv`, blocks `T_r = Y / B_r`, `T_c = kv_pad / B_c`, per-cluster slices `B_rs = B_r / s_y`, `B_cs = B_c / s_x`, `d = 64`; groups on region `R` and head rounds:
+
+```math
+G = \frac{|R|}{s_x s_y},\qquad \text{rounds} = \left\lceil \frac{H_{kv}}{G} \right\rceil,\qquad G_a = \min(G, H_{kv})
+```
+
+Per iteration `(head, i, j)`: K and V slice loads (`B_KV = 2 B_cs d`, by `G_a s_x` clusters) and column multicast, score call `B_rs x B_cs x d` and output call `B_rs x d x B_cs`, row max and row sum reduction + broadcast when `s_x > 1`, Spatz softmax `σ` per score element:
+
+```math
+t_{kv} = 2\,\mathrm{ld}(B_{KV}, G_a s_x, e_K) - \lambda_{dma} + [s_y{>}1]\,\mathrm{bc}(2B_{KV}),\quad t_{comp} = t_{call}(B_{rs}, B_{cs}, d) + t_{call}(B_{rs}, d, B_{cs}) + [s_x{>}1]\, 2\left(\lambda_{red} + \lambda_{bc} + \frac{4 B_{rs}}{L}\right)
+```
+
+```math
+t_{it} = \begin{cases} t_{kv} + t_{comp} + \sigma B_{rs} B_{cs} & \text{collective} \\ \max(t_{kv},\ t_{comp},\ \sigma B_{rs} B_{cs}) & \text{async (two heads in flight)} \end{cases}
+```
+
+Per row block `(head, i)`: Q load (`B_Q = 2 B_rs d`, by `G_a s_y` clusters), row multicast and output row reduction when `s_x > 1`, O store:
+
+```math
+t_{row} = \mathrm{ld}(B_Q, G_a s_y, e_Q) + [s_x{>}1]\left(\mathrm{bc}(B_Q) + \lambda_{red} + \frac{s_x B_Q}{L}\right) + \mathrm{ld}(B_Q, G_a s_y, e_O)
+```
+
+```math
+t_{pipe} = c_a + \text{rounds}\cdot T_r\left(T_c\,(t_{it} + c_{it}) + t_{row} + c_{row}\right),\qquad t = \max\!\left(t_{pipe},\ \max_e \frac{B_e}{P_e}\right)
+```
+
+with HBM bytes Q and O `H_kv Y d · 2` each, K and V `H_kv T_r kv_pad d · 2` each (K / V re-read per row block).
+
+### 3.4 Region terms (stubs, not validated)
+
+Every S5 function takes a `Region` (`workload_modeling.region`, plan step S4). The terms a region changes and that the full-mesh runs cannot validate are stubs, equal to the full-mesh behaviour at `FULL`:
+
+* reachable edge bandwidth `min(P_e, links x L)`, one NoC link per region row into the west edge and per region column into the south edge (at `FULL`: 8 x 128 = 1,024 B/ns > 512 B/ns, so `P_e`);
+* the splitK reduction factor `ρ` on the region's group grid;
+* attention groups `G = |R| / (s_x s_y)` and head rounds (exact from the kernel, not a fit).
+
+Part b of S5 checks them on the region runs of S3 and S6.
 
 ## 4. Parameters
 
@@ -175,7 +267,7 @@ From `constants.yaml` `arch.h1` (the model reads nothing else). Label: measured 
 | `p` | `arch.h1.redmule_pipe` | 1 stage | measured | arch_h1.py:55 redmule_ce_pipe (GVSoC LightRedmule times a call in output blocks of redmule_h rows x redmule_w * (redmule_pipe + 1) columns (light_redmule.cpp init_redmule_meta_data)) |
 | `f` | `arch.h1.clock_hz` | 1.0e9 Hz | measured | GVSoC soft_hier_release pulp/pulp/chips/flex_cluster/flex_cluster.py (1 GHz cluster clock, as arch.stage1) |
 | `c_o` | `arch.h1.redmule_call_overhead` | 160 cycle | estimate | RedMulE busy time per call minus the array time, over the traced GEMM runs (trace_summary_h1.json); computed in workload_modeling/cost_model_doc.py Data.overhead_fit, shown in docs/analysis/cost-model-h1.md section 3 (per RedMulE call; used by workload_modeling.kernel_model (GEMM ranking model and kernel explorer)) |
-| `t_red` | `arch.h1.splitk_reduce_step` | 300 ns | estimate | gemm_smallm_sweep.py ranking model, 2026-11-21 (a guess, not fitted) (FlooNoC group reduction of one Z tile per N step in splitK; ranking only) |
+| `t_red` | `arch.h1.splitk_reduce_step` | 300 ns | estimate | gemm_smallm_sweep.py ranking model, 2026-11-21 (a guess, not fitted) (FlooNoC group reduction of one Z tile per N step in splitK; ranking only. Kept for kernel_model (the baseline plans); superseded by reduce_latency in the S5 model (workload_modeling.cost_model)) |
 | `n_ch` | `arch.h1.hbm_channels` | 16  | measured | arch_h1.py:69 hbm_chan_placement = [8,0,0,8] (8 west, 8 south); one controller per edge (num_node_per_ctrl = hbm_node_aliase = 8, XOR scrambling) |
 | `b_ch` | `arch.h1.hbm_bw_per_channel` | 64 GB/s | measured | as arch.stage1.hbm_bw_per_channel (DRAMSys MAX BW 64.00 GB/s per controller in every H1 run; memspec 2 pseudo-channels x 64 bit x 4000 MT/s) (16 channels x 64 = 1,024 GB/s; no upstream selection rule uses it (opt(), attn_auto and the deployment flow have no bandwidth term; only analyze_results.py's roofline plot does)) |
 | `` | `arch.h1.clusters_x` | 8  | measured | arch_h1.py:27 |
@@ -184,7 +276,90 @@ From `constants.yaml` `arch.h1` (the model reads nothing else). Label: measured 
 
 Derived: block 32 x 64 x 32; RedMulE peak 1,024 MAC/ns per cluster; HBM 1,024 GB/s. Sweep limits (driver constants, `gemm_sweep.py`): tiles 32-256 in steps of 32, scales (1, 2, 4, 8), L1 budget 352 KiB for the double buffers, padded work at most 2.5x.
 
+### 4.1 S5 model parameters
+
+Measured values from the arch file; fitted values (estimate) by `workload_modeling/cost_fit.py` from the committed results, in the order below. The page recomputes the fit and checks it against `constants.yaml` (last column).
+
+| symbol | key | value | label | fit now | source |
+| --- | --- | ---: | --- | ---: | --- |
+| `L` | `arch.h1.noc_link_bits` | 1024 bit | measured |  | arch_h1.py:75 |
+| `P_e` | `arch.h1.hbm_channels_west` | 8  | measured |  | arch_h1.py:69 hbm_chan_placement = [8,0,0,8] (west, north, east, south) |
+| `P_e` | `arch.h1.hbm_channels_south` | 8  | measured |  | arch_h1.py:69 hbm_chan_placement = [8,0,0,8] (west, north, east, south) |
+| `b` | `arch.h1.dram_burst` | 64 B | estimate | 64 | DRAM access granularity: of 32, 64 and 128 B, the size whose traffic model (each 2D row rounded up to whole bursts) has the smallest mean |error| against the measured kernel bytes per edge (hbm_bytes_h1.csv) of the 689 checked GEMM runs; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `λ_dma` | `arch.h1.dma_latency` | 87.5 ns | estimate | 87.5 | median over 136 HBM loads (one entry per tensor per distinct traced GEMM run, 68 runs, trace_dma_h1.json) of the transfer time minus max(bytes / NoC link, concurrent loaders x bytes / edge peak); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `λ_bc` | `arch.h1.bcast_latency` | 10.0 ns | estimate | 10 | median over 67 traced GEMM runs of the multicast time minus bytes / NoC link (trace_dma_h1.json); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `λ_red` | `arch.h1.reduce_latency` | 16.0 ns | estimate | 16 | median over 25 traced splitK runs of the group reduction time minus bytes x reduction factor / NoC link (trace_dma_h1.json); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_0` | `arch.h1.gemm_call_const` | 539 ns | estimate | 539.1 | weighted least squares (relative error) of the measured times of the 409 checked GEMM runs of the sweep sources (gemm_sweep, gemm_smallm, gemm_upstream, gemm_transpose) on the S5 pipeline terms; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_k` | `arch.h1.gemm_kstep_sync` | 538 ns | estimate | 538 | same fit as gemm_call_const (409 sweep-source GEMM runs); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_mn` | `arch.h1.gemm_mnstep_sync` | 793 ns | estimate | 793.2 | same fit as gemm_call_const (409 sweep-source GEMM runs); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_mn,red` | `arch.h1.gemm_mnstep_red_sync` | 0 ns | estimate | 0 | same fit as gemm_call_const; the least squares gives a negative value and the term is clipped at 0 (no extra cost of the global barrier of splitK steps is visible in the data); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_a` | `arch.h1.attn_call_const` | 2334 ns | estimate | 2334 | weighted least squares (relative error) of the measured times of the 42 checked attn_sweep runs on the S5 FlatAttention terms; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_it` | `arch.h1.attn_iter_const` | 3672 ns | estimate | 3672 | same fit as attn_call_const (42 attn_sweep runs); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_row` | `arch.h1.attn_row_const` | 0 ns | estimate | 0 | same fit as attn_call_const; clipped at 0 by the least squares (no per-row-block constant beyond the modelled Q load, O reduction and store); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `σ` | `arch.h1.attn_spatz_elem` | 0.167 ns | estimate | 0.1669 | same fit as attn_call_const (42 attn_sweep runs); cross-check: Spatz busy time per score element in the traced attention runs (trace_summary_h1.json) is 0.156 to 0.281 ns; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+
+Stored values match the fit (within rounding: 1 % or 0.5 ns).
+
+### 4.2 How each value was fitted
+
+1. **DRAM burst.** Mean |error| of the model's kernel bytes per edge against the measured bytes (`hbm_bytes_h1.csv`, 689 checked GEMM runs, both edges) for each burst size: 32 B: 0.7 %, 64 B: 0.4 %, 128 B: 11.0 %. Chosen: 64 B (64 B also equals 2 pseudo-channels x 64 bit x burst length 4 of the memspec). Error distribution per run source and edge with that burst (measured / model - 1):
+
+| source | edge | runs | median | p10 | p90 | min | max | |error| <= 2 % |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| gemm_smallm_sweep | south | 87 | 0.1 % | -0.0 % | 1.9 % | -0.0 % | 3.8 % | 80 |
+| gemm_smallm_sweep | west | 87 | 0.2 % | -0.1 % | 0.9 % | -0.6 % | 1.5 % | 87 |
+| gemm_sweep | south | 220 | 0.0 % | -0.1 % | 0.2 % | -1.9 % | 4.5 % | 213 |
+| gemm_sweep | west | 220 | 0.0 % | -0.1 % | 0.4 % | -1.2 % | 1.7 % | 220 |
+| gemm_transpose | south | 83 | 0.1 % | -0.1 % | 7.7 % | -0.5 % | 11.7 % | 59 |
+| gemm_transpose | west | 83 | 0.0 % | -0.1 % | 1.6 % | -0.7 % | 5.0 % | 81 |
+| gemm_upstream | south | 19 | 0.0 % | -0.1 % | 0.1 % | -0.2 % | 4.4 % | 18 |
+| gemm_upstream | west | 19 | 0.1 % | -0.2 % | 6.4 % | -0.4 % | 12.1 % | 13 |
+| plan_runs | south | 37 | -0.0 % | -0.1 % | 0.3 % | -0.4 % | 2.0 % | 37 |
+| plan_runs | west | 36 | 0.0 % | -0.2 % | 1.8 % | -0.6 % | 14.5 % | 33 |
+| plan_sweep | south | 243 | 0.0 % | -0.1 % | 0.2 % | -0.4 % | 2.1 % | 242 |
+| plan_sweep | west | 224 | 0.0 % | -0.1 % | 0.6 % | -2.2 % | 14.5 % | 220 |
+
+Over all 1358 (run, edge) pairs: 1303 within 2 %, 1335 within 5 %, largest 14.5 %. The remaining excess is on splitK and upstream settings with short or misaligned rows (k_t = 4, 45, 90; n_t = 80, 104) and on the transposed `241x2560x960` and `50x1600x720` (W rows of 64 B re-read across many groups): traffic the burst rule does not capture fully (inference).
+
+2. **Latencies** from the traced GEMM runs (`trace_dma_h1.json`, 68 distinct runs): `λ_dma` = median of (load time - max(B / L, n B / P_e)) over 136 (run, tensor) loads = 87.5 ns; `λ_bc` = median of (multicast time - B / L) over 67 runs = 10.0 ns; `λ_red` = median of (reduction time - ρ B / L) over 25 splitK runs = 16.0 ns. The reduction factor `ρ` (3.2) is read from the same traces: group reductions along a column run at about L / s_y, 2D ones at about L / max(s_x, s_y). Per traced splitK run (median reduction of the run; model = λ_red + ρ B / L):
+
+| setting | ρ | bytes | measured ns | model ns |
+| --- | ---: | ---: | ---: | ---: |
+| `splitK_x8y1g8` | 1 | 6,400 | 70 | 66 |
+| `splitK_x8y1g8` | 1 | 8,192 | 80 | 80 |
+| `splitK_x8y1g8` | 1 | 9,600 | 91 | 91 |
+| `splitK_x8y1g8` | 1 | 9,600 | 91 | 91 |
+| `splitK_x8y1g8` | 1 | 9,600 | 94 | 91 |
+| `splitK_x8y1g8` | 1 | 9,600 | 95 | 91 |
+| `splitK_x8y1g8` | 1 | 12,800 | 121 | 116 |
+| `splitK_x8y1g8` | 1 | 16,384 | 146 | 144 |
+| `splitK_x8y1g8` | 1 | 24,576 | 212 | 208 |
+| `splitK_x1y2g32` | 2 | 2,048 | 52 | 48 |
+| `splitK_x8y2g4` | 2 | 8,192 | 145 | 144 |
+| `splitK_x8y2g4` | 2 | 16,384 | 269 | 272 |
+| `splitK_x8y2g4` | 2 | 16,384 | 270 | 272 |
+| `splitK_x8y2g4` | 2 | 32,768 | 530 | 528 |
+| `splitK_x8y2g4` | 2 | 32,768 | 530 | 528 |
+| `splitK_x8y2g4` | 2 | 32,768 | 530 | 528 |
+| `splitK_x4y1g16` | 4 | 6,400 | 194 | 216 |
+| `splitK_x4y1g16` | 4 | 24,576 | 730 | 784 |
+| `splitK_x4y2g8` | 4 | 12,288 | 340 | 400 |
+| `splitK_x4y2g8` | 4 | 12,288 | 336 | 400 |
+| `splitK_x4y2g8` | 4 | 12,288 | 340 | 400 |
+| `splitK_x4y2g8` | 4 | 12,288 | 336 | 400 |
+| `splitK_x4y2g8` | 4 | 12,288 | 354 | 400 |
+| `splitK_x4y2g8` | 4 | 16,384 | 279 | 528 |
+| `splitK_x4y2g8` | 4 | 16,384 | 494 | 528 |
+
+This replaces the 300 ns guess `t_red` of kernel_model.
+
+3. **GEMM constants** `c_0, c_k, c_mn, c_mn,red`: weighted least squares (relative error) of the measured times on the pipeline terms, over the 409 checked GEMM runs of the sweep sources (gemm_sweep, gemm_smallm_sweep, gemm_upstream, gemm_transpose); 409 rows used (runs whose model is HBM-bound are left out of the fit: 0); a negative coefficient is clipped at 0 and the rest refitted (`c_mn,red`: the global barrier of splitK steps shows no cost beyond `c_mn`). The plan sources are not used (held out, 5.2).
+
+4. **FlatAttention constants** `c_a, c_it, c_row, σ`: the same least squares over the 42 checked `attn_sweep` runs (`c_row` clipped at 0). Cross-check of `σ`: the Spatz busy time per score element in the traced attention runs (`trace_summary_h1.json`) is 0.156 to 0.281 ns (median 0.176, 12 runs), the fit gives 0.167 ns. The async form (Spatz overlapping RedMulE) rests on one checked async run in the training set (`12x1024x1024x64 async_s8x4_b1024x1024`); a second one (36 heads) is in the held-out plan runs.
+
 ## 5. Validation against the checked runs
+
+### 5.1 kernel_model
 
 409 checked GEMM runs (gemm_sweep, gemm_smallm_sweep, upstream settings, transposed runs on their run shape). A ranking model has to order the settings of one shape; its absolute level matters less.
 
@@ -220,11 +395,86 @@ Held-out check: 10 runs were added because kernel_model ranked them above the sh
 | `3072x768x3072` | 13 | 0.73 | 0.95 | 1.00 | 1.00 | 1.10 |
 | `3072x3072x768` | 12 | 0.92 | 0.93 | 1.00 | 1.00 | 1.32 |
 
+### 5.2 S5 model against kernel_model (GEMM, full mesh)
+
+Same runs and method as 5.1. Mean rank correlation **0.94** (kernel_model 0.84); first choice within 6 % of the fastest on **19 of 21** shapes (kernel_model 17). Measured / model of each shape's fastest run: 0.68x to 1.08x (median 0.95x; kernel_model 1.1x to 13.1x). Plan acceptance (no worse than kernel_model: mean correlation >= 0.84, >= 17 of 21 within 6 %): **met**. These are training rows for the four GEMM constants (and the traced runs for the latencies); the held-out checks follow the table.
+
+| shape | runs | rank corr. kernel_model | rank corr. S5 | top choice kernel_model | top choice S5 | measured / model kernel_model | measured / model S5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `50x32x720` | 7 | 0.61 | 1.00 | 1.00 | 1.00 | 5.84 | 1.08 |
+| `50x720x32` | 21 | 0.83 | 0.52 | 1.02 | 1.08 | 13.13 | 1.04 |
+| `50x720x720` | 30 | 0.92 | 0.96 | 1.03 | 1.03 | 4.48 | 0.95 |
+| `50x720x960` | 22 | 0.95 | 0.94 | 1.00 | 1.00 | 4.42 | 1.05 |
+| `50x720x1440` | 20 | 0.92 | 0.98 | 1.00 | 1.00 | 3.54 | 0.98 |
+| `50x720x2048` | 19 | 0.90 | 0.98 | 1.00 | 1.00 | 3.20 | 0.97 |
+| `50x960x720` | 17 | 0.88 | 0.97 | 1.02 | 1.02 | 4.05 | 0.99 |
+| `50x1600x720` | 21 | 0.81 | 0.87 | 1.12 | 1.06 | 2.24 | 0.71 |
+| `50x4096x720` | 25 | 0.70 | 0.93 | 1.26 | 1.04 | 1.76 | 0.68 |
+| `192x960x12288` | 11 | 0.65 | 0.94 | 1.00 | 1.00 | 1.38 | 0.76 |
+| `241x320x320` | 11 | 0.85 | 0.96 | 1.00 | 1.00 | 5.92 | 1.07 |
+| `241x320x960` | 13 | 0.88 | 0.98 | 1.00 | 1.00 | 3.27 | 0.96 |
+| `241x960x960` | 12 | 0.81 | 0.97 | 1.25 | 1.00 | 2.51 | 0.93 |
+| `241x960x2560` | 11 | 0.74 | 0.94 | 1.00 | 1.00 | 1.83 | 0.86 |
+| `241x2560x960` | 12 | 0.81 | 0.94 | 1.09 | 1.09 | 1.43 | 0.78 |
+| `1024x768x768` | 12 | 0.73 | 0.97 | 1.03 | 1.03 | 1.55 | 0.91 |
+| `1024x768x3072` | 12 | 0.97 | 0.99 | 1.00 | 1.00 | 1.17 | 0.92 |
+| `1024x3072x768` | 12 | 0.99 | 0.99 | 1.00 | 1.00 | 1.48 | 0.99 |
+| `3072x768x768` | 13 | 0.90 | 0.98 | 1.00 | 1.00 | 1.36 | 0.95 |
+| `3072x768x3072` | 13 | 0.95 | 0.99 | 1.00 | 1.00 | 1.10 | 0.92 |
+| `3072x3072x768` | 12 | 0.93 | 0.99 | 1.00 | 1.00 | 1.32 | 1.00 |
+
+![S5 model time against measured time for every checked GEMM run](cost-model-h1-scatter-s5.svg)
+
+First-choice misses of S5: `50x720x32` 1.08x (S5 picks `splitN_x4y2g2_t32x96x32`, fastest `splitN_x4y2g4_t32x64x32`); `241x2560x960` 1.09x (S5 picks `splitN_s4g4_t64x160x192`, fastest `splitN_x8y2g4_t128x80x128`).
+
+**Held out.**
+
+* *Another run source* (the plan runs, `plan_runs_h1.csv` and `plan_sweep_h1.csv`: the plan's padded, head-major shapes, 280 checked GEMM runs, ranked per plan variant with at least 4 runs, 31 variants). The four GEMM constants are not fitted on them, but the three latencies use the traces of plan runs too (38 of 68 distinct traced runs). With the stored parameters: mean rank correlation 0.86 for S5 against 0.63 for kernel_model; first choice within 6 % on 26 against 20 of 31; measured / model of the fastest run 0.76x to 1.24x (kernel_model 1.10x to 13.25x). With nothing fitted on plan runs (latencies from the 30 sweep-source traces only, GEMM constants refitted): 0.86, 27 of 31 within 6 %. Those sweep-only latencies are `λ_dma` 96.2 ns, `λ_bc` 7.5 ns and `λ_red` -40.8 ns: the sweep traces hold only 6 reductions, all 2D, where `ρ = max(s_x, s_y)` overestimates the time, so the 1D part of the reduction rule rests on plan traces. The plan sweep's candidates were themselves chosen by kernel_model's ranking, which favours kernel_model here.
+* *Leave one shape out* (the four GEMM constants refitted 21 times without the shape scored; burst and latencies kept): mean rank correlation 0.94, first choice within 6 % on 19 of 21, measured / model of the fastest run 0.68x to 1.20x.
+
+**Which terms help** (same least squares where a variant has constants):
+
+| model | mean rank corr. (sweep shapes) | within 6 % | mean rank corr. (plan, held out) | within 6 % |
+| --- | ---: | ---: | ---: | ---: |
+| kernel_model (today) | 0.84 | 17 / 21 | 0.63 | 20 / 31 |
+| kernel_model + fitted sync constants | 0.93 | 20 / 21 | 0.68 | 19 / 31 |
+| S5 pipeline (DMA, multicast, reduction, store), no fitted constants | 0.85 | 14 / 21 | 0.66 | 24 / 31 |
+| S5 with the single-pool HBM term | 0.94 | 19 / 21 | 0.86 | 26 / 31 |
+| S5 (full) | 0.94 | 19 / 21 | 0.86 | 26 / 31 |
+
+Fitted synchronisation constants alone lift kernel_model on its own training shapes but not on the held-out plan runs; the transfer terms (load latency and edge contention, multicast, reduction, stores) alone do not rank better, together with the constants they do, on both sets. The per-edge HBM term changes no ranking on the full mesh (0 of 689 checked runs are HBM-bound in the model); its bytes match the counters (4.2) and it is kept for regions, where the reachable edge bandwidth drops.
+
+### 5.3 FlatAttention: S5 model against today's ranking
+
+Today's ranking (`plan_sweep.attn_space`, `attn_sweep.candidates`): padded work per busy cluster, then larger per-cluster blocks. Per shape (attn_sweep, training rows of the four constants) and per plan variant (plan_sweep attention rows, held out), runs with status ok and bad = 0, groups with at least 3 runs.
+
+| set | shape / variant | runs | rank corr. padded work | rank corr. S5 | top choice padded work | top choice S5 | measured / model S5 (fastest) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| attn_sweep | `12x1024x1024x64` | 10 | 0.83 | 0.88 | 1.44 | 1.00 | 0.95 |
+| attn_sweep | `15x241x241x64` | 10 | 0.88 | 0.84 | 1.00 | 1.00 | 0.99 |
+| attn_sweep | `15x50x241x64` | 11 | 0.63 | 0.93 | 1.00 | 1.00 | 1.03 |
+| attn_sweep | `15x50x291x64` | 11 | 0.45 | 0.95 | 1.00 | 1.00 | 0.94 |
+| plan_sweep (held out) | `expert.flatattention_15x50x241x64@64x256` | 4 | 0.40 | 1.00 | 1.00 | 1.00 | 1.03 |
+| plan_sweep (held out) | `expert.flatattention_15x50x291x64@64x320` | 4 | 0.40 | 0.60 | 1.13 | 1.13 | 1.01 |
+| plan_sweep (held out) | `expert.flatattention_15x50x291x64@64x384` | 4 | 1.00 | 0.80 | 1.00 | 1.00 | 0.95 |
+| plan_sweep (held out) | `prefix.flatattention_15x241x241x64@256x256` | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 0.99 |
+| plan_sweep (held out) | `prefix.flatattention_15x241x241x64@256x288` | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 0.96 |
+| plan_sweep (held out) | `vision.flatattention_12x1024x1024x64@1024x1024` | 5 | 1.00 | 1.00 | 1.00 | 1.00 | 0.95 |
+| plan_sweep (held out) | `vision.flatattention_36x1024x1024x64@1024x1024` | 5 | 0.50 | 1.00 | 1.62 | 1.00 | 0.86 |
+| attn_sweep, mean | | | 0.70 | 0.90 | 3 / 4 within 6 % | 4 / 4 within 6 % | |
+| plan_sweep, mean | | | 0.76 | 0.91 | 5 / 7 within 6 % | 6 / 7 within 6 % | |
+
+Plan variants have 4 or 5 runs each, so their rank correlations move in large steps. The `12x1024x1024x64@1024x1024` variant repeats settings of attn_sweep (other run folders, same times), so it is not independent of the training rows; the others are other paddings or the 36-head call. The 5 checked attention rows of `plan_runs_h1.csv` are not used: that file has no padding or block columns for attention (they are only in each run folder's `attn_cfg.py`), and plan_sweep covers the same keys.
+
+
 ## 6. Limits and next steps
 
-* **Fixed costs.** No term for barriers, NoC collectives or pipeline fill: the fastest run of a shape takes 1.1x to 13.1x the model time, most for M = 50. Next: fit a per-kernel constant and a per-step synchronisation cost to the traced runs.
-* **splitK reduction.** `t_red` = 300 ns is a guess, not fitted; splitK runs are the most underestimated. Next: read the reduction time from traces of splitK picks.
-* **Correctness is not modelled.** splitK with idle clusters or more than 2 N steps per group gives wrong output (`wrong-output-runs-h1.md`); the model ranks such settings as if they worked, and only the output check removes them.
-* **FlatAttention has no model.** `attn_sweep.py` ranks by padded work per busy cluster; upstream's rule is 1.9x to 2.9x slower than the sweep's best. A FlatAttention model (RedMulE calls of the score and output GEMMs, Spatz softmax, NoC row reductions) would make the same split possible.
+* **Absolute level.** S5 is within 0.68x to 1.08x of the fastest run of each shape (kernel_model: 1.1x to 13.1x). Its synchronisation constants are fitted, not derived from the barrier implementation; they are per K step and per output step on the full mesh and may change with the group size on a region (part b).
+* **Region terms are stubs** (3.4): reachable edge bandwidth from a region, the reduction factor on the region's group grid. Part b fits or checks them on the S3 and S6 region runs.
+* **Async FlatAttention** rests on one checked async run (training) plus one held out.
+* **Kernel build.** All fitted values come from runs of the kernels before the region branch (plan step S1); S1's splitK race fix (C5b) makes splitK runs slower, so the constants are refitted when the S2 reruns exist.
+* **Correctness is not modelled.** splitK with idle clusters or more than 2 N steps per group gives wrong output (`wrong-output-runs-h1.md`); the legality filters in `workload_modeling.region` remove such settings, the model ranks what remains.
+* **Upstream's FlatAttention rule** is 1.9x to 2.9x slower than the sweep's best (1.3); with the S5 model the split model-ranks / simulator-decides now covers attention too.
 * **Layouts.** Transposed GEMM times do not include producing X^T or consuming Z^T.
+* **The baseline plans keep kernel_model** (switch in section 2), so their candidate lists and the kernel explorer's model times are unchanged.
 

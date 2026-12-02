@@ -82,9 +82,27 @@ ARCH = KM.arch()           # constants.yaml arch.h1: RedMulE blocks, call overhe
 MESH = FULL.rx             # chip side (H1: 8, square); region-aware code takes a Region instead
 
 
-def model_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy):
-    """The one GEMM model (estimate): kernel_model.gemm_ns, shared with gemm_smallm_sweep and the kernel explorer."""
-    return KM.gemm_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy, ARCH)["est_ns"]
+# Ranking model switch (plan step S5): "kernel_model" (default: the baseline plans h1_plan / h1_psweep keep their
+# candidate lists) or "s5" (workload_modeling.cost_model: sync, splitK reduction, DMA and per-edge HBM terms, fitted to
+# the checked runs; the region sweep uses it). Pass model= per call, or set RANK_MODEL for a whole driver.
+RANK_MODEL = "kernel_model"
+_S5 = None
+
+
+def model_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy, model=None, region=FULL, edges=None):
+    """GEMM model time (estimate) used to rank candidates. kernel_model: kernel_model.gemm_ns, shared with
+    gemm_smallm_sweep and the kernel explorer (region ignored, as before). s5: cost_model.gemm_ns on the region, tensor
+    edges (X, W, Z) as the sweeps place them unless given."""
+    model = model or RANK_MODEL
+    if model == "kernel_model":
+        return KM.gemm_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy, ARCH)["est_ns"]
+    if model == "s5":
+        global _S5
+        from workload_modeling import cost_model as CM
+        _S5 = _S5 or CM.params()
+        return CM.gemm_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy, ARCH, _S5, region,
+                          edges or CM.EDGES_GEMM)["est_ns"]
+    raise ValueError(f"unknown ranking model {model!r}")
 
 
 def up(x, a):
@@ -95,7 +113,7 @@ def pow2_up(n):
     return 1 if n < 1 else 1 << (n - 1).bit_length()
 
 
-def make_cand(M, N, K, mt, nt, kt, s, g, strategy):
+def make_cand(M, N, K, mt, nt, kt, s, g, strategy, region=FULL):
     Mp, Np, Kp = up(M, s * mt), up(N, g * s * nt), up(K, kt)
     if 2 * 2 * (mt * kt + nt * kt + mt * nt) > L1_BUDGET:
         return None
@@ -104,7 +122,7 @@ def make_cand(M, N, K, mt, nt, kt, s, g, strategy):
         return None
     # model (estimate, ranking only): workload_modeling.kernel_model, parameters from constants.yaml arch.h1
     active = g * s * s
-    est = model_ns(Mp, Np, Kp, mt, nt, kt, s, s, g, strategy)
+    est = model_ns(Mp, Np, Kp, mt, nt, kt, s, s, g, strategy, region=region)   # region: S5 model only
     return dict(m_size=Mp, n_size=Np, k_size=Kp, m_tile=mt, n_tile=nt, k_tile=kt, scale=s, groups=g,
                 strategy=strategy, work_ratio=round(work, 3), est_ns=int(est), active=active)
 
@@ -134,12 +152,12 @@ def candidates(M, N, K, top, region=FULL):
         for nt in TILES:
             for kt in TILES:
                 for s in scales(region):
-                    c = make_cand(M, N, K, mt, nt, kt, s, 1, "Nosplit")
+                    c = make_cand(M, N, K, mt, nt, kt, s, 1, "Nosplit", region)
                     if c:
                         out.append(c)
                     g = 2
                     while g * s * s <= region.n_clusters:
-                        c = make_cand(M, N, K, mt, nt, kt, s, g, "splitN")
+                        c = make_cand(M, N, K, mt, nt, kt, s, g, "splitN", region)
                         if c and c["n_size"] // (g * s * nt) >= 1:
                             out.append(c)
                         g *= 2

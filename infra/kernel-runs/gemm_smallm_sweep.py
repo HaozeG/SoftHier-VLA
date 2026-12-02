@@ -53,7 +53,7 @@ FIELDS = ["shape", "cand", "m_size", "n_size", "k_size", "m_tile", "n_tile", "k_
           "groups", "strategy", "active", "work_ratio", "est_ns", "time_ns", "bad", "max_ulp", "status", "run_dir"]
 
 
-def make_cand(M, N, K, sy, sx, nt, kt, g, strategy):
+def make_cand(M, N, K, sy, sx, nt, kt, g, strategy, region=FULL):
     mt = 64 // sy
     Mp = up(M, sy * mt)
     if strategy == "splitK":
@@ -67,7 +67,7 @@ def make_cand(M, N, K, sy, sx, nt, kt, g, strategy):
     work = Mp * Np * Kp / (M * N * K)
     if work > WORK_CAP:
         return None
-    est = model_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy)
+    est = model_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy, region=region)   # region: S5 model only
     c = dict(m_size=Mp, n_size=Np, k_size=Kp, m_tile=mt, n_tile=nt, k_tile=kt, scale_x=sx, scale_y=sy, groups=g,
              strategy=strategy, active=g * sx * sy, work_ratio=round(work, 3), est_ns=int(est))
     c["cand"] = f"{strategy}_x{sx}y{sy}g{g}_t{mt}x{nt}x{kt}"
@@ -87,7 +87,7 @@ def enumerate_all(M, N, K, region=FULL):
                             # square groups with splitN were swept by gemm_sweep.py (1x1 splitN = its scale 1)
                             if sx == sy and st == "splitN":
                                 continue
-                            c = make_cand(M, N, K, sy, sx, nt, kt, g, st)
+                            c = make_cand(M, N, K, sy, sx, nt, kt, g, st, region)
                             if c:
                                 out.append(c if region.is_full else dict(c, region=region))
                         g *= 2

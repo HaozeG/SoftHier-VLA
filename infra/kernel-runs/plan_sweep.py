@@ -79,12 +79,27 @@ def vid(key, cfg):
 
 
 # ------------------------------------------------------------------------------------------- attention
-def attn_space(hq, hkv, q, kv, region=FULL, pad=None):
+ATTN_RANK = "padded_work"   # attn_space order: "padded_work" (baseline plans) or "s5" (cost_model.attn_ns; region sweep)
+_S5 = None
+
+
+def attn_model_ns(c, hq, hkv, region=FULL):
+    """S5 FlatAttention model time (estimate) of an attn_space candidate on the region."""
+    global _S5
+    from workload_modeling import cost_model as CM
+    _S5 = _S5 or CM.params()
+    return CM.attn_ns(hq, hkv, c["q_pad"], c["kv_pad"], A.D, c["sx"], c["sy"], c["Br"], c["Bc"], c["async_"], G.ARCH,
+                      _S5, region)["est_ns"]
+
+
+def attn_space(hq, hkv, q, kv, region=FULL, pad=None, rank=None):
     """attn_sweep.candidates' valid space for any shape (the same rules), as dicts with an AttnSetting. On a region:
     group sides up to Rx, Ry, G = Rx * Ry / (sx * sy) groups (head coverage against G).
     pad = (q_pad, kv_pad): the padding is fixed (the layout plan's, §3.2) instead of the least one per setting;
     the space is then every setting whose blocks divide that padding (Br | q_pad * hq / hkv, Bc | kv_pad), with no
-    padded-work cap (the padding is given), a superset of the default space restricted to that padding."""
+    padded-work cap (the padding is given), a superset of the default space restricted to that padding.
+    rank: "padded_work" (default, ATTN_RANK; padded work per busy cluster, the baseline plans' order) or "s5" (S5
+    FlatAttention model time, cost_model.attn_ns, adds est_ns to every candidate)."""
     region.require_supported()
     r = hq // hkv
     out = []
@@ -115,6 +130,12 @@ def attn_space(hq, hkv, q, kv, region=FULL, pad=None):
                         out.append(dict(q_pad=qp, kv_pad=kvp, sx=sx, sy=sy, Br=Br, Bc=Bc, async_=asy,
                                         work_ratio=round(work, 3), active=min(G_, hkv) * sx * sy))
     out.sort(key=lambda c: (round(c["work_ratio"] / c["active"], 5), -(c["Br"] // c["sy"]) * (c["Bc"] // c["sx"])))
+    if (rank or ATTN_RANK) == "s5":
+        for c in out:
+            c["est_ns"] = int(attn_model_ns(c, hq, hkv, region))
+        out.sort(key=lambda c: c["est_ns"])          # stable: ties keep the padded-work order
+    elif (rank or ATTN_RANK) != "padded_work":
+        raise ValueError(f"unknown attention ranking {rank!r}")
     for c in out:
         c["cand"] = attn_name(c)
         if not region.is_full:
@@ -230,12 +251,12 @@ def square_all(M, N, K, region=FULL):
         for nt in G.TILES:
             for kt in G.TILES:
                 for s in G.scales(region):
-                    c = G.make_cand(M, N, K, mt, nt, kt, s, 1, "Nosplit")
+                    c = G.make_cand(M, N, K, mt, nt, kt, s, 1, "Nosplit", region)
                     if c:
                         out.append(RG.with_region(_sq(c), region))
                     g = 2
                     while g * s * s <= region.n_clusters:
-                        c = G.make_cand(M, N, K, mt, nt, kt, s, g, "splitN")
+                        c = G.make_cand(M, N, K, mt, nt, kt, s, g, "splitN", region)
                         if c and c["n_size"] // (g * s * nt) >= 1:
                             out.append(RG.with_region(_sq(c), region))
                         g *= 2
