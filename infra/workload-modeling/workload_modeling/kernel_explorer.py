@@ -1522,9 +1522,11 @@ def render_md(ex: Explorer) -> str:
           "whatever the bound). Time in µs per call; call totals are on the operator-graph pages.", "",
           f"Bandwidth columns (diagnostic, never a ranking criterion): BWU_unique = the operator's unique bytes "
           f"(op model) / (time x {ex.bw / 1e9:,.0f} GB/s), the bandwidth twin of MFU (x roofline = 1 / max(MFU, "
-          "BWU_unique)); BWU_traffic W / S = the selected run's measured kernel bytes on the west / south edge / "
-          f"(time x the edge's peak, {ex.bw_chan / 1e9 * 8:,.0f} GB/s each on H1); re-read W / S = measured bytes / "
-          "the run's unique bytes on that edge (padded arrays; padding is not a re-read); edge floor = the busiest "
+          "BWU_unique)); BWU_traffic = the selected run's measured kernel bytes / (time x peak); re-read = measured "
+          "bytes / the run's unique bytes (padded arrays; padding is not a re-read). Each cell: total, then west / "
+          "south in brackets, an edge at its own peak (" + ", ".join(f"{e} {v / 1e9:,.0f} GB/s" for e, v in
+                                                          edge_peaks(ex).items()) + "); per-edge BWU_unique uses "
+          "the run's padded arrays on that edge, so the edges do not add up to the op-model total. Edge floor = the busiest "
           "edge's unique bytes at its peak (the HBM floor of the run's placement; the HBM floor column of the time "
           "budget pools both edges).", ""]
     ks = sorted((k for k in ex.kernels.values() if k["kind"] != "row"), key=lambda k: (k["kind"], k["shape"]))
@@ -1535,7 +1537,7 @@ def render_md(ex: Explorer) -> str:
         runs = "runs (ok): upstream + constrained" if plan else "swept (ok) | valid space"
         L += [f"### {pg}: {'upstream deployment plan' if plan else 'sweep preset'}", "",
               "| kernel | used by | selected setting | technique | active | time | MFU, % | f_pad | f_occ | f_rest | "
-              f"roofline bound | x roofline | BWU_unique, % | BWU_traffic W / S, % | re-read W / S | edge floor, µs | "
+              f"roofline bound | x roofline | BWU_unique, % (W / S) | BWU_traffic, % (W / S) | re-read (W / S) | edge floor, µs | "
               f"{runs} | trace |",
               "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: "
               "| ---: | "
@@ -1613,7 +1615,7 @@ def render_md(ex: Explorer) -> str:
           "(= BWU_unique); BWU_traffic, re-read and edge floor as for the matrix kernels (measured bytes of the "
           "selected run; re-reads above 1 here are small operands every cluster loads, e.g. a bias row or LayerNorm's "
           "gamma and beta). Busy fractions are means over the active clusters in the kernel window of the trace.", "",
-          "| kernel | used by | time, µs | effective GB/s (% of peak) | BWU_traffic W / S, % | re-read W / S | "
+          "| kernel | used by | time, µs | effective GB/s (% of peak) | BWU_traffic, % (W / S) | re-read (W / S) | "
           "edge floor, µs | active clusters (trace) | iDMA busy | Spatz busy |",
           "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for k in sorted((k for k in ex.kernels.values() if k["kind"] == "row"), key=lambda k: k["name"]):
@@ -1671,16 +1673,24 @@ def render_context_md(ex: Explorer) -> list[str]:
     return L
 
 
+def edge_peaks(ex) -> dict[str, float]:
+    """HBM peak per edge (B/s) of the selected runs: channels on the edge (the run's arch) x hbm_bw_per_channel."""
+    return {e: v["peak"] for e, v in next(k["hbm"] for k in ex.kernels.values() if k["hbm"])["edges"].items()}
+
+
 def hbm_cells(k: dict, unique: bool = True) -> str:
-    """Markdown cells: [BWU_unique |] BWU_traffic W / S | re-read W / S | edge floor (µs)."""
+    """Markdown cells, each `total (west / south)`: [BWU_unique |] BWU_traffic | re-read | edge floor (µs)."""
     h = k.get("hbm")
-    head = f"{_f(100 * k['bwu_unique'])} | " if unique else ""
     if not h:
-        return head + "- | - | -"
+        return ("- | " if unique else "") + "- | - | -"
     e = h["edges"]
     # max(0, .): an edge without arrays shows its counter noise (within the resolution) as 0
-    return (head + " / ".join(_f(100 * max(0.0, e[x]["bwu_traffic"])) for x in HBM_EDGES) + " | "
-            + " / ".join("-" if e[x]["reread"] is None else f"{e[x]['reread']:.2f}" for x in HBM_EDGES) + " | "
+    per = lambda f: " / ".join(f(e[x]) for x in HBM_EDGES)
+    pc = lambda v: _f(100 * max(0.0, v))
+    rr = lambda v: "-" if v["reread"] is None else f"{v['reread']:.2f}"
+    head = f"{_f(100 * k['bwu_unique'])} ({per(lambda v: pc(v['bwu_unique']))}) | " if unique else ""
+    return (head + f"{pc(h['bwu_traffic'])} ({per(lambda v: pc(v['bwu_traffic']))}) | "
+            + f"{h['reread']:.2f} ({per(rr)}) | "
             + _f(h["floor_ns"] / 1e3, 2))
 
 

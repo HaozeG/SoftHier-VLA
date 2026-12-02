@@ -382,45 +382,45 @@ MFU as everywhere on this page: all FLOP of the stage (row operators included) a
 
 MFU = f_pad x f_occ x f_rest. f_pad = true / padded FLOP = shape padding x RedMulE block fill (below); f_occ = active clusters / 64; f_rest = the rest, the matrix units' share of time inside the active clusters. Roofline bound: which of the two lower limits, true FLOP at peak or the operator's unique bytes at 1,024 GB/s, is larger; x roofline = measured time / that limit (a large value means latency, sync or overhead dominate, whatever the bound). Time in µs per call; call totals are on the operator-graph pages.
 
-Bandwidth columns (diagnostic, never a ranking criterion): BWU_unique = the operator's unique bytes (op model) / (time x 1,024 GB/s), the bandwidth twin of MFU (x roofline = 1 / max(MFU, BWU_unique)); BWU_traffic W / S = the selected run's measured kernel bytes on the west / south edge / (time x the edge's peak, 512 GB/s each on H1); re-read W / S = measured bytes / the run's unique bytes on that edge (padded arrays; padding is not a re-read); edge floor = the busiest edge's unique bytes at its peak (the HBM floor of the run's placement; the HBM floor column of the time budget pools both edges).
+Bandwidth columns (diagnostic, never a ranking criterion): BWU_unique = the operator's unique bytes (op model) / (time x 1,024 GB/s), the bandwidth twin of MFU (x roofline = 1 / max(MFU, BWU_unique)); BWU_traffic = the selected run's measured kernel bytes / (time x peak); re-read = measured bytes / the run's unique bytes (padded arrays; padding is not a re-read). Each cell: total, then west / south in brackets, an edge at its own peak (west 512 GB/s, south 512 GB/s); per-edge BWU_unique uses the run's padded arrays on that edge, so the edges do not add up to the op-model total. Edge floor = the busiest edge's unique bytes at its peak (the HBM floor of the run's placement; the HBM floor column of the time budget pools both edges).
 
 ### W1, W1-b: upstream deployment plan
 
-| kernel | used by | selected setting | technique | active | time | MFU, % | f_pad | f_occ | f_rest | roofline bound | x roofline | BWU_unique, % | BWU_traffic W / S, % | re-read W / S | edge floor, µs | runs (ok): upstream + constrained | trace |
+| kernel | used by | selected setting | technique | active | time | MFU, % | f_pad | f_occ | f_rest | roofline bound | x roofline | BWU_unique, % (W / S) | BWU_traffic, % (W / S) | re-read (W / S) | edge floor, µs | runs (ok): upstream + constrained | trace |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `vision.flatattention_12x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 140.33 | 17.9 | 1.00 | 1.00 | 0.18 | compute | 5.6 | 2.2 | 4.4 / 4.4 | 1.00 / 1.00 | 6.14 | 1 (1) | selected |
-| `expert.flatattention_15x50x241x64` | expert.cross_qk | `attn_s2x2_b384x256` | collective | 20 | 16.24 | 2.2 | 0.37 | 0.31 | 0.19 | compute | 45.1 | 1.5 | 5.9 / 3.9 | 1.00 / 1.00 | 0.96 | 2 (1) | selected |
-| `expert.flatattention_15x50x291x64` | expert.self_qk | `attn_s4x2_b128x384` | collective | 40 | 24.62 | 1.8 | 0.30 | 0.62 | 0.10 | compute | 56.7 | 1.1 | 3.9 / 11.7 | 1.00 / 3.00 | 0.96 | 2 (1) | selected |
-| `prefix.flatattention_15x241x241x64` | prefix.qk | `attn_s2x4_b256x256` | collective | 40 | 26.00 | 6.7 | 0.89 | 0.62 | 0.12 | compute | 15.0 | 2.3 | 7.4 / 7.4 | 1.00 / 3.01 | 1.92 | 2 (1) | selected |
-| `vision.flatattention_36x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 419.70 | 17.9 | 1.00 | 1.00 | 0.18 | compute | 5.6 | 2.2 | 4.4 / 4.4 | 1.00 / 1.00 | 18.43 | 1 (1) | selected |
-| `expert.gemm_50x32x720` | expert.action_out_proj | `splitK_x1y2g32_t32x32x32` | splitK, non-square groups | 64 | 3.06 | 0.6 | 0.27 | 1.00 | 0.02 | HBM | 25.8 | 3.9 | 8.6 / 4.2 | 0.99 / 1.01 | 0.26 | 2 (1) | selected |
-| `expert.gemm_50x320x720_zto_pZs` | expert.self_k_proj, expert.self_v_proj | `splitK_x4y1g16_t50x64x45` | splitK, non-square groups | 64 | 6.07 | 2.9 | 0.34 | 1.00 | 0.08 | HBM | 11.0 | 9.1 | 7.8 / 25.6 | 3.37 / 1.01 | 1.54 | 2 (1) | selected |
-| `expert.gemm_50x720x32_pXs` | expert.action_in_proj | `splitK_x8y1g8_t50x96x4` | splitK, non-square groups | 64 | 3.75 | 0.5 | 0.07 | 1.00 | 0.07 | HBM | 31.7 | 3.2 | 4.6 / 4.0 | 1.15 / 1.46 | 0.15 | 1 (1) | selected |
-| `expert.gemm_50x720x720` | expert.time_mlp_out | `splitK_x8y1g8_t50x96x90` | splitK, non-square groups | 64 | 6.10 | 6.5 | 0.51 | 1.00 | 0.13 | HBM | 5.3 | 18.9 | 5.9 / 35.5 | 1.24 / 1.00 | 2.16 | 1 (1) | selected |
-| `expert.gemm_50x720x960_xfrom` | expert.o_proj | `splitK_x8y1g8_t128x96x64` | splitK, non-square groups | 64 | 9.19 | 5.7 | 0.26 | 1.00 | 0.22 | HBM | 6.1 | 16.5 | 9.8 / 33.5 | 1.00 / 1.00 | 3.07 | 2 (2) | selected |
-| `expert.gemm_50x720x1440` | expert.time_mlp_in | `splitK_x8y1g8_t50x96x96` | splitK, non-square groups | 64 | 8.95 | 8.8 | 0.51 | 1.00 | 0.17 | HBM | 4.0 | 25.0 | 5.1 / 51.5 | 1.01 / 1.00 | 4.61 | 1 (1) | selected |
-| `expert.gemm_50x720x2048` | expert.mlp_down | `splitK_x8y1g8_t50x96x128` | splitK, non-square groups | 64 | 10.71 | 10.5 | 0.55 | 1.00 | 0.19 | HBM | 3.4 | 29.4 | 5.1 / 57.4 | 1.00 / 1.00 | 6.14 | 1 (1) | selected |
-| `expert.gemm_50x960x720_zto` | expert.q_proj, expert.self_q_proj | `splitK_x8y1g8_t128x64x90` | splitK, non-square groups | 64 | 9.49 | 5.6 | 0.34 | 1.00 | 0.16 | HBM | 6.3 | 16.0 | 15.5 / 30.4 | 1.69 / 1.00 | 2.88 | 2 (1) | selected |
-| `expert.gemm_50x2048x720` | expert.mlp_gate, expert.mlp_up | `splitK_x8y1g8_t50x128x90` | splitK, non-square groups | 64 | 11.94 | 9.4 | 0.73 | 1.00 | 0.13 | HBM | 3.8 | 26.4 | 6.9 / 48.2 | 1.53 / 1.00 | 5.76 | 2 (2) | selected |
-| `connector.gemm_192x960x12288` | connector.connector_proj | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 73.49 | 47.0 | 0.70 | 1.00 | 0.67 | compute | 2.1 | 38.1 | 18.1 / 66.9 | 1.00 / 1.00 | 49.15 | 1 (1) | selected |
-| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | expert.cross_k_proj, expert.cross_v_proj | `splitK_x4y2g8_t128x64x32` | splitK, non-square groups | 64 | 10.53 | 3.6 | 0.37 | 1.00 | 0.10 | HBM | 21.0 | 4.8 | 0.0 / 24.4 | - / 1.25 | 2.05 | 2 (1) | selected |
-| `prefix.gemm_241x320x960_zto_pZs` | prefix.k_proj, prefix.v_proj | `splitK_x4y2g8_t128x64x120` | splitK, non-square groups | 64 | 10.35 | 10.9 | 0.55 | 1.00 | 0.20 | HBM | 8.6 | 11.6 | 22.3 / 23.5 | 2.40 / 1.00 | 2.43 | 2 (1) | selected |
-| `prefix.gemm_241x960x960_zto` | prefix.q_proj | `splitK_x8y2g4_t128x64x120` | splitK, non-square groups | 64 | 13.84 | 24.5 | 0.83 | 1.00 | 0.30 | compute | 4.1 | 19.5 | 24.0 / 27.8 | 1.68 / 1.00 | 3.84 | 2 (1) | selected |
-| `prefix.gemm_241x960x960_xfrom` | prefix.o_proj | `splitK_x8y2g4_t128x128x64` | splitK, non-square groups | 64 | 12.72 | 26.6 | 0.83 | 1.00 | 0.32 | compute | 3.8 | 21.3 | 16.1 / 32.2 | 1.00 / 1.00 | 4.10 | 2 (2) | selected |
-| `prefix.gemm_241x960x2560` | prefix.mlp_down | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 20.73 | 43.6 | 0.88 | 1.00 | 0.49 | compute | 2.3 | 31.2 | 17.3 / 49.4 | 1.00 / 1.00 | 10.24 | 1 (1) | selected |
-| `prefix.gemm_241x2560x960` | prefix.mlp_gate, prefix.mlp_up | `splitN_x8y2g4_t128x80x128` | splitN, non-square groups | 64 | 25.30 | 35.7 | 0.55 | 1.00 | 0.65 | compute | 2.8 | 25.5 | 28.8 / 48.6 | 2.04 / 1.20 | 10.24 | 2 (1) | selected |
-| `vision.gemm_1024x768x768` | vision.patch_embed | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 20.48 | 45.0 | 0.75 | 1.00 | 0.60 | compute | 2.2 | 20.6 | 30.0 / 11.3 | 1.00 / 1.00 | 6.14 | 1 (1) | selected |
-| `vision.gemm_1024x768x768_zto` | vision.q_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 33.50 | 27.5 | 0.75 | 1.00 | 0.37 | compute | 3.6 | 12.6 | 30.6 / 9.2 | 1.43 / 1.00 | 7.17 | 2 (2) | selected |
-| `vision.gemm_1024x768x768_zto_pZs` | vision.k_proj, vision.v_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 31.23 | 29.5 | 0.75 | 1.00 | 0.39 | compute | 3.4 | 13.5 | 19.7 / 22.9 | 2.00 / 1.00 | 7.17 | 2 (2) | selected |
-| `vision.gemm_1024x768x768_xfrom` | vision.o_proj | `Nosplit_x8y8g1_t128x96x64` | Nosplit | 64 | 24.98 | 36.9 | 0.75 | 1.00 | 0.49 | compute | 2.7 | 16.9 | 24.6 / 9.2 | 1.00 / 1.00 | 6.14 | 2 (2) | selected |
-| `vision.gemm_1024x768x3072` | vision.mlp_down | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 60.90 | 60.5 | 0.75 | 1.00 | 0.81 | compute | 1.7 | 20.2 | 25.2 / 15.1 | 1.00 / 1.00 | 15.36 | 1 (1) | selected |
-| `vision.gemm_1024x3072x768` | vision.mlp_up | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 79.64 | 46.3 | 0.75 | 1.00 | 0.62 | compute | 2.2 | 15.4 | 30.9 / 11.6 | 1.60 / 1.00 | 15.36 | 1 (1) | selected |
-| `vision.gemm_3072x768x768` | vision.patch_embed | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 69.60 | 39.7 | 0.75 | 1.00 | 0.53 | compute | 2.5 | 14.9 | 26.5 / 13.2 | 1.00 / 4.00 | 18.43 | 1 (1) | selected |
-| `vision.gemm_3072x768x768_zto` | vision.q_proj | `Nosplit_x8y8g1_t96x64x128` | Nosplit | 64 | 117.73 | 23.5 | 0.75 | 1.00 | 0.31 | compute | 4.3 | 8.8 | 26.1 / 10.4 | 1.43 / 3.99 | 21.50 | 2 (2) | selected |
-| `vision.gemm_3072x768x768_zto_pZs` | vision.k_proj, vision.v_proj | `Nosplit_x8y8g1_t96x64x128` | Nosplit | 64 | 104.34 | 26.5 | 0.75 | 1.00 | 0.35 | compute | 3.8 | 9.9 | 17.7 / 23.6 | 2.00 / 1.60 | 15.36 | 2 (2) | selected |
-| `vision.gemm_3072x768x768_xfrom` | vision.o_proj | `Nosplit_x8y8g1_t96x96x64` | Nosplit | 64 | 88.51 | 31.2 | 0.75 | 1.00 | 0.42 | compute | 3.2 | 11.7 | 20.8 / 10.4 | 1.00 / 3.99 | 18.43 | 2 (2) | selected |
-| `vision.gemm_3072x768x3072` | vision.mlp_down | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 211.92 | 52.2 | 0.75 | 1.00 | 0.70 | compute | 1.9 | 13.0 | 21.7 / 17.4 | 1.00 / 4.00 | 46.08 | 1 (1) | selected |
-| `vision.gemm_3072x3072x768` | vision.mlp_up | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 280.77 | 39.4 | 0.75 | 1.00 | 0.53 | compute | 2.5 | 9.8 | 26.3 / 13.1 | 1.60 / 4.00 | 46.08 | 1 (1) | selected |
+| `vision.flatattention_12x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 140.33 | 17.9 | 1.00 | 1.00 | 0.18 | compute | 5.6 | 2.2 (4.4 / 4.4) | 4.4 (4.4 / 4.4) | 1.00 (1.00 / 1.00) | 6.14 | 1 (1) | selected |
+| `expert.flatattention_15x50x241x64` | expert.cross_qk | `attn_s2x2_b384x256` | collective | 20 | 16.24 | 2.2 | 0.37 | 0.31 | 0.19 | compute | 45.1 | 1.5 (5.9 / 3.9) | 4.9 (5.9 / 3.9) | 1.00 (1.00 / 1.00) | 0.96 | 2 (1) | selected |
+| `expert.flatattention_15x50x291x64` | expert.self_qk | `attn_s4x2_b128x384` | collective | 40 | 24.62 | 1.8 | 0.30 | 0.62 | 0.10 | compute | 56.7 | 1.1 (3.9 / 3.9) | 7.8 (3.9 / 11.7) | 2.00 (1.00 / 3.00) | 0.96 | 2 (1) | selected |
+| `prefix.flatattention_15x241x241x64` | prefix.qk | `attn_s2x4_b256x256` | collective | 40 | 26.00 | 6.7 | 0.89 | 0.62 | 0.12 | compute | 15.0 | 2.3 (7.4 / 2.5) | 7.4 (7.4 / 7.4) | 1.50 (1.00 / 3.01) | 1.92 | 2 (1) | selected |
+| `vision.flatattention_36x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 419.70 | 17.9 | 1.00 | 1.00 | 0.18 | compute | 5.6 | 2.2 (4.4 / 4.4) | 4.4 (4.4 / 4.4) | 1.00 (1.00 / 1.00) | 18.43 | 1 (1) | selected |
+| `expert.gemm_50x32x720` | expert.action_out_proj | `splitK_x1y2g32_t32x32x32` | splitK, non-square groups | 64 | 3.06 | 0.6 | 0.27 | 1.00 | 0.02 | HBM | 25.8 | 3.9 (8.6 / 4.2) | 6.4 (8.6 / 4.2) | 1.00 (0.99 / 1.01) | 0.26 | 2 (1) | selected |
+| `expert.gemm_50x320x720_zto_pZs` | expert.self_k_proj, expert.self_v_proj | `splitK_x4y1g16_t50x64x45` | splitK, non-square groups | 64 | 6.07 | 2.9 | 0.34 | 1.00 | 0.08 | HBM | 11.0 | 9.1 (2.3 / 25.4) | 16.7 (7.8 / 25.6) | 1.21 (3.37 / 1.01) | 1.54 | 2 (1) | selected |
+| `expert.gemm_50x720x32_pXs` | expert.action_in_proj | `splitK_x8y1g8_t50x96x4` | splitK, non-square groups | 64 | 3.75 | 0.5 | 0.07 | 1.00 | 0.07 | HBM | 31.7 | 3.2 (4.0 / 2.7) | 4.3 (4.6 / 4.0) | 1.27 (1.15 / 1.46) | 0.15 | 1 (1) | selected |
+| `expert.gemm_50x720x720` | expert.time_mlp_out | `splitK_x8y1g8_t50x96x90` | splitK, non-square groups | 64 | 6.10 | 6.5 | 0.51 | 1.00 | 0.13 | HBM | 5.3 | 18.9 (4.8 / 35.4) | 20.7 (5.9 / 35.5) | 1.03 (1.24 / 1.00) | 2.16 | 1 (1) | selected |
+| `expert.gemm_50x720x960_xfrom` | expert.o_proj | `splitK_x8y1g8_t128x96x64` | splitK, non-square groups | 64 | 9.19 | 5.7 | 0.26 | 1.00 | 0.22 | HBM | 6.1 | 16.5 (9.8 / 33.4) | 21.6 (9.8 / 33.5) | 1.00 (1.00 / 1.00) | 3.07 | 2 (2) | selected |
+| `expert.gemm_50x720x1440` | expert.time_mlp_in | `splitK_x8y1g8_t50x96x96` | splitK, non-square groups | 64 | 8.95 | 8.8 | 0.51 | 1.00 | 0.17 | HBM | 4.0 | 25.0 (5.0 / 51.5) | 28.3 (5.1 / 51.5) | 1.00 (1.01 / 1.00) | 4.61 | 1 (1) | selected |
+| `expert.gemm_50x720x2048` | expert.mlp_down | `splitK_x8y1g8_t50x96x128` | splitK, non-square groups | 64 | 10.71 | 10.5 | 0.55 | 1.00 | 0.19 | HBM | 3.4 | 29.4 (5.1 / 57.4) | 31.3 (5.1 / 57.4) | 1.00 (1.00 / 1.00) | 6.14 | 1 (1) | selected |
+| `expert.gemm_50x960x720_zto` | expert.q_proj, expert.self_q_proj | `splitK_x8y1g8_t128x64x90` | splitK, non-square groups | 64 | 9.49 | 5.6 | 0.34 | 1.00 | 0.16 | HBM | 6.3 | 16.0 (9.2 / 30.3) | 22.9 (15.5 / 30.4) | 1.16 (1.69 / 1.00) | 2.88 | 2 (1) | selected |
+| `expert.gemm_50x2048x720` | expert.mlp_gate, expert.mlp_up | `splitK_x8y1g8_t50x128x90` | splitK, non-square groups | 64 | 11.94 | 9.4 | 0.73 | 1.00 | 0.13 | HBM | 3.8 | 26.4 (4.5 / 48.3) | 27.6 (6.9 / 48.2) | 1.04 (1.53 / 1.00) | 5.76 | 2 (2) | selected |
+| `connector.gemm_192x960x12288` | connector.connector_proj | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 73.49 | 47.0 | 0.70 | 1.00 | 0.67 | compute | 2.1 | 38.1 (18.1 / 66.9) | 42.5 (18.1 / 66.9) | 1.00 (1.00 / 1.00) | 49.15 | 1 (1) | selected |
+| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | expert.cross_k_proj, expert.cross_v_proj | `splitK_x4y2g8_t128x64x32` | splitK, non-square groups | 64 | 10.53 | 3.6 | 0.37 | 1.00 | 0.10 | HBM | 21.0 | 4.8 (0.0 / 19.5) | 12.2 (0.0 / 24.4) | 1.25 (- / 1.25) | 2.05 | 2 (1) | selected |
+| `prefix.gemm_241x320x960_zto_pZs` | prefix.k_proj, prefix.v_proj | `splitK_x4y2g8_t128x64x120` | splitK, non-square groups | 64 | 10.35 | 10.9 | 0.55 | 1.00 | 0.20 | HBM | 8.6 | 11.6 (9.3 / 23.5) | 22.9 (22.3 / 23.5) | 1.40 (2.40 / 1.00) | 2.43 | 2 (1) | selected |
+| `prefix.gemm_241x960x960_zto` | prefix.q_proj | `splitK_x8y2g4_t128x64x120` | splitK, non-square groups | 64 | 13.84 | 24.5 | 0.83 | 1.00 | 0.30 | compute | 4.1 | 19.5 (14.3 / 27.7) | 25.9 (24.0 / 27.8) | 1.23 (1.68 / 1.00) | 3.84 | 2 (1) | selected |
+| `prefix.gemm_241x960x960_xfrom` | prefix.o_proj | `splitK_x8y2g4_t128x128x64` | splitK, non-square groups | 64 | 12.72 | 26.6 | 0.83 | 1.00 | 0.32 | compute | 3.8 | 21.3 (16.1 / 32.2) | 24.1 (16.1 / 32.2) | 1.00 (1.00 / 1.00) | 4.10 | 2 (2) | selected |
+| `prefix.gemm_241x960x2560` | prefix.mlp_down | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 20.73 | 43.6 | 0.88 | 1.00 | 0.49 | compute | 2.3 | 31.2 (17.3 / 49.4) | 33.3 (17.3 / 49.4) | 1.00 (1.00 / 1.00) | 10.24 | 1 (1) | selected |
+| `prefix.gemm_241x2560x960` | prefix.mlp_gate, prefix.mlp_up | `splitN_x8y2g4_t128x80x128` | splitN, non-square groups | 64 | 25.30 | 35.7 | 0.55 | 1.00 | 0.65 | compute | 2.8 | 25.5 (14.2 / 40.5) | 38.7 (28.8 / 48.6) | 1.42 (2.04 / 1.20) | 10.24 | 2 (1) | selected |
+| `vision.gemm_1024x768x768` | vision.patch_embed | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 20.48 | 45.0 | 0.75 | 1.00 | 0.60 | compute | 2.2 | 20.6 (30.0 / 11.3) | 20.7 (30.0 / 11.3) | 1.00 (1.00 / 1.00) | 6.14 | 1 (1) | selected |
+| `vision.gemm_1024x768x768_zto` | vision.q_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 33.50 | 27.5 | 0.75 | 1.00 | 0.37 | compute | 3.6 | 12.6 (21.4 / 9.2) | 19.9 (30.6 / 9.2) | 1.30 (1.43 / 1.00) | 7.17 | 2 (2) | selected |
+| `vision.gemm_1024x768x768_zto_pZs` | vision.k_proj, vision.v_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 31.23 | 29.5 | 0.75 | 1.00 | 0.39 | compute | 3.4 | 13.5 (9.8 / 23.0) | 21.3 (19.7 / 22.9) | 1.30 (2.00 / 1.00) | 7.17 | 2 (2) | selected |
+| `vision.gemm_1024x768x768_xfrom` | vision.o_proj | `Nosplit_x8y8g1_t128x96x64` | Nosplit | 64 | 24.98 | 36.9 | 0.75 | 1.00 | 0.49 | compute | 2.7 | 16.9 (24.6 / 9.2) | 16.9 (24.6 / 9.2) | 1.00 (1.00 / 1.00) | 6.14 | 2 (2) | selected |
+| `vision.gemm_1024x768x3072` | vision.mlp_down | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 60.90 | 60.5 | 0.75 | 1.00 | 0.81 | compute | 1.7 | 20.2 (25.2 / 15.1) | 20.2 (25.2 / 15.1) | 1.00 (1.00 / 1.00) | 15.36 | 1 (1) | selected |
+| `vision.gemm_1024x3072x768` | vision.mlp_up | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 79.64 | 46.3 | 0.75 | 1.00 | 0.62 | compute | 2.2 | 15.4 (19.3 / 11.6) | 21.2 (30.9 / 11.6) | 1.37 (1.60 / 1.00) | 15.36 | 1 (1) | selected |
+| `vision.gemm_3072x768x768` | vision.patch_embed | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 69.60 | 39.7 | 0.75 | 1.00 | 0.53 | compute | 2.5 | 14.9 (26.5 / 3.3) | 19.9 (26.5 / 13.2) | 1.33 (1.00 / 4.00) | 18.43 | 1 (1) | selected |
+| `vision.gemm_3072x768x768_zto` | vision.q_proj | `Nosplit_x8y8g1_t96x64x128` | Nosplit | 64 | 117.73 | 23.5 | 0.75 | 1.00 | 0.31 | compute | 4.3 | 8.8 (18.3 / 2.6) | 18.3 (26.1 / 10.4) | 1.75 (1.43 / 3.99) | 21.50 | 2 (2) | selected |
+| `vision.gemm_3072x768x768_zto_pZs` | vision.k_proj, vision.v_proj | `Nosplit_x8y8g1_t96x64x128` | Nosplit | 64 | 104.34 | 26.5 | 0.75 | 1.00 | 0.35 | compute | 3.8 | 9.9 (8.8 / 14.7) | 20.6 (17.7 / 23.6) | 1.75 (2.00 / 1.60) | 15.36 | 2 (2) | selected |
+| `vision.gemm_3072x768x768_xfrom` | vision.o_proj | `Nosplit_x8y8g1_t96x96x64` | Nosplit | 64 | 88.51 | 31.2 | 0.75 | 1.00 | 0.42 | compute | 3.2 | 11.7 (20.8 / 2.6) | 15.6 (20.8 / 10.4) | 1.33 (1.00 / 3.99) | 18.43 | 2 (2) | selected |
+| `vision.gemm_3072x768x3072` | vision.mlp_down | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 211.92 | 52.2 | 0.75 | 1.00 | 0.70 | compute | 1.9 | 13.0 (21.7 / 4.3) | 19.6 (21.7 / 17.4) | 1.50 (1.00 / 4.00) | 46.08 | 1 (1) | selected |
+| `vision.gemm_3072x3072x768` | vision.mlp_up | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 280.77 | 39.4 | 0.75 | 1.00 | 0.53 | compute | 2.5 | 9.8 (16.4 / 3.3) | 19.7 (26.3 / 13.1) | 2.00 (1.60 / 4.00) | 46.08 | 1 (1) | selected |
 
 
 ### f_pad in words
@@ -495,43 +495,43 @@ In the kernel but never swept (per shape in the explorer): splitK beyond upstrea
 
 No mapping knob: the kernel spreads the rows over the clusters itself. Effective bandwidth = the operator's unique bytes / time, and in brackets as a share of the 1,024 GB/s HBM peak (= BWU_unique); BWU_traffic, re-read and edge floor as for the matrix kernels (measured bytes of the selected run; re-reads above 1 here are small operands every cluster loads, e.g. a bias row or LayerNorm's gamma and beta). Busy fractions are means over the active clusters in the kernel window of the trace.
 
-| kernel | used by | time, µs | effective GB/s (% of peak) | BWU_traffic W / S, % | re-read W / S | edge floor, µs | active clusters (trace) | iDMA busy | Spatz busy |
+| kernel | used by | time, µs | effective GB/s (% of peak) | BWU_traffic, % (W / S) | re-read (W / S) | edge floor, µs | active clusters (trace) | iDMA busy | Spatz busy |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `connector.eltwise_pixel_shuffle_3072x768` | connector.pixel_shuffle | 19.95 | 473 (46.2 %) | 92.3 / 0.1 | 1.00 / - | 18.43 | 64 | 0.86 | 0.00 |
-| `connector.eltwise_scale_192x960_pOs` | connector.embed_scale | 2.29 | 323 (31.5 %) | 31.6 / 31.6 | 1.00 / 1.00 | 0.72 | 64 | 0.29 | 0.06 |
-| `expert.addi_50x720_pBwIsOs` | expert.residual_attn, expert.residual_mlp | 1.35 | 160 (15.6 %) | 10.9 / 21.9 | 1.05 / 1.05 | 0.28 | 50 | 0.32 | 0.04 |
-| `expert.eltwise_axpy_50x32_pIsOsZw` | expert.euler_update | 1.11 | 9 (0.8 %) | 0.6 / 1.2 | 1.10 / 1.03 | 0.01 | 50 | 0.17 | 0.00 |
-| `expert.eltwise_bias_50x32` | expert.bias_action_out | 1.21 | 5 (0.5 %) | 1.0 / 0.7 | 1.00 / 65.88 | 0.01 | 64 | 0.20 | 0.00 |
-| `expert.eltwise_bias_50x720` | expert.bias_action_in, expert.bias_time_in | 1.44 | 101 (9.9 %) | 20.7 / 13.1 | 1.06 / 66.78 | 0.28 | 64 | 0.30 | 0.03 |
-| `expert.eltwise_bias_50x720_pOs` | expert.bias_time_out | 1.37 | 106 (10.4 %) | 10.6 / 24.7 | 1.03 / 2.35 | 0.14 | 64 | 0.29 | 0.03 |
-| `expert.rmsnorm_50x720` | expert.rmsnorm_attn, expert.rmsnorm_final, expert.rmsnorm_mlp | 1.59 | 91 (8.9 %) | 9.7 / 9.1 | 1.10 / 1.03 | 0.14 | 50 | 0.18 | 0.17 |
-| `expert.rope_50x320_pCwIsOsSw` | expert.rope_k | 1.18 | 54 (5.3 %) | 5.8 / 10.6 | 1.09 / 1.00 | 0.12 | 50 | 0.23 | 0.02 |
-| `expert.rope_50x960` | expert.rope_q | 3.10 | 62 (6.0 %) | 31.4 / 15.4 | 1.01 / 0.99 | 0.96 | 64 | 0.55 | 0.05 |
-| `expert.silu_50x720` | expert.time_silu | 1.17 | 123 (12.0 %) | 25.5 / 0.2 | 1.06 / - | 0.28 | 50 | 0.26 | 0.06 |
-| `expert.silu_gate_50x2048` | expert.silu_mul | 2.40 | 256 (25.0 %) | 50.0 / 0.2 | 1.00 / - | 1.20 | 50 | 0.50 | 0.15 |
-| `prefix.addi_241x960_pBwIsOs` | prefix.residual_attn, prefix.residual_mlp | 4.59 | 302 (29.5 %) | 19.7 / 39.3 | 1.00 / 1.00 | 1.81 | 64 | 0.53 | 0.06 |
-| `prefix.rmsnorm_241x960` | prefix.rmsnorm_attn, prefix.rmsnorm_final, prefix.rmsnorm_mlp | 4.64 | 200 (19.5 %) | 19.6 / 19.5 | 1.00 / 1.00 | 0.90 | 64 | 0.14 | 0.30 |
-| `prefix.rope_241x320_pCwIsOsSw` | prefix.rope_k | 3.38 | 91 (8.9 %) | 10.4 / 18.9 | 1.10 / 1.00 | 0.64 | 64 | 0.41 | 0.03 |
-| `prefix.rope_241x960` | prefix.rope_q | 5.42 | 171 (16.7 %) | 36.1 / 17.8 | 1.02 / 1.00 | 1.92 | 64 | 0.56 | 0.06 |
-| `prefix.silu_gate_241x2560` | prefix.silu_mul | 10.47 | 353 (34.5 %) | 69.0 / 0.1 | 1.00 / - | 7.23 | 64 | 0.60 | 0.16 |
-| `vision.addi_1024x768` | vision.bias_q | 12.92 | 244 (23.8 %) | 47.6 / 23.8 | 1.00 / 1.00 | 6.14 | 64 | 0.47 | 0.07 |
-| `vision.addi_1024x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 12.30 | 384 (37.5 %) | 25.0 / 49.9 | 1.00 / 1.00 | 6.14 | 64 | 0.41 | 0.08 |
-| `vision.addi_1024x768_pIsOs` | vision.bias_k, vision.bias_v | 13.02 | 242 (23.6 %) | 0.0 / 70.8 | - / 1.00 | 9.22 | 64 | 0.44 | 0.07 |
-| `vision.addi_3072x768` | vision.bias_q | 41.18 | 229 (22.4 %) | 44.8 / 22.3 | 1.00 / 1.00 | 18.43 | 64 | 0.50 | 0.07 |
-| `vision.addi_3072x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 42.61 | 332 (32.4 %) | 21.7 / 43.3 | 1.00 / 1.00 | 18.43 | 64 | 0.49 | 0.07 |
-| `vision.addi_3072x768_pIsOs` | vision.bias_k, vision.bias_v | 45.43 | 208 (20.3 %) | 0.0 / 60.9 | - / 1.00 | 27.65 | 64 | 0.58 | 0.06 |
-| `vision.eltwise_add_1024x768_pIsOs` | vision.pos_embed_add | 13.49 | 350 (34.2 %) | 0.0 / 68.4 | - / 1.00 | 9.22 | 64 | 0.49 | 0.07 |
-| `vision.eltwise_add_3072x768_pIsOs` | vision.pos_embed_add | 44.78 | 246 (24.0 %) | 0.0 / 61.8 | - / 1.00 | 27.65 | 64 | 0.60 | 0.06 |
-| `vision.eltwise_bias_1024x3072` | vision.bias_up | 32.97 | 382 (37.3 %) | 74.6 / 2.4 | 1.00 / 65.09 | 24.58 | 64 | 0.64 | 0.12 |
-| `vision.eltwise_bias_1024x768` | vision.bias_down, vision.bias_o | 9.91 | 318 (31.0 %) | 62.1 / 1.9 | 1.00 / 62.33 | 6.14 | 64 | 0.35 | 0.10 |
-| `vision.eltwise_bias_1024x768_pOs` | vision.bias_patch | 8.76 | 359 (35.1 %) | 35.2 / 37.3 | 1.00 / 1.06 | 3.08 | 64 | 0.25 | 0.11 |
-| `vision.eltwise_bias_3072x3072` | vision.bias_up | 96.74 | 390 (38.1 %) | 76.2 / 0.8 | 1.00 / 61.43 | 73.73 | 64 | 0.65 | 0.12 |
-| `vision.eltwise_bias_3072x768` | vision.bias_down, vision.bias_o | 30.32 | 311 (30.4 %) | 60.8 / 0.7 | 1.00 / 66.13 | 18.43 | 64 | 0.41 | 0.09 |
-| `vision.eltwise_bias_3072x768_pOs` | vision.bias_patch | 24.92 | 379 (37.0 %) | 37.1 / 37.8 | 1.00 / 1.02 | 9.22 | 64 | 0.28 | 0.11 |
-| `vision.gelu_1024x3072` | vision.gelu | 37.51 | 335 (32.8 %) | 65.5 / 0.1 | 1.00 / - | 24.58 | 64 | 0.58 | 0.21 |
-| `vision.gelu_3072x3072` | vision.gelu | 106.57 | 354 (34.6 %) | 69.2 / 0.0 | 1.00 / - | 73.73 | 64 | 0.57 | 0.22 |
-| `vision.layernorm_1024x768` | vision.ln1, vision.ln2, vision.ln_post | 11.27 | 279 (27.3 %) | 27.2 / 30.6 | 1.00 / 1.12 | 3.08 | 64 | 0.28 | 0.26 |
-| `vision.layernorm_3072x768` | vision.ln1, vision.ln2, vision.ln_post | 27.76 | 340 (33.2 %) | 33.2 / 34.6 | 1.00 / 1.04 | 9.22 | 64 | 0.21 | 0.32 |
+| `connector.eltwise_pixel_shuffle_3072x768` | connector.pixel_shuffle | 19.95 | 473 (46.2 %) | 46.2 (92.3 / 0.1) | 1.00 (1.00 / -) | 18.43 | 64 | 0.86 | 0.00 |
+| `connector.eltwise_scale_192x960_pOs` | connector.embed_scale | 2.29 | 323 (31.5 %) | 31.6 (31.6 / 31.6) | 1.00 (1.00 / 1.00) | 0.72 | 64 | 0.29 | 0.06 |
+| `expert.addi_50x720_pBwIsOs` | expert.residual_attn, expert.residual_mlp | 1.35 | 160 (15.6 %) | 16.4 (10.9 / 21.9) | 1.05 (1.05 / 1.05) | 0.28 | 50 | 0.32 | 0.04 |
+| `expert.eltwise_axpy_50x32_pIsOsZw` | expert.euler_update | 1.11 | 9 (0.8 %) | 0.9 (0.6 / 1.2) | 1.06 (1.10 / 1.03) | 0.01 | 50 | 0.17 | 0.00 |
+| `expert.eltwise_bias_50x32` | expert.bias_action_out | 1.21 | 5 (0.5 %) | 0.9 (1.0 / 0.7) | 1.65 (1.00 / 65.88) | 0.01 | 64 | 0.20 | 0.00 |
+| `expert.eltwise_bias_50x720` | expert.bias_action_in, expert.bias_time_in | 1.44 | 101 (9.9 %) | 16.9 (20.7 / 13.1) | 1.71 (1.06 / 66.78) | 0.28 | 64 | 0.30 | 0.03 |
+| `expert.eltwise_bias_50x720_pOs` | expert.bias_time_out | 1.37 | 106 (10.4 %) | 17.6 (10.6 / 24.7) | 1.70 (1.03 / 2.35) | 0.14 | 64 | 0.29 | 0.03 |
+| `expert.rmsnorm_50x720` | expert.rmsnorm_attn, expert.rmsnorm_final, expert.rmsnorm_mlp | 1.59 | 91 (8.9 %) | 9.4 (9.7 / 9.1) | 1.07 (1.10 / 1.03) | 0.14 | 50 | 0.18 | 0.17 |
+| `expert.rope_50x320_pCwIsOsSw` | expert.rope_k | 1.18 | 54 (5.3 %) | 8.2 (5.8 / 10.6) | 1.03 (1.09 / 1.00) | 0.12 | 50 | 0.23 | 0.02 |
+| `expert.rope_50x960` | expert.rope_q | 3.10 | 62 (6.0 %) | 23.4 (31.4 / 15.4) | 1.01 (1.01 / 0.99) | 0.96 | 64 | 0.55 | 0.05 |
+| `expert.silu_50x720` | expert.time_silu | 1.17 | 123 (12.0 %) | 12.9 (25.5 / 0.2) | 1.07 (1.06 / -) | 0.28 | 50 | 0.26 | 0.06 |
+| `expert.silu_gate_50x2048` | expert.silu_mul | 2.40 | 256 (25.0 %) | 25.1 (50.0 / 0.2) | 1.00 (1.00 / -) | 1.20 | 50 | 0.50 | 0.15 |
+| `prefix.addi_241x960_pBwIsOs` | prefix.residual_attn, prefix.residual_mlp | 4.59 | 302 (29.5 %) | 29.5 (19.7 / 39.3) | 1.00 (1.00 / 1.00) | 1.81 | 64 | 0.53 | 0.06 |
+| `prefix.rmsnorm_241x960` | prefix.rmsnorm_attn, prefix.rmsnorm_final, prefix.rmsnorm_mlp | 4.64 | 200 (19.5 %) | 19.5 (19.6 / 19.5) | 1.00 (1.00 / 1.00) | 0.90 | 64 | 0.14 | 0.30 |
+| `prefix.rope_241x320_pCwIsOsSw` | prefix.rope_k | 3.38 | 91 (8.9 %) | 14.6 (10.4 / 18.9) | 1.03 (1.10 / 1.00) | 0.64 | 64 | 0.41 | 0.03 |
+| `prefix.rope_241x960` | prefix.rope_q | 5.42 | 171 (16.7 %) | 26.9 (36.1 / 17.8) | 1.01 (1.02 / 1.00) | 1.92 | 64 | 0.56 | 0.06 |
+| `prefix.silu_gate_241x2560` | prefix.silu_mul | 10.47 | 353 (34.5 %) | 34.5 (69.0 / 0.1) | 1.00 (1.00 / -) | 7.23 | 64 | 0.60 | 0.16 |
+| `vision.addi_1024x768` | vision.bias_q | 12.92 | 244 (23.8 %) | 35.7 (47.6 / 23.8) | 1.00 (1.00 / 1.00) | 6.14 | 64 | 0.47 | 0.07 |
+| `vision.addi_1024x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 12.30 | 384 (37.5 %) | 37.5 (25.0 / 49.9) | 1.00 (1.00 / 1.00) | 6.14 | 64 | 0.41 | 0.08 |
+| `vision.addi_1024x768_pIsOs` | vision.bias_k, vision.bias_v | 13.02 | 242 (23.6 %) | 35.4 (0.0 / 70.8) | 1.00 (- / 1.00) | 9.22 | 64 | 0.44 | 0.07 |
+| `vision.addi_3072x768` | vision.bias_q | 41.18 | 229 (22.4 %) | 33.6 (44.8 / 22.3) | 1.00 (1.00 / 1.00) | 18.43 | 64 | 0.50 | 0.07 |
+| `vision.addi_3072x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 42.61 | 332 (32.4 %) | 32.5 (21.7 / 43.3) | 1.00 (1.00 / 1.00) | 18.43 | 64 | 0.49 | 0.07 |
+| `vision.addi_3072x768_pIsOs` | vision.bias_k, vision.bias_v | 45.43 | 208 (20.3 %) | 30.4 (0.0 / 60.9) | 1.00 (- / 1.00) | 27.65 | 64 | 0.58 | 0.06 |
+| `vision.eltwise_add_1024x768_pIsOs` | vision.pos_embed_add | 13.49 | 350 (34.2 %) | 34.2 (0.0 / 68.4) | 1.00 (- / 1.00) | 9.22 | 64 | 0.49 | 0.07 |
+| `vision.eltwise_add_3072x768_pIsOs` | vision.pos_embed_add | 44.78 | 246 (24.0 %) | 30.9 (0.0 / 61.8) | 1.00 (- / 1.00) | 27.65 | 64 | 0.60 | 0.06 |
+| `vision.eltwise_bias_1024x3072` | vision.bias_up | 32.97 | 382 (37.3 %) | 38.5 (74.6 / 2.4) | 1.03 (1.00 / 65.09) | 24.58 | 64 | 0.64 | 0.12 |
+| `vision.eltwise_bias_1024x768` | vision.bias_down, vision.bias_o | 9.91 | 318 (31.0 %) | 32.0 (62.1 / 1.9) | 1.03 (1.00 / 62.33) | 6.14 | 64 | 0.35 | 0.10 |
+| `vision.eltwise_bias_1024x768_pOs` | vision.bias_patch | 8.76 | 359 (35.1 %) | 36.2 (35.2 / 37.3) | 1.03 (1.00 / 1.06) | 3.08 | 64 | 0.25 | 0.11 |
+| `vision.eltwise_bias_3072x3072` | vision.bias_up | 96.74 | 390 (38.1 %) | 38.5 (76.2 / 0.8) | 1.01 (1.00 / 61.43) | 73.73 | 64 | 0.65 | 0.12 |
+| `vision.eltwise_bias_3072x768` | vision.bias_down, vision.bias_o | 30.32 | 311 (30.4 %) | 30.7 (60.8 / 0.7) | 1.01 (1.00 / 66.13) | 18.43 | 64 | 0.41 | 0.09 |
+| `vision.eltwise_bias_3072x768_pOs` | vision.bias_patch | 24.92 | 379 (37.0 %) | 37.4 (37.1 / 37.8) | 1.01 (1.00 / 1.02) | 9.22 | 64 | 0.28 | 0.11 |
+| `vision.gelu_1024x3072` | vision.gelu | 37.51 | 335 (32.8 %) | 32.8 (65.5 / 0.1) | 1.00 (1.00 / -) | 24.58 | 64 | 0.58 | 0.21 |
+| `vision.gelu_3072x3072` | vision.gelu | 106.57 | 354 (34.6 %) | 34.6 (69.2 / 0.0) | 1.00 (1.00 / -) | 73.73 | 64 | 0.57 | 0.22 |
+| `vision.layernorm_1024x768` | vision.ln1, vision.ln2, vision.ln_post | 11.27 | 279 (27.3 %) | 28.9 (27.2 / 30.6) | 1.06 (1.00 / 1.12) | 3.08 | 64 | 0.28 | 0.26 |
+| `vision.layernorm_3072x768` | vision.ln1, vision.ln2, vision.ln_post | 27.76 | 340 (33.2 %) | 33.9 (33.2 / 34.6) | 1.02 (1.00 / 1.04) | 9.22 | 64 | 0.21 | 0.32 |
 
 ## Kernel parameter interfaces
 
