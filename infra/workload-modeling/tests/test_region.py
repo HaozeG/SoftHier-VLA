@@ -6,6 +6,9 @@
     S4_WRITE_FIXTURE=1 uv run pytest tests/test_region.py -k full.
 (b) On each region of REGIONS every candidate fits the region and passes the legality filters.
 (c) Candidate counts per region for a few shapes are printed (uv run pytest -s tests/test_region.py -k counts).
+(d) S4b: C4 / C5 / C6 filters off (switches kept), FlatAttention head split and async rule as the region kernels
+    (R-C9b, L4), row tile L5, attn_opt never crashes on a region, Eltwise with both schedules (D7a); every region of
+    region_set() gets an attention candidate for every W1 attention variant.
 """
 import hashlib
 import json
@@ -132,9 +135,11 @@ def test_gemm_write_cfg_full_unchanged(tmp_path):
     assert a == b and "region" not in a and "self.region_ry = 4" in r
 
 
-def test_filters_named_and_on():
-    assert set(RG.SWITCH) == set(RG.FILTERS) and all(RG.SWITCH.values())
-    assert RG.DEFAULT_FILTERS == set(RG.FILTERS)
+def test_filters_named_and_switched_off():
+    """S4b: C4, C5, C6 fixed in the kernels (S1, checked in S2 / S3): every switch off, the filters still defined;
+    the baseline plans keep their filter set."""
+    assert set(RG.SWITCH) == set(RG.FILTERS) and not any(RG.SWITCH.values())
+    assert RG.DEFAULT_FILTERS == frozenset() and RG.ALL_FILTERS == set(RG.FILTERS)
     assert RG.BASELINE_FILTERS == {RG.C6_NONSQUARE_M_ITER.name}
     assert {f.constraint for f in RG.FILTERS.values()} == {"C4", "C5", "C6"}
 
@@ -150,18 +155,18 @@ def test_full_region_reproduces_todays_candidates():
     assert not diff, diff[:10]
 
 
-def test_default_filters_at_full_drop_only_known_wrong_splitk():
-    """With every filter on, FULL drops only splitK candidates that the C4 / C5 rule calls wrong (and that the
-    baseline candidate lists contain); everything else is the baseline list."""
+def test_all_filters_at_full_drop_only_known_wrong_splitk():
+    """With every filter on (ALL_FILTERS), FULL drops only splitK candidates that the C4 / C5 rule calls wrong (and
+    that the baseline candidate lists contain); everything else is the baseline list."""
     for v, (k, run, plan) in _variants("W1"):
         if run["kernel"] != "gemm":
             continue
         logical = PR.logical_shape(plan, k)
         base = {f["cand"]: f for f, _ in P.gemm_cands(run, logical, 6, filters=RG.BASELINE_FILTERS)}
-        new = {f["cand"]: f for f, _ in P.gemm_cands(run, logical, 6)}
+        new = {f["cand"]: f for f, _ in P.gemm_cands(run, logical, 6, filters=RG.ALL_FILTERS)}
         for name in set(base) - set(new):
             f = base[name]
-            assert f["strategy"] == "splitK" and RG.gemm_violations(f, FULL) != [], (v, name)
+            assert f["strategy"] == "splitK" and RG.gemm_violations(f, FULL, RG.ALL_FILTERS) != [], (v, name)
 
 
 # ------------------------------------------------------------------------------------------- (b) legality
@@ -191,19 +196,121 @@ def test_region_candidates_legal(R):
                 assert RG.attn_legal(c, hkv, R) and (c["q_pad"], c["kv_pad"]) == (run["cfg"]["q_pad"],
                                                                                    run["cfg"]["kv_pad"]), (str(R), v)
         else:
-            (c, _), = P.row_default_cands(run, R)
-            assert c["cand"] == "default" and c["pipeline"] == 0 and c["region"] == R
+            cs = [c for c, _ in P.row_default_cands(run, R)]
+            want = ["default", "pipeline"] if run["kernel"] == "elt" else ["default"]
+            assert [c["cand"] for c in cs] == want and [c["pipeline"] for c in cs] == list(range(len(want)))
+            assert all(c["region"] == R for c in cs)
     for sh in G.SHAPES:
         for c in G.candidates(*sh, 6, region=R):
             assert RG.gemm_legal(c, R), (str(R), sh, c["cand"])
 
 
 def test_c4_excludes_splitk_below_chip():
+    """The C4 filter, switched on again, still drops splitK below the chip; with the default (S4b: off) it is legal."""
     R = Region(0, 0, 8, 4)
-    assert all(c["strategy"] != "splitK" or not RG.gemm_legal(c, R) for c in S.enumerate_all(50, 720, 2048, R))
-    assert any(c["strategy"] == "splitK" for c in S.enumerate_all(50, 720, 2048, R))   # generated, then filtered
-    off = RG.DEFAULT_FILTERS - {RG.C4_SPLITK_FULL_CHIP.name, RG.C5_SPLITK_N_ITER.name}
-    assert any(c["strategy"] == "splitK" and RG.gemm_legal(c, R, off) for c in S.enumerate_all(50, 720, 2048, R))
+    cs = S.enumerate_all(50, 720, 2048, R)
+    assert all(c["strategy"] != "splitK" or not RG.gemm_legal(c, R, RG.ALL_FILTERS) for c in cs)
+    assert any(c["strategy"] == "splitK" for c in cs)   # generated, then filtered
+    off = RG.ALL_FILTERS - {RG.C4_SPLITK_FULL_CHIP.name, RG.C5_SPLITK_N_ITER.name}
+    assert any(c["strategy"] == "splitK" and RG.gemm_legal(c, R, off) for c in cs)
+    assert any(c["strategy"] == "splitK" and RG.gemm_legal(c, R) for c in cs)
+
+
+def test_s4b_region_gemm_cands_admit_splitk():
+    """Filters off (S4b): on a region below the chip gemm_cands returns splitK candidates (C4 used to drop them all);
+    with ALL_FILTERS it returns none."""
+    vs = _variants("W1")
+    v, (k, run, plan) = next((v, x) for v, x in vs if v.startswith("expert.gemm_50x720x2048") and x[1]["kernel"] == "gemm")
+    R = Region(0, 0, 8, 4)
+    logical = PR.logical_shape(plan, k)
+    assert any(f["strategy"] == "splitK" for f, _ in P.gemm_cands(run, logical, 10 ** 6, region=R))
+    assert not any(f["strategy"] == "splitK" for f, _ in P.gemm_cands(run, logical, 10 ** 6, region=R,
+                                                                      filters=RG.ALL_FILTERS))
+
+
+# ------------------------------------------------------------------------------------------- (d) S4b attention
+def test_attn_group_heads_matches_kernel_split():
+    """FlatAttentionUtil.h flat_attention_analyze: ceil(T / G) per group, last enabled group the remainder,
+    T < G: one head for groups 0 .. T-1."""
+    assert RG.attn_group_heads(5, 4) == [2, 2, 1]          # ceil 2: groups 0, 1 two heads, group 2 one, group 3 idle
+    assert RG.attn_group_heads(5, 2) == [3, 2]
+    assert RG.attn_group_heads(5, 1) == [5]
+    assert RG.attn_group_heads(5, 8) == [1] * 5
+    assert RG.attn_group_heads(12, 8) == [2] * 6            # ceil 2: groups 6, 7 idle
+    assert RG.attn_group_heads(12, 4) == [3] * 4
+    assert RG.attn_group_heads(15, 4) == [4, 4, 4, 3]
+    for t in range(1, 33):
+        for g in (1, 2, 4, 8, 16, 32, 64):
+            hs = RG.attn_group_heads(t, g)
+            assert sum(hs) == t and len(hs) <= g and all(h > 0 for h in hs) and hs == sorted(hs, reverse=True)
+
+
+def test_attn_heads_and_async_rules():
+    R = Region.parse("2x2")
+    # region kernels (R-C9b): every head covered, also 5 KV heads on 4 groups; stage-1 rule kept for FULL
+    assert RG.attn_heads_covered(5, 1, 1, R) and RG.attn_kernels(R) == "region"
+    assert not RG.attn_heads_covered(5, 1, 1, R, kernels="stage1")
+    assert RG.attn_kernels(FULL) == "stage1" and RG.attn_heads_covered(5, 2, 2, FULL)       # G = 16: 5 <= 16
+    assert not RG.attn_heads_covered(5, 4, 4, FULL) and RG.attn_heads_covered(5, 8, 8, FULL)  # G = 4; G = 1
+    with pytest.raises(ValueError):
+        RG.attn_kernels(R, "floor")
+    # L4: async needs an even head count in every enabled group, the last included
+    assert not RG.attn_async_ok(5, 1, 1, R)                  # [2, 2, 1]
+    assert RG.attn_async_ok(8, 1, 1, R) and not RG.attn_async_ok(4, 1, 1, R)     # [2]*4; [1]*4
+    assert RG.attn_async_ok(12, 2, 2, Region.parse("8x4"))   # [2]*6, 2 idle
+    assert not RG.attn_async_ok(12, 1, 1, R)                 # [3]*4
+    assert not RG.attn_async_ok(3, 1, 1, R)                  # [1]*3
+    c = dict(sx=1, sy=1, Br=192, Bc=128, async_=1)
+    assert not RG.attn_legal(c, 5, R) and RG.attn_legal(dict(c, async_=0), 5, R)
+    assert RG.attn_legal(c, 8, R)
+
+
+def test_attn_row_tile_l5_on_regions_64_at_full():
+    R = Region.parse("2x2")
+    c = dict(sx=1, sy=2, Br=192, Bc=128, async_=0)            # Br / sy = 96: legal since R-C9a (L5)
+    assert RG.ATTN_ROW_TILE == 4 and RG.attn_legal(c, 4, R)
+    assert not RG.attn_legal(dict(c, Br=2 * 90), 4, R)        # 90 not a multiple of 4
+    assert not RG.attn_legal(dict(c, Br=192), 4, R, kernels="stage1")
+    assert not RG.attn_legal(dict(sx=1, sy=1, Br=96, Bc=128), 4, FULL)    # stage-1 kernels: multiple of 64
+
+
+def test_attn_opt_on_small_regions():
+    """No ZeroDivisionError (before S4b: 4x1 halved sy to 0); on a region the heads are covered by the kernel's ceil
+    split, so the scale is not halved; under the stage-1 head rule an uncovered count raises ValueError."""
+    for R in RG.region_set():
+        for h, hkv, q, kv in ((15, 5, 50, 241), (15, 5, 50, 291), (15, 5, 241, 241), (12, 12, 1024, 1024)):
+            try:
+                s = attn_opt(h, hkv, q, kv, R)
+            except ValueError:
+                continue
+            assert "halved" not in s.fix and RG.attn_legal(s.__dict__, hkv, R), (str(R), h, s)
+    r41 = Region.parse("4x1")
+    s = attn_opt(15, 5, 241, 241, r41)
+    assert r41.fits_group(s.sx, s.sy) and RG.attn_legal(s.__dict__, 5, r41)
+    # the stage-1 rule's halving stops at 1 x 1 with a ValueError (no setting that drops heads)
+    import workload_modeling.upstream_rules as UR
+    orig = RG.attn_kernels
+    try:
+        RG.attn_kernels = lambda region, kernels=None: "stage1"
+        with pytest.raises(ValueError, match="KV heads"):
+            UR.attn_opt(15, 5, 241, 241, Region.parse("4x1"))
+    finally:
+        RG.attn_kernels = orig
+    assert attn_opt(15, 5, 241, 241) == attn_opt(15, 5, 241, 241, None)    # baseline path unchanged
+
+
+def test_every_region_gets_attention_candidates():
+    """S4b acceptance: each of the 15 regions gets at least one legal FlatAttention candidate for every W1 attention
+    variant (each plan padding), without exceptions."""
+    for R in RG.region_set():
+        for v, (k, run, plan) in _variants("W1"):
+            if run["kernel"] != "attn":
+                continue
+            h, hkv, q, kv = _attn_shape(plan, k, run)
+            cs = [c for c, _ in P.attn_cands(plan, k, run, 4, _old(), region=R)]
+            assert cs, (str(R), v)
+            for c in cs:
+                assert RG.attn_legal(c, hkv, R) and c["region"] == R, (str(R), v, c["cand"])
 
 
 # ------------------------------------------------------------------------------------------- (c) counts

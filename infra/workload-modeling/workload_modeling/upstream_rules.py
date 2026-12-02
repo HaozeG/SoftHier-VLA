@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from . import region as RG
 from .region import FULL, Region
 
 TILE = 128          # 4 * redmule_ce_height (H1: RedMulE 32 high)
@@ -56,14 +57,20 @@ def attn_opt(hq: int, hkv: int, q: int, kv: int, region: Region | None = None) -
       is padded to the smallest value for which opt() runs as written (q per head, so Y stays q_pad * hq / hkv).
     - head coverage: upstream does not check it. With G = 64 / (sx * sy) groups, a KV-head count above G and not
       a multiple of it leaves heads unprocessed (seen: 15x241x241x64 fails the output check), so the larger scale
-      is halved until the heads fit (hkv <= G or hkv % G == 0).
+      is halved until the heads fit (hkv <= G or hkv % G == 0). If no scale down to 1 x 1 covers them, ValueError:
+      the fix exists so that every head is processed, so a setting that drops heads is not returned. On the whole
+      chip 1 x 1 gives G = 64 groups, more than any KV-head count here, so the baseline never raises.
 
     region (seed use only): sy capped at the region height Ry (rows axis), sx at its width Rx (KV axis), and
-    G = Rx * Ry / (sx * sy). None = the whole chip (the baseline rule; the padding search then uses the chip's caps,
-    as before)."""
+    G = Rx * Ry / (sx * sy). The head and row-tile fixes then follow the region kernels (region.attn_kernels):
+    every head is covered (ceil split, R-C9b), so the scale is never halved, and the row tile need only be a
+    multiple of 4 (L5) instead of 64. None = the whole chip (the baseline rule with the stage-1 kernels; the padding
+    search then uses the chip's caps, as before)."""
     cx, cy = (region.rx, region.ry) if region is not None else MESH
     if region is not None:
         region.require_supported()
+    R = region if region is not None else FULL
+    row_tile = RG.attn_row_tile(R)
     r = hq // hkv
     fix = []
     qp = q
@@ -76,10 +83,9 @@ def attn_opt(hq: int, hkv: int, q: int, kv: int, region: Region | None = None) -
         fix.append(f"padded q {q}->{qp}, kv {kv}->{kvp} so opt() runs as written")
     sy, ty = _opt_axis(qp * r, cy)
     sx, tx = _opt_axis(kvp, cx)
-    while True:
-        g = (cx * cy) // (sx * sy)
-        if hkv <= g or hkv % g == 0:
-            break
+    while not RG.attn_heads_covered(hkv, sx, sy, R):
+        if sx == sy == 1:
+            raise ValueError(f"attn_opt: no group scale covers {hkv} KV heads on {cx} x {cy} clusters")
         if sy >= sx:
             sy //= 2
         else:
@@ -87,23 +93,25 @@ def attn_opt(hq: int, hkv: int, q: int, kv: int, region: Region | None = None) -
     if (sx, sy) != _scales(qp * r, kvp, cx, cy):
         fix.append(f"scale halved to {sx}x{sy} so all {hkv} KV heads are processed")
     # row tile: every run with Br / sy = 96 failed the output check (prefix 15x241x241, expert 15x50x291 and
-    # 15x50x241 under the rules above; root cause not known), every pass had a multiple of 64 (64..256). Keep the
+    # 15x50x241 under the rules above; cause: R-C9a, the skipped remainder rows), every pass had a multiple of 64 (64..256). Keep the
     # scale and take the largest multiple of 64 <= opt()'s tile that divides the rows; if none, halve sy.
-    if ty % 64:
+    # On a region (region kernels, R-C9a) the same search with multiples of 4 (L5).
+    if ty % row_tile:
         ty0, sy0 = ty, sy
         while True:
             rows = (qp * r) // sy
-            fits = [t for t in range(64, rows + 1, 64) if rows % t == 0]
+            fits = [t for t in range(row_tile, rows + 1, row_tile) if rows % t == 0]
             if fits:
                 below = [t for t in fits if t <= ty]
                 ty = max(below) if below else min(fits)
                 break
             if sy == 1:     # not reached on the whole chip; on a small region the rule has no valid row tile
-                raise ValueError(f"attn_opt: no row tile that is a multiple of 64 for {qp * r} rows")
+                raise ValueError(f"attn_opt: no row tile that is a multiple of {row_tile} for {qp * r} rows")
             sy //= 2
             ty = min(ty * 2, (qp * r) // sy)
         fix.append(f"row tile {ty0}->{ty}" + (f", sy {sy0}->{sy}" if sy != sy0 else "")
-                   + " (Br / sy = 96 fails the output check; multiples of 64 pass)")
+                   + (" (Br / sy = 96 fails the output check; multiples of 64 pass)" if row_tile == 64
+                      else f" (Br / sy a multiple of {row_tile}, L5)"))
     # block = scale * tile; the halved axis keeps opt()'s tile, so the block must still divide the padded length
     Br, Bc = sy * ty, sx * tx
     assert (qp * r) % Br == 0 and kvp % Bc == 0, (qp, kvp, Br, Bc)

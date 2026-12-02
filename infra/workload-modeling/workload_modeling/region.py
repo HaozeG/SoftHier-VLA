@@ -12,10 +12,17 @@ Design: docs/designs/stage1-submesh-mapping.md §2 (region), §4 (constraints C1
   kernel configs stay byte-identical.
 
 Legality filters are named, cite their constraint, and each has an on/off switch in `SWITCH`. A filter that is ON
-removes candidates the current kernels are known to get wrong; switch it off once the kernel fix lands (the kernel
-fixes of plan step S1). `DEFAULT_FILTERS` (every switch that is on) is what the region plan uses;
-`BASELINE_FILTERS` is the set the existing plans applied (C6 only) and is passed explicitly by their drivers so
-h1_plan and h1_psweep keep their candidate lists.
+removes candidates the current kernels are known to get wrong; switch it off once the kernel fix lands. C4, C5 and
+C6 are off since step S4b: the kernel branch fixed them in S1 (R-C4, R-C5, R-C5b, R-C6), the 8 x 8 regression (S2)
+and the region smoke (S3) passed the output check. The filters stay defined so they can be switched back on.
+`DEFAULT_FILTERS` (every switch that is on) is what the region plan uses; `BASELINE_FILTERS` is the set the existing
+plans applied (C6 only) with the stage-1 kernels, and is passed explicitly by their drivers so h1_plan and h1_psweep
+keep their candidate lists.
+
+FlatAttention legality depends on the kernel build (`ATTN_KERNELS`): "stage1" is the kernel the baseline plans were
+measured with (floor head split, Br / sy a multiple of 64), "region" is the kernel branch after S1 (ceil head split
+R-C9b, row remainder R-C9a: limits L4, L5). The default is "stage1" on the full chip (the baseline plans, and the
+8 x 8 reference h1_psweep, D6) and "region" on every smaller region.
 """
 from __future__ import annotations
 
@@ -192,14 +199,16 @@ C5_SPLITK_N_ITER = Filter(
 
 FILTERS = {f.name: f for f in (C6_NONSQUARE_M_ITER, C4_SPLITK_FULL_CHIP, C5_SPLITK_N_ITER)}
 
-# The switches: set one to False once its kernel fix has landed and passed the output check.
+# The switches: set one to False once its kernel fix has landed and passed the output check. S4b: all three off
+# (kernel fixes R-C4 / R-C4b, R-C5 / R-C5b, R-C6 in S1; S2 regression and S3 region smoke pass the output check).
 SWITCH = {
-    C6_NONSQUARE_M_ITER.name: True,
-    C4_SPLITK_FULL_CHIP.name: True,
-    C5_SPLITK_N_ITER.name: True,
+    C6_NONSQUARE_M_ITER.name: False,
+    C4_SPLITK_FULL_CHIP.name: False,
+    C5_SPLITK_N_ITER.name: False,
 }
 DEFAULT_FILTERS = frozenset(n for n, on in SWITCH.items() if on)
-BASELINE_FILTERS = frozenset({C6_NONSQUARE_M_ITER.name})   # what h1_plan / h1_psweep applied
+BASELINE_FILTERS = frozenset({C6_NONSQUARE_M_ITER.name})   # what h1_plan / h1_psweep applied (stage-1 kernels)
+ALL_FILTERS = frozenset(FILTERS)                            # every filter on: the stage-1 kernels' known bugs
 
 
 def gemm_violations(c: dict, region: Region, filters=DEFAULT_FILTERS) -> list[str]:
@@ -212,7 +221,22 @@ def gemm_legal(c: dict, region: Region, filters=DEFAULT_FILTERS) -> bool:
 
 
 # ------------------------------------------------------------------------------------------- attention legality
-ATTN_ROW_TILE = 64      # C9: Br / sy = 96 fails the output check, every passing run had a multiple of 64
+ATTN_KERNELS = ("stage1", "region")
+# Row tile Br / sy must be a multiple of this.
+# region (L5): whole rows per Spatz core, Br / sy = 4 * rows; the row helpers handle rows % 16 since R-C9a
+#   (FlatAttentionUtil.h ATTN_SPATZ_ROWS_REM; kernel commit 3eb5bb0), RedMulE handles M / N / K remainders.
+# stage1 (C9): Br / sy = 96 failed the output check (rows % 16 skipped), every passing run had a multiple of 64.
+ATTN_ROW_TILE = 4
+ATTN_ROW_TILE_STAGE1 = 64
+
+
+def attn_kernels(region: Region, kernels: str | None = None) -> str:
+    """The FlatAttention build the rules follow: `kernels` if given, else "stage1" on the full chip (the baseline
+    plans were measured with it) and "region" on a smaller region (the kernel branch of S1)."""
+    k = kernels or ("stage1" if region.is_full else "region")
+    if k not in ATTN_KERNELS:
+        raise ValueError(f"unknown FlatAttention kernels {k!r}")
+    return k
 
 
 def attn_groups(sx: int, sy: int, region: Region) -> int:
@@ -220,14 +244,41 @@ def attn_groups(sx: int, sy: int, region: Region) -> int:
     return region.n_clusters // (sx * sy)
 
 
-def attn_heads_covered(hkv: int, sx: int, sy: int, region: Region) -> bool:
-    """C9 head coverage: every KV head processed, hkv <= G or hkv % G == 0."""
+def attn_group_heads(heads: int, groups: int) -> list[int]:
+    """Heads of each enabled group, as FlatAttentionUtil.h flat_attention_analyze splits B * H heads over G groups
+    (B = 1 here): n = ceil(T / G) heads per group in group order, the last enabled group the remainder, the groups
+    after it disabled (ATTN_HEADS_UNEVEN, R-C9b). The kernel's other branches are the same rule: T % G == 0 gives
+    T / G each, T < G gives 1 head to groups 0 .. T-1. (The stage-1 kernel used floor(T / G) for T > G, which
+    drops heads unless G divides T; attn_heads_covered.)"""
+    n = -(-heads // groups)
+    return [min(n, heads - i * n) for i in range(groups) if i * n < heads]
+
+
+def attn_heads_covered(hkv: int, sx: int, sy: int, region: Region, kernels: str | None = None) -> bool:
+    """Every KV head processed. region kernels: always (ceil split, R-C9b). stage1 kernels: hkv <= G or
+    hkv % G == 0 (C9; the floor split drops the last hkv % G heads otherwise)."""
+    if attn_kernels(region, kernels) == "region":
+        return True
     g = attn_groups(sx, sy, region)
     return hkv <= g or hkv % g == 0
 
 
-def attn_legal(c: dict, hkv: int, region: Region) -> bool:
-    """FlatAttention setting legal on the region: group fits (C2, C3), heads covered and row tile (C9)."""
-    sx, sy = int(c["sx"]), int(c["sy"])
-    return (region.fits_group(sx, sy) and attn_heads_covered(hkv, sx, sy, region)
-            and int(c["Br"]) % sy == 0 and (int(c["Br"]) // sy) % ATTN_ROW_TILE == 0 and int(c["Bc"]) % sx == 0)
+def attn_async_ok(hkv: int, sx: int, sy: int, region: Region) -> bool:
+    """L4: async mode handles heads in pairs (FlatAttention.h flatasync_run: hn = work_group_head_num / 2), so every
+    enabled group's head count must be even, the last group's included. Same rule for both builds (the stage-1 split
+    is the same as the ceil split wherever it covers the heads). Uneven or disabled groups are fine: flatasync_run
+    syncs with group barriers only, and disabled groups skip it (FlatAttention.h: `if (info.work_group_enable)`)."""
+    return all(n % 2 == 0 for n in attn_group_heads(hkv, attn_groups(sx, sy, region)))
+
+
+def attn_row_tile(region: Region, kernels: str | None = None) -> int:
+    return ATTN_ROW_TILE if attn_kernels(region, kernels) == "region" else ATTN_ROW_TILE_STAGE1
+
+
+def attn_legal(c: dict, hkv: int, region: Region, kernels: str | None = None) -> bool:
+    """FlatAttention setting legal on the region: group fits (C2, C3), heads covered (C9 / R-C9b), row tile
+    (C9 / L5), async only with even head counts per group (L4)."""
+    sx, sy, Br = int(c["sx"]), int(c["sy"]), int(c["Br"])
+    return (region.fits_group(sx, sy) and attn_heads_covered(hkv, sx, sy, region, kernels)
+            and Br % sy == 0 and (Br // sy) % attn_row_tile(region, kernels) == 0 and int(c["Bc"]) % sx == 0
+            and (not int(c.get("async_", 0)) or attn_async_ok(hkv, sx, sy, region)))

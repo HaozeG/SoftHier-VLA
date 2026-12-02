@@ -35,9 +35,12 @@ $SHVLA_DATA/stage1-h1/plan_sweep/<variant>/<cand>/.
 Region (stage1-submesh-mapping.md, step S4): the candidate generators (square_all, attn_space, attn_cands,
 gemm_cands, row_default_cands) and write_cfg take a cluster region R (workload_modeling.region.Region, default FULL =
 the whole chip), for the region plan's driver. GEMM groups must tile R; attention G = Rx * Ry / (sx * sy). GEMM
-legality filters (C4, C5, C6) are named in workload_modeling.region; gemm_cands applies DEFAULT_FILTERS (all on)
-unless told otherwise, and this driver passes BASELINE_FILTERS (C6 only, as before), so h1_psweep's candidates are
-unchanged. At FULL every generator gives the candidates of before (tests/test_region.py).
+legality filters (C4, C5, C6) are named in workload_modeling.region; gemm_cands applies DEFAULT_FILTERS (all off
+since S4b: fixed in the kernels) unless told otherwise, and this driver passes BASELINE_FILTERS (C6 only, as
+before), so h1_psweep's candidates are unchanged. FlatAttention rules follow the stage-1 kernels at FULL and the
+region kernels (ceil head split R-C9b, L4, L5) on a smaller region (region.attn_kernels). Row kernels on a region:
+default parameters, Eltwise with both schedules (D7, D7a). At FULL every generator gives the candidates of before
+(tests/test_region.py).
 """
 import argparse
 import csv
@@ -94,7 +97,9 @@ def attn_model_ns(c, hq, hkv, region=FULL):
 
 def attn_space(hq, hkv, q, kv, region=FULL, pad=None, rank=None):
     """attn_sweep.candidates' valid space for any shape (the same rules), as dicts with an AttnSetting. On a region:
-    group sides up to Rx, Ry, G = Rx * Ry / (sx * sy) groups (head coverage against G).
+    group sides up to Rx, Ry, G = Rx * Ry / (sx * sy) groups; heads split over G as the kernel does
+    (region.attn_group_heads; head coverage and the async gate L4 from workload_modeling.region, stage-1 rules at
+    FULL, region-kernel rules elsewhere).
     pad = (q_pad, kv_pad): the padding is fixed (the layout plan's, §3.2) instead of the least one per setting;
     the space is then every setting whose blocks divide that padding (Br | q_pad * hq / hkv, Bc | kv_pad), with no
     padded-work cap (the padding is given), a superset of the default space restricted to that padding.
@@ -105,10 +110,10 @@ def attn_space(hq, hkv, q, kv, region=FULL, pad=None, rank=None):
     out = []
     for sx in region.sides_x():
         for sy in region.sides_y():
-            G_ = RG.attn_groups(sx, sy, region)
             if not RG.attn_heads_covered(hkv, sx, sy, region):
                 continue
-            per_group = max(hkv // G_, 1)
+            busy = len(RG.attn_group_heads(hkv, RG.attn_groups(sx, sy, region)))      # enabled groups
+            asyncs = (1, 0) if RG.attn_async_ok(hkv, sx, sy, region) else (0,)
             for brs in (64, 128, 192, 256):
                 for bcs in (32, 64, 96, 128):
                     Br, Bc = brs * sy, bcs * sx
@@ -126,9 +131,9 @@ def attn_space(hq, hkv, q, kv, region=FULL, pad=None, rank=None):
                         continue
                     if 2 * 2 * (2 * brs * A.D + 2 * bcs * A.D + brs * bcs) + 10 * brs * 2 > A.L1_BUDGET:
                         continue
-                    for asy in ((1, 0) if per_group % 2 == 0 else (0,)):
+                    for asy in asyncs:
                         out.append(dict(q_pad=qp, kv_pad=kvp, sx=sx, sy=sy, Br=Br, Bc=Bc, async_=asy,
-                                        work_ratio=round(work, 3), active=min(G_, hkv) * sx * sy))
+                                        work_ratio=round(work, 3), active=busy * sx * sy))
     out.sort(key=lambda c: (round(c["work_ratio"] / c["active"], 5), -(c["Br"] // c["sy"]) * (c["Bc"] // c["sx"])))
     if (rank or ATTN_RANK) == "s5":
         for c in out:
@@ -328,10 +333,14 @@ def row_cands(run):
 
 
 def row_default_cands(run, region=FULL):
-    """Row kernels on a region (D7): the kernel's default parameters only (no Eltwise pipeline variant, no row
-    tuning), with the region attached."""
+    """Row kernels on a region (D7): the kernel's default parameters only (no row tuning), with the region
+    attached; Eltwise with both schedules, default and pipelined (D7a: ELT_PIPELINE is a schedule switch, not
+    tuning), built as region_smoke.py's elt_pipeline cell (write_cfg sets `pipeline = 1`)."""
     region.require_supported()
-    return [(dict(cand="default", source="kernel default", fix="", pipeline=0, region=region), None)]
+    out = [(dict(cand="default", source="kernel default", fix="", pipeline=0, region=region), None)]
+    if run["kernel"] == "elt":
+        out.append((dict(cand="pipeline", source="ELT_PIPELINE", fix="", pipeline=1, region=region), None))
+    return out
 
 
 def write_cfg(path, key, run, c, logical, region=FULL):
