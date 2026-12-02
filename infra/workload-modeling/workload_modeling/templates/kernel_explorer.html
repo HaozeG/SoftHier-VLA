@@ -293,8 +293,8 @@ function renderPaneHead(P) {
 }
 function renderStages(P) {
   const n = (x, d) => `<td class="n">${x == null ? "" : fmt(x, d)}</td>`;
-  P.q(".stageTable").innerHTML = `<tr><th>stage</th><th class="n">ms</th><th class="n">share</th><th class="n">calls</th><th class="n">MFU, %</th><th class="n">weights read, MB</th><th class="n">traffic, MB</th><th class="n">GB/s</th></tr>` +
-    P.plan.stages.map(r => `<tr${r.kind === "stage" ? "" : ' class="sub"'}><td>${r.kind === "stage" ? `<b>${esc(r.label)}</b>` : `<span class="muted">↳</span> ${esc(r.label)}`}</td>${n(r.ms, 3)}<td class="n">${r.share == null ? "" : pct(r.share) + " %"}</td>${n(r.calls, 0)}${n(100 * r.mfu, 1)}${n(r.weights_mb, 1)}${n(r.traffic_mb, 1)}${n(r.gbps, 0)}</tr>`).join("");
+  P.q(".stageTable").innerHTML = `<tr><th>stage</th><th class="n">ms</th><th class="n">share</th><th class="n">calls</th><th class="n">MFU, %</th><th class="n">weights read, MB</th><th class="n">traffic, MB</th><th class="n">GB/s</th><th class="n" title="op-model unique bytes / (time x HBM peak); estimate">BWU unique, %</th><th class="n" title="measured kernel HBM bytes of the selected runs / (time x peak), total and west / south (each at its own peak); estimate">BWU traffic, % (W / S)</th></tr>` +
+    P.plan.stages.map(r => `<tr${r.kind === "stage" ? "" : ' class="sub"'}><td>${r.kind === "stage" ? `<b>${esc(r.label)}</b>` : `<span class="muted">↳</span> ${esc(r.label)}`}</td>${n(r.ms, 3)}<td class="n">${r.share == null ? "" : pct(r.share) + " %"}</td>${n(r.calls, 0)}${n(100 * r.mfu, 1)}${n(r.weights_mb, 1)}${n(r.traffic_mb, 1)}${n(r.gbps, 0)}${n(100 * r.bwu_unique, 1)}<td class="n">${r.bwu_traffic == null ? "–" : `${pct(r.bwu_traffic)} (${Object.values(r.bwu_traffic_edge).map(v => pct(Math.max(0, v))).join(" / ")})`}</td></tr>`).join("");
 }
 
 // ------------------------------------------------------------------ per-stage bars (one bar per stage and metric)
@@ -408,6 +408,7 @@ function kernelRows(P) {
   const runs = r => r.k.n_own ?? r.k.candidates.length;
   const key = { name: r => r.k.name, calls: r => -r.calls, time: r => -r.k.time_ns, total: r => -r.total, share: r => -r.share,
     mfu: r => r.k.kind === "row" ? NA : -r.k.mfu, fac: r => r.k.kind === "row" ? NA : r.k.f_rest,
+    bwu: r => r.k.hbm ? -Math.max(...Object.values(r.k.hbm.edges).map(e => e.bwu_traffic)) : NA,
     bound: r => r.k.kind === "row" ? "z" : r.k.bound, roof: r => r.k.kind === "row" ? NA : -r.k.time_ns / r.k.roof_ns, cand: r => r.k.selected.cand || "~",
     runs: r => -runs(r), trace: r => TR[r.k.trace_status] }[st.sort];
   const dir = st.sortRev ? -1 : 1;
@@ -421,7 +422,7 @@ function renderKernels(P) {
     const b = el("button", {}, l); if (k === st.kind) b.className = "on"; b.onclick = () => { st.kind = k; renderKernels(P); }; ks.append(b); });
   const t = P.q(".kernelTable"); const rows = kernelRows(P);
   const th = (k, l, n, title) => `<th class="sort ${n ? "n" : ""}" data-s="${k}"${title ? ` title="${title}"` : ""}>${l}${st.sort === k ? (st.sortRev ? " ▴" : " ▾") : ""}</th>`;
-  t.innerHTML = `<tr>${th("name", "run key")}${th("calls", "calls", 1)}${th("time", "µs", 1)}${th("total", "ms", 1)}${th("share", "share", 1)}${th("mfu", "MFU, %", 1)}${th("fac", "f_pad · f_occ · f_rest", 0, "sort by f_rest")}${th("bound", "bound")}${th("roof", "x roofline", 1)}${th("cand", "selected")}${th("runs", "runs", 1, "runs this plan's selection looked at for this key")}${th("trace", "trace")}</tr>`;
+  t.innerHTML = `<tr>${th("name", "run key")}${th("calls", "calls", 1)}${th("time", "µs", 1)}${th("total", "ms", 1)}${th("share", "share", 1)}${th("mfu", "MFU, %", 1)}${th("fac", "f_pad · f_occ · f_rest", 0, "sort by f_rest")}${th("bwu", "BWU, % W / S", 1, "BWU_traffic per edge: measured kernel HBM bytes / (time x edge peak); diagnostic, never a ranking")}${th("bound", "bound")}${th("roof", "x roofline", 1)}${th("cand", "selected")}${th("runs", "runs", 1, "runs this plan's selection looked at for this key")}${th("trace", "trace")}</tr>`;
   t.querySelectorAll("th.sort").forEach(h => h.onclick = () => { st.sortRev = st.sort === h.dataset.s ? !st.sortRev : false; st.sort = h.dataset.s; renderKernels(P); });
   for (const r of rows) {
     const k = r.k; const tr = el("tr", { class: "click" + (st.kernel === k.name ? " on" : "") });
@@ -430,11 +431,25 @@ function renderKernels(P) {
     const tb = TRACE_BADGE[k.trace_status]; const n = k.n_runs;
     tr.innerHTML = `<td class="mono" title="${esc([...new Set(r.ops)].join(", "))}">${esc(k.name)}</td>
       <td class="n">${r.calls}</td><td class="n">${us(k.time_ns)}</td><td class="n">${fmt(r.total / 1e6, 3)}</td><td class="n">${pct(r.share)} %</td>
-      <td class="n">${k.kind === "row" ? "–" : pct(k.mfu)}</td><td>${fac}</td><td>${k.kind === "row" ? "–" : k.bound}</td><td class="n">${k.kind === "row" ? "–" : fmt(k.time_ns / k.roof_ns, 1)}</td>
+      <td class="n">${k.kind === "row" ? "–" : pct(k.mfu)}</td><td>${fac}</td><td class="n">${bwuCell(k)}</td><td>${k.kind === "row" ? "–" : k.bound}</td><td class="n">${k.kind === "row" ? "–" : fmt(k.time_ns / k.roof_ns, 1)}</td>
       <td class="mono">${esc(k.selected.cand || "")}</td><td class="n" title="${n ? (k.plan_sel === "constrained" ? `plan-constrained sweep ${n.sweep} (${n.sweep_ok} ok) over ${n.variants} padding(s) + upstream's ${n.upstream} (${n.upstream_ok} ok)` : `upstream rule: ${n.upstream} run(s), ${n.upstream_ok} passed the check`) : ""}">${k.n_own ?? k.candidates.length}</td><td><span class="badge ${tb[0]}">${tb[1]}</span></td>`;
     tr.onclick = () => selectKernel(P, k.name);
     t.append(tr);
   }
+}
+function bwuCell(k) {
+  return k.hbm ? Object.values(k.hbm.edges).map(e => pct(Math.max(0, e.bwu_traffic))).join(" / ") : "–";
+}
+// HBM bandwidth lines of a kernel's detail (bytes measured; utilizations estimate)
+function hbmKv(k) {
+  if (!k.hbm) return `<div>HBM bytes</div><div class="muted">no measured bytes for this run</div>`;
+  const h = k.hbm; const E = Object.entries(h.edges);
+  const per = f => E.map(([e, v]) => `${e} ${f(v)}`).join(" · ");
+  return `<div>BWU_unique</div><div>${pct(k.bwu_unique)} % (op-model unique bytes / time / ${fmt(DATA.arch.bw / 1e9, 0)} GB/s) · per edge ${per(v => pct(v.bwu_unique) + " %")}</div>
+    <div>BWU_traffic</div><div>${pct(h.bwu_traffic)} % total · ${per(v => pct(Math.max(0, v.bwu_traffic)) + " % of " + fmt(v.peak / 1e9, 0) + " GB/s")}</div>
+    <div>kernel HBM bytes</div><div>${per(v => fmt(v.traffic / 1e6, 3) + " MB")} (measured, ±${fmt(h.res_edge / 1e3, 1)} kB per edge)</div>
+    <div>re-read</div><div>${per(v => v.reread == null ? "–" : v.reread.toFixed(2))} (measured / the run's unique bytes on the edge)</div>
+    <div>edge floor</div><div>${us(h.floor_ns)} µs (busiest edge's unique bytes at its peak)</div>`;
 }
 function selectKernel(P, name) {
   P.st.kernel = name; P.st.cand = null; renderKernels(P); renderDetail(P);
@@ -463,8 +478,9 @@ async function openPerfetto(t, btn) {
 
 function factorBars(k) {
   if (k.kind === "row") return `<div class="kv">
-    <div>effective bandwidth</div><div>${fmt(k.hbm_eff_bw / 1e9, 0)} GB/s of ${fmt(DATA.arch.bw / 1e9, 0)} GB/s HBM (operator's unique bytes / time)</div>
+    <div>effective bandwidth</div><div>${fmt(k.hbm_eff_bw / 1e9, 0)} GB/s of ${fmt(DATA.arch.bw / 1e9, 0)} GB/s HBM, ${pct(k.bwu_unique)} % (operator's unique bytes / time)</div>
     <div>HBM lower bound</div><div>${us(k.t_hbm_min_ns)} µs vs ${us(k.time_ns)} µs measured</div>
+    ${hbmKv(k)}
     <div>MFU</div><div class="muted">not meaningful: few FLOP on the vector cores, divided by the matrix-unit peak</div></div>`;
   const f = (l, v, t) => `<div class="factor"><div>${l}</div><div class="bar" title="${esc(t)}"><span style="width:${Math.min(100, 100 * v)}%"></span></div><div class="mono">${v.toFixed(2)}</div></div>`;
   return f(`f_pad`, k.f_pad, `true / padded FLOP = shape padding x RedMulE block fill`)
@@ -475,7 +491,8 @@ function factorBars(k) {
       <div>ideal (FLOP at peak)</div><div>${us(k.t_ideal_ns)} µs</div>
       <div>HBM lower bound</div><div>${us(k.t_hbm_min_ns)} µs (${fmt(k.bytes_call / 1e6, 2)} MB unique bytes at ${fmt(DATA.arch.bw / 1e9, 0)} GB/s)</div>
       <div>roofline time</div><div>${us(k.roof_ns)} µs, ${k.bound}-bound · measured is ${fmt(k.time_ns / k.roof_ns, 1)}x the roofline</div>
-      <div>effective bandwidth</div><div>${fmt(k.hbm_eff_bw / 1e9, 0)} GB/s (unique bytes / measured time)</div></div>`;
+      <div>effective bandwidth</div><div>${fmt(k.hbm_eff_bw / 1e9, 0)} GB/s (unique bytes / measured time)</div>
+      ${hbmKv(k)}</div>`;
 }
 
 function techTable(k) {

@@ -27,8 +27,25 @@ def test_all_baseline_checks_pass():
     assert not bad, bad
     kinds = {c["kind"] for c in ex.checks}
     # every page is under the deployment plan: no sweep-preset kernels, so no constants / placement checks
-    assert {"pick", "sum"} <= kinds <= {"pick", "sum", "own runs", "reproducible", "placement"}
+    assert {"pick", "sum", "bwu", "hbm >= 0", "hbm >= unique"} <= kinds <= {
+        "pick", "sum", "own runs", "reproducible", "placement", "bwu", "hbm >= 0", "hbm >= unique"}
     assert all(k["plan"] for k in ex.kernels.values())
+
+
+def test_bandwidth_metrics_follow_definitions():
+    # BWU_unique is the bandwidth twin of MFU (x roofline = 1 / max(MFU, BWU_unique)); measured bytes per edge come
+    # from results/hbm_bytes_h1.csv for the selected run; per-edge peaks add up to the HBM peak
+    ex = kx.Explorer()
+    for k in ex.kernels.values():
+        h = k["hbm"]
+        assert h is not None and h["run_dir"] == k["selected"]["run_dir"].strip(), k["name"]
+        assert abs(sum(e["peak"] for e in h["edges"].values()) - ex.bw) < 1
+        t = k["time_ns"] * 1e-9
+        assert abs(k["bwu_unique"] - k["bytes_call"] / (t * ex.bw)) < 1e-12
+        assert abs(h["traffic"] - sum(e["traffic"] for e in h["edges"].values())) <= 1
+        assert abs(h["floor_ns"] - max(e["unique"] / e["peak"] for e in h["edges"].values()) * 1e9) < 1e-6
+        if k["kind"] != "row":
+            assert abs(k["time_ns"] / k["roof_ns"] * max(k["mfu"], k["bwu_unique"]) - 1) < 1e-9
 
 
 def test_redmule_constants_match_h1_arch_file():
