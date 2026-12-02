@@ -81,6 +81,7 @@ repo.
 | `to_constants.py [--print]` | writes the `h1_kernels` section of `infra/workload-modeling/constants.yaml` |
 | `hbm_channel_count.py` | requests per HBM channel from an `hbm_ctrl` trace |
 | `hbm_bytes.py [--force] [--only TEXT]` | kernel HBM bytes per edge of every run folder in the results CSVs, from `run.log`'s DRAMSys counters minus the preload (`preload.h`) and the output-check reads; resumable (skips folders whose `run.log` is unchanged) -> `results/hbm_bytes_h1.csv` (read by the kernel mapping page: BWU, re-read, edge floor) |
+| `region_regress.py list\|run\|table` | S2 (stage1-submesh-mapping.md): every distinct pick of h1_psweep W1 / W1-b and h1_plan re-run unchanged (default region) on the region kernel branch (`KREPO`), delta per pick attributed (identical, R-C5b, placement) -> `results/region_regress_h1.csv`; run folders `$SHVLA_DATA/stage1-h1/region-s2/` |
 
 Cluster regions (design `docs/designs/stage1-submesh-mapping.md`, step S4): the candidate generators of
 `gemm_sweep.py`, `gemm_smallm_sweep.py`, `gemm_upstream.opt`, `plan_sweep.py` (`square_all`, `gemm_cands`,
