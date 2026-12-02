@@ -82,6 +82,7 @@ repo.
 | `hbm_channel_count.py` | requests per HBM channel from an `hbm_ctrl` trace |
 | `hbm_bytes.py [--force] [--only TEXT]` | kernel HBM bytes per edge of every run folder in the results CSVs, from `run.log`'s DRAMSys counters minus the preload (`preload.h`) and the output-check reads; resumable (skips folders whose `run.log` is unchanged) -> `results/hbm_bytes_h1.csv` (read by the kernel mapping page: BWU, re-read, edge floor) |
 | `region_regress.py list\|run\|table` | S2 (stage1-submesh-mapping.md): every distinct pick of h1_psweep W1 / W1-b and h1_plan re-run unchanged (default region) on the region kernel branch (`KREPO`), delta per pick attributed (identical, R-C5b, placement) -> `results/region_regress_h1.csv`; run folders `$SHVLA_DATA/stage1-h1/region-s2/` |
+| `region_smoke.py gen\|run\|table [--wave A\|B] [--region RxR]` | S3: each kernel type (GEMM Nosplit / splitN / splitK, FlatAttention, RMSNorm, LayerNorm, Activation, Eltwise default and pipelined, RoPE) on every region of the set, one W1 shape each, setting from the S4 generators on the region (GEMM filters C4-C6 off), one run with the output check -> `results/region_smoke_h1.csv`; run folders `$SHVLA_DATA/stage1-h1/region-s3/<R>/<type>/` |
 
 Cluster regions (design `docs/designs/stage1-submesh-mapping.md`, step S4): the candidate generators of
 `gemm_sweep.py`, `gemm_smallm_sweep.py`, `gemm_upstream.opt`, `plan_sweep.py` (`square_all`, `gemm_cands`,
