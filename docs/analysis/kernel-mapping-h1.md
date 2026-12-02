@@ -4,9 +4,9 @@
 
 Companion to [smolvla-op-graph.md](smolvla-op-graph.md) and [smolvla-op-graph-w1b.md](smolvla-op-graph-w1b.md). For every kernel shape of the composed call it shows the mapping space the drivers in `infra/kernel-runs/` could choose from, what was swept, what was selected, and where the selected kernel loses MFU. The interactive version (mesh diagrams, candidate scatter, Perfetto links) is `infra/workload-modeling/build/kernel-explorer.html`; serve it with `python3 infra/kernel-runs/serve_traces.py`. Two independent plans per lowering (upstream rule, plan-constrained sweep), each with its own runs and picks: where their mapping strategies live in the code is under [How each plan maps its kernels](#how-each-plan-maps-its-kernels-code).
 
-Labels: kernel times, sweep rows and trace events are *measured*; the valid space counts come from the drivers' candidate generators (*inference*); MFU factors, the time budget and busy fractions are *estimate*; composed call and stage times are sums of measured kernel times (*estimate*: no overlap). Kernel HBM bytes per edge are *measured* (DRAMSys counters of the run minus the preload writes and the output-check reads, `infra/kernel-runs/hbm_bytes.py`); bandwidth utilizations (BWU), re-read factors and the per-edge HBM floor are *estimate*. Utilizations say which hardware limit a kernel sits under; they never rank settings.
+Labels: kernel times, sweep rows and trace events are *measured*; the valid space counts come from the drivers' candidate generators (*inference*); MFU factors, the time budget and busy fractions are *estimate*; composed call and stage times are sums of measured kernel times (*estimate*: no overlap). Kernel HBM bytes per edge are *measured* (DRAMSys counters of the run minus the preload writes and the output-check reads, `infra/kernel-runs/hbm_bytes.py`); the bandwidth utilization BWU_traffic is *estimate*. Operator properties (arithmetic intensity, activation and weight size) come from the op model and say what the algorithm needs; utilizations (MFU, BWU_traffic) say which hardware limit a run sits under. Neither ranks settings.
 
-**Checks:** 635 of 635 pass (list in [the appendix](#appendix-checks)).
+**Checks:** 466 of 466 pass (list in [the appendix](#appendix-checks)).
 
 ## How each plan maps its kernels (code)
 
@@ -47,39 +47,38 @@ deploy_plan.Plan (placement, reshapes, padding) --+--> plan_runs.py  (upstream r
 | `addi` | residual add as upstream's plan runs it: the Activation kernel with function 'none' and a full-size bias (the residual stream). |
 | (fixed) / (fallback) | plan runs: upstream's setting with a recorded fix (it failed the output check or could not run as given) / upstream's settings all failed, so the fastest passing earlier sweep setting is used. |
 | f_pad · f_occ · f_rest | MFU factors of a matrix kernel: true / padded FLOP (shape padding x RedMulE block fill) · active clusters / 64 · the matrix units' busy share inside the active clusters (everything else: data movement, sync, overhead). |
-| roofline bound / × roofline | which lower limit is larger, true FLOP at 131.1 TFLOP/s or the operator's unique bytes at 1,024 GB/s, and how many times that limit the measured time is. A large × roofline means latency, sync or overhead dominate, whatever the bound says. |
+| arithmetic intensity (AI) | operator property: FLOP / (activation bytes + weight bytes), FLOP per byte, each tensor of the algorithm counted once (op model, logical shapes). |
+| activation size | operator property: bytes of the inputs and outputs that are not weights, each once, 2 B per element (attention: Q, K, V and O; the score matrix is not counted). |
+| weight size | operator property: bytes of the preloaded weights and tables (GEMM weight matrix, bias row, LayerNorm / RMSNorm gamma and beta, position table), 2 B per element; 0 for attention and row kernels without weights. |
 | MFU | all FLOP of the stage or call (row-operator FLOP included) at the 131.1 TFLOP/s RedMulE peak / time. One definition on every tile and table of this page. |
 | kernel HBM bytes (*measured*) | bytes a run moved to and from each HBM edge inside the kernel: DRAMSys's per-controller count (AVG BW x total time, run.log) minus the preload writes (every array in preload.h) minus the output check's reads (output and golden, read after the timer), per edge; `infra/kernel-runs/hbm_bytes.py`, `results/hbm_bytes_h1.csv`. Resolution +-0.005 Gb/s x simulated time per controller (a few kB per edge; `res_edge` per run). |
-| BWU_unique (*estimate*) | bandwidth utilization from unique bytes: the operator's unique bytes (op model, logical shapes) / (time x 1,024 GB/s); per edge, the run's unique bytes on that edge (padded arrays, preload.h) / (time x the edge's peak). The bandwidth twin of MFU: x roofline = 1 / max(MFU, BWU_unique). A diagnostic, never a ranking criterion. |
-| BWU_traffic (*estimate*) | bandwidth utilization from measured kernel HBM bytes / (time x peak), in total (1,024 GB/s) and per edge (west / south, each its own channels x 64 GB/s). Close to 100 % on an edge: the kernel sits under that edge's bandwidth. |
-| re-read factor (*estimate*) | measured kernel bytes / the run's unique bytes on that edge (or in total): 1 = every byte moved once; GEMM tiling re-reads X or W bands, row kernels reload small operands (bias, gamma, beta) per cluster. Padding is not counted as re-read (unique bytes are the padded arrays). |
-| edge floor (*estimate*) | per-edge HBM floor: max over edges of the run's unique bytes on the edge / the edge's peak. Not the pooled HBM floor of the roofline columns, which spreads all bytes over both edges. |
+| BWU_traffic (*estimate*) | bandwidth utilization from measured kernel HBM bytes / (time x peak), in total (1,024 GB/s) and per edge (west / south, each its own channels x 64 GB/s). Close to 100 % on an edge: the kernel sits under that edge's bandwidth. A diagnostic, never a ranking criterion. |
 
 ## Per stage, per policy call
 
-Time and MFU as on the operator-graph pages (sums of measured kernel times, *estimate*). Weight footprint: the checkpoint's parameters x 2 B (token embedding and state_proj are host-side, lm_head is never called). Weight reads and HBM traffic per call: op model on logical shapes (plan padding not included), for the operators that run as their own kernel (*estimate*). GB/s = traffic / time. BWU_unique = that traffic / (time x 1,024 GB/s); BWU_traffic = the selected runs' measured kernel bytes (count x bytes per call) / (time x peak), total and per edge (west / south, each at its own peak) (*estimate* from measured bytes).
+Time and MFU as on the operator-graph pages (sums of measured kernel times, *estimate*). Weight footprint: the checkpoint's parameters x 2 B (token embedding and state_proj are host-side, lm_head is never called). AI, activation and weight size per call: op model on logical shapes (plan padding not included), summed over the operators that run as their own kernel; AI = the stage's FLOP / (activation + weight bytes). BWU_traffic = the selected runs' measured kernel bytes (count x bytes per call) / (time x peak), total and per edge (west / south, each at its own peak) (*estimate* from measured bytes).
 
 ### W1 (cameras one by one; upstream deployment plan (baseline))
 
-| stage | time, ms | share | kernel calls | MFU, % | weight footprint, MB | weight reads, MB | HBM traffic, MB | GB/s | BWU_unique, % | BWU_traffic, % | BWU_traffic W / S, % |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| vision | 20.978 | 53.6 % | 660 | 23.5 | 172.9 | 518.6 | 3,727.2 | 178 | 17.4 | 20.9 | 26.7 / 15.0 |
-| connector | 0.096 | 0.2 % | 3 | 36.1 | 23.6 | 23.6 | 38.9 | 406 | 39.6 | 43.0 | 33.9 / 52.1 |
-| prefix | 2.922 | 7.5 % | 241 | 20.8 | 314.6 | 314.6 | 609.2 | 209 | 20.4 | 27.4 | 23.7 / 31.0 |
-| expert | 15.161 | 38.7 % | 2,286 | 5.4 | 199.7 | 1,967.5 | 2,480.1 | 164 | 16.0 | 20.1 | 9.5 / 30.7 |
-| ↳ expert, per denoising step (x 10) | 1.499 |  | 227 | 5.4 |  | 196.4 | 247.2 | 165 | 16.1 | 20.2 | 9.6 / 30.8 |
-| ↳ expert, once per call (cross_k_proj, cross_v_proj) | 0.168 |  | 16 | 3.6 |  | 3.3 | 8.2 | 49 | 4.8 | 12.2 | 0.0 / 24.4 |
+| stage | time, ms | share | kernel calls | MFU, % | weight footprint, MB | AI, FLOP/B | activation, MB | weight, MB | BWU_traffic, % | BWU_traffic W / S, % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vision | 20.978 | 53.6 % | 660 | 23.5 | 172.9 | 168.0 | 3,321.9 | 518.6 | 20.9 | 26.7 / 15.0 |
+| connector | 0.096 | 0.2 % | 3 | 36.1 | 23.6 | 116.6 | 15.3 | 23.6 | 43.0 | 33.9 / 52.1 |
+| prefix | 2.922 | 7.5 % | 241 | 20.8 | 314.6 | 128.5 | 304.5 | 314.6 | 27.4 | 23.7 / 31.0 |
+| expert | 15.161 | 38.7 % | 2,286 | 5.4 | 199.7 | 42.6 | 555.2 | 1,967.5 | 20.1 | 9.5 / 30.7 |
+| ↳ expert, per denoising step (x 10) | 1.499 |  | 227 | 5.4 |  | 42.4 | 55.0 | 196.4 | 20.2 | 9.6 / 30.8 |
+| ↳ expert, once per call (cross_k_proj, cross_v_proj) | 0.168 |  | 16 | 3.6 |  | 96.2 | 4.9 | 3.3 | 12.2 | 0.0 / 24.4 |
 
 ### W1-b (cameras batched; upstream deployment plan (baseline))
 
-| stage | time, ms | share | kernel calls | MFU, % | weight footprint, MB | weight reads, MB | HBM traffic, MB | GB/s | BWU_unique, % | BWU_traffic, % | BWU_traffic W / S, % |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| vision | 22.535 | 55.4 % | 220 | 21.8 | 172.9 | 172.9 | 3,381.5 | 150 | 14.7 | 20.1 | 24.9 / 15.4 |
-| connector | 0.096 | 0.2 % | 3 | 36.1 | 23.6 | 23.6 | 38.9 | 406 | 39.6 | 43.0 | 33.9 / 52.1 |
-| prefix | 2.922 | 7.2 % | 241 | 20.8 | 314.6 | 314.6 | 609.2 | 209 | 20.4 | 27.4 | 23.7 / 31.0 |
-| expert | 15.161 | 37.2 % | 2,286 | 5.4 | 199.7 | 1,967.5 | 2,480.1 | 164 | 16.0 | 20.1 | 9.5 / 30.7 |
-| ↳ expert, per denoising step (x 10) | 1.499 |  | 227 | 5.4 |  | 196.4 | 247.2 | 165 | 16.1 | 20.2 | 9.6 / 30.8 |
-| ↳ expert, once per call (cross_k_proj, cross_v_proj) | 0.168 |  | 16 | 3.6 |  | 3.3 | 8.2 | 49 | 4.8 | 12.2 | 0.0 / 24.4 |
+| stage | time, ms | share | kernel calls | MFU, % | weight footprint, MB | AI, FLOP/B | activation, MB | weight, MB | BWU_traffic, % | BWU_traffic W / S, % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vision | 22.535 | 55.4 % | 220 | 21.8 | 172.9 | 184.7 | 3,321.9 | 172.9 | 20.1 | 24.9 / 15.4 |
+| connector | 0.096 | 0.2 % | 3 | 36.1 | 23.6 | 116.6 | 15.3 | 23.6 | 43.0 | 33.9 / 52.1 |
+| prefix | 2.922 | 7.2 % | 241 | 20.8 | 314.6 | 128.5 | 304.5 | 314.6 | 27.4 | 23.7 / 31.0 |
+| expert | 15.161 | 37.2 % | 2,286 | 5.4 | 199.7 | 42.6 | 555.2 | 1,967.5 | 20.1 | 9.5 / 30.7 |
+| ↳ expert, per denoising step (x 10) | 1.499 |  | 227 | 5.4 |  | 42.4 | 55.0 | 196.4 | 20.2 | 9.6 / 30.8 |
+| ↳ expert, once per call (cross_k_proj, cross_v_proj) | 0.168 |  | 16 | 3.6 |  | 96.2 | 4.9 | 3.3 | 12.2 | 0.0 / 24.4 |
 
 ## What each stage hands to the next (inference, from op shapes)
 
@@ -352,75 +351,75 @@ cameras batched. `h1_psweep_w1b` in `constants.yaml`. Composed call 31.58 ms, MF
 
 ## Where the time goes (estimate)
 
-Each matrix kernel's time split as: ideal (true FLOP at the 131.1 TFLOP/s peak) + padding (padded FLOP, same rate: shape padding to whole tiles, and for GEMM RedMulE array padding to whole 32 x 64 output blocks, see below) + idle clusters (padded FLOP on only the active clusters) + HBM floor (the extra time if the operator's unique bytes, each moved once, need longer at 1,024 GB/s than the compute above; that bandwidth is DRAMSys's peak, 16 channels x 64 GB/s) + rest (time beyond that roofline: tiling re-reads, NoC, synchronisation, per-call overhead, HBM below peak). Row operators (vector cores) are counted whole. MFU = all FLOP at peak / time, as on the whole page (row-operator FLOP included, a small share). Times in ms per call.
+Each matrix kernel's time split as: ideal (true FLOP at the 131.1 TFLOP/s peak) + padding (padded FLOP, same rate: shape padding to whole tiles, and for GEMM RedMulE array padding to whole 32 x 64 output blocks, see below) + idle clusters (padded FLOP on only the active clusters) + rest (data movement, NoC, synchronisation, per-call overhead). Row operators (vector cores) are counted whole. MFU = all FLOP at peak / time, as on the whole page (row-operator FLOP included, a small share). Times in ms per call.
 
 ### W1 (cameras one by one; upstream deployment plan (baseline))
 
-| stage | ideal | padding | idle clusters | HBM floor | rest beyond roofline | row operators | total | MFU, % |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| vision | 4.91 | 1.34 | 0.00 | 0.00 | 8.28 | 6.45 | 20.98 | 23.5 |
-| connector | 0.03 | 0.01 | 0.00 | 0.00 | 0.02 | 0.02 | 0.10 | 36.1 |
-| prefix | 0.61 | 0.31 | 0.02 | 0.00 | 1.38 | 0.61 | 2.92 | 20.8 |
-| expert | 0.82 | 0.89 | 0.24 | 0.71 | 10.48 | 2.01 | 15.16 | 5.4 |
-| **all** | 6.37 | 2.55 | 0.26 | 0.71 | 20.17 | 9.09 | **39.16** | **16.3** |
+| stage | ideal | padding | idle clusters | rest | row operators | total | MFU, % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vision | 4.91 | 1.34 | 0.00 | 8.28 | 6.45 | 20.98 | 23.5 |
+| connector | 0.03 | 0.01 | 0.00 | 0.02 | 0.02 | 0.10 | 36.1 |
+| prefix | 0.61 | 0.31 | 0.02 | 1.38 | 0.61 | 2.92 | 20.8 |
+| expert | 0.82 | 0.89 | 0.24 | 11.19 | 2.01 | 15.16 | 5.4 |
+| **all** | 6.37 | 2.55 | 0.26 | 20.88 | 9.09 | **39.16** | **16.3** |
 
 MFU as everywhere on this page: all FLOP of the stage (row operators included) at peak / time.
 
 ### W1-b (cameras batched; upstream deployment plan (baseline))
 
-| stage | ideal | padding | idle clusters | HBM floor | rest beyond roofline | row operators | total | MFU, % |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| vision | 4.91 | 1.34 | 0.00 | 0.00 | 9.75 | 6.54 | 22.54 | 21.8 |
-| connector | 0.03 | 0.01 | 0.00 | 0.00 | 0.02 | 0.02 | 0.10 | 36.1 |
-| prefix | 0.61 | 0.31 | 0.02 | 0.00 | 1.38 | 0.61 | 2.92 | 20.8 |
-| expert | 0.82 | 0.89 | 0.24 | 0.71 | 10.48 | 2.01 | 15.16 | 5.4 |
-| **all** | 6.37 | 2.55 | 0.26 | 0.71 | 21.64 | 9.18 | **40.71** | **15.7** |
+| stage | ideal | padding | idle clusters | rest | row operators | total | MFU, % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vision | 4.91 | 1.34 | 0.00 | 9.75 | 6.54 | 22.54 | 21.8 |
+| connector | 0.03 | 0.01 | 0.00 | 0.02 | 0.02 | 0.10 | 36.1 |
+| prefix | 0.61 | 0.31 | 0.02 | 1.38 | 0.61 | 2.92 | 20.8 |
+| expert | 0.82 | 0.89 | 0.24 | 11.19 | 2.01 | 15.16 | 5.4 |
+| **all** | 6.37 | 2.55 | 0.26 | 22.35 | 9.18 | **40.71** | **15.7** |
 
 MFU as everywhere on this page: all FLOP of the stage (row operators included) at peak / time.
 
 ## Matrix kernels
 
-MFU = f_pad x f_occ x f_rest. f_pad = true / padded FLOP = shape padding x RedMulE block fill (below); f_occ = active clusters / 64; f_rest = the rest, the matrix units' share of time inside the active clusters. Roofline bound: which of the two lower limits, true FLOP at peak or the operator's unique bytes at 1,024 GB/s, is larger; x roofline = measured time / that limit (a large value means latency, sync or overhead dominate, whatever the bound). Time in µs per call; call totals are on the operator-graph pages.
+MFU = f_pad x f_occ x f_rest. f_pad = true / padded FLOP = shape padding x RedMulE block fill (below); f_occ = active clusters / 64; f_rest = the rest, the matrix units' share of time inside the active clusters. Time in µs per call; call totals are on the operator-graph pages.
 
-Bandwidth columns (diagnostic, never a ranking criterion): BWU_unique = the operator's unique bytes (op model) / (time x 1,024 GB/s), the bandwidth twin of MFU (x roofline = 1 / max(MFU, BWU_unique)); BWU_traffic = the selected run's measured kernel bytes / (time x peak); re-read = measured bytes / the run's unique bytes (padded arrays; padding is not a re-read). Each cell: total, then west / south in brackets, an edge at its own peak (west 512 GB/s, south 512 GB/s); per-edge BWU_unique uses the run's padded arrays on that edge, so the edges do not add up to the op-model total. Edge floor = the busiest edge's unique bytes at its peak (the HBM floor of the run's placement; the HBM floor column of the time budget pools both edges).
+Operator properties (op model, logical shapes, each tensor once, 2 B per element): AI = FLOP / (activation + weight bytes); activation and weight size per call. BWU_traffic (diagnostic, never a ranking criterion) = the selected run's measured kernel bytes / (time x peak): total, then west / south in brackets, an edge at its own peak (west 512 GB/s, south 512 GB/s).
 
 ### W1, W1-b: upstream deployment plan
 
-| kernel | used by | selected setting | technique | active | time | MFU, % | f_pad | f_occ | f_rest | roofline bound | x roofline | BWU_unique, % (W / S) | BWU_traffic, % (W / S) | re-read (W / S) | edge floor, µs | runs (ok): upstream + constrained | trace |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `vision.flatattention_12x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 140.33 | 17.9 | 1.00 | 1.00 | 0.18 | compute | 5.6 | 2.2 (4.4 / 4.4) | 4.4 (4.4 / 4.4) | 1.00 (1.00 / 1.00) | 6.14 | 1 (1) | selected |
-| `expert.flatattention_15x50x241x64` | expert.cross_qk | `attn_s2x2_b384x256` | collective | 20 | 16.24 | 2.2 | 0.37 | 0.31 | 0.19 | compute | 45.1 | 1.5 (5.9 / 3.9) | 4.9 (5.9 / 3.9) | 1.00 (1.00 / 1.00) | 0.96 | 2 (1) | selected |
-| `expert.flatattention_15x50x291x64` | expert.self_qk | `attn_s4x2_b128x384` | collective | 40 | 24.62 | 1.8 | 0.30 | 0.62 | 0.10 | compute | 56.7 | 1.1 (3.9 / 3.9) | 7.8 (3.9 / 11.7) | 2.00 (1.00 / 3.00) | 0.96 | 2 (1) | selected |
-| `prefix.flatattention_15x241x241x64` | prefix.qk | `attn_s2x4_b256x256` | collective | 40 | 26.00 | 6.7 | 0.89 | 0.62 | 0.12 | compute | 15.0 | 2.3 (7.4 / 2.5) | 7.4 (7.4 / 7.4) | 1.50 (1.00 / 3.01) | 1.92 | 2 (1) | selected |
-| `vision.flatattention_36x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 419.70 | 17.9 | 1.00 | 1.00 | 0.18 | compute | 5.6 | 2.2 (4.4 / 4.4) | 4.4 (4.4 / 4.4) | 1.00 (1.00 / 1.00) | 18.43 | 1 (1) | selected |
-| `expert.gemm_50x32x720` | expert.action_out_proj | `splitK_x1y2g32_t32x32x32` | splitK, non-square groups | 64 | 3.06 | 0.6 | 0.27 | 1.00 | 0.02 | HBM | 25.8 | 3.9 (8.6 / 4.2) | 6.4 (8.6 / 4.2) | 1.00 (0.99 / 1.01) | 0.26 | 2 (1) | selected |
-| `expert.gemm_50x320x720_zto_pZs` | expert.self_k_proj, expert.self_v_proj | `splitK_x4y1g16_t50x64x45` | splitK, non-square groups | 64 | 6.07 | 2.9 | 0.34 | 1.00 | 0.08 | HBM | 11.0 | 9.1 (2.3 / 25.4) | 16.7 (7.8 / 25.6) | 1.21 (3.37 / 1.01) | 1.54 | 2 (1) | selected |
-| `expert.gemm_50x720x32_pXs` | expert.action_in_proj | `splitK_x8y1g8_t50x96x4` | splitK, non-square groups | 64 | 3.75 | 0.5 | 0.07 | 1.00 | 0.07 | HBM | 31.7 | 3.2 (4.0 / 2.7) | 4.3 (4.6 / 4.0) | 1.27 (1.15 / 1.46) | 0.15 | 1 (1) | selected |
-| `expert.gemm_50x720x720` | expert.time_mlp_out | `splitK_x8y1g8_t50x96x90` | splitK, non-square groups | 64 | 6.10 | 6.5 | 0.51 | 1.00 | 0.13 | HBM | 5.3 | 18.9 (4.8 / 35.4) | 20.7 (5.9 / 35.5) | 1.03 (1.24 / 1.00) | 2.16 | 1 (1) | selected |
-| `expert.gemm_50x720x960_xfrom` | expert.o_proj | `splitK_x8y1g8_t128x96x64` | splitK, non-square groups | 64 | 9.19 | 5.7 | 0.26 | 1.00 | 0.22 | HBM | 6.1 | 16.5 (9.8 / 33.4) | 21.6 (9.8 / 33.5) | 1.00 (1.00 / 1.00) | 3.07 | 2 (2) | selected |
-| `expert.gemm_50x720x1440` | expert.time_mlp_in | `splitK_x8y1g8_t50x96x96` | splitK, non-square groups | 64 | 8.95 | 8.8 | 0.51 | 1.00 | 0.17 | HBM | 4.0 | 25.0 (5.0 / 51.5) | 28.3 (5.1 / 51.5) | 1.00 (1.01 / 1.00) | 4.61 | 1 (1) | selected |
-| `expert.gemm_50x720x2048` | expert.mlp_down | `splitK_x8y1g8_t50x96x128` | splitK, non-square groups | 64 | 10.71 | 10.5 | 0.55 | 1.00 | 0.19 | HBM | 3.4 | 29.4 (5.1 / 57.4) | 31.3 (5.1 / 57.4) | 1.00 (1.00 / 1.00) | 6.14 | 1 (1) | selected |
-| `expert.gemm_50x960x720_zto` | expert.q_proj, expert.self_q_proj | `splitK_x8y1g8_t128x64x90` | splitK, non-square groups | 64 | 9.49 | 5.6 | 0.34 | 1.00 | 0.16 | HBM | 6.3 | 16.0 (9.2 / 30.3) | 22.9 (15.5 / 30.4) | 1.16 (1.69 / 1.00) | 2.88 | 2 (1) | selected |
-| `expert.gemm_50x2048x720` | expert.mlp_gate, expert.mlp_up | `splitK_x8y1g8_t50x128x90` | splitK, non-square groups | 64 | 11.94 | 9.4 | 0.73 | 1.00 | 0.13 | HBM | 3.8 | 26.4 (4.5 / 48.3) | 27.6 (6.9 / 48.2) | 1.04 (1.53 / 1.00) | 5.76 | 2 (2) | selected |
-| `connector.gemm_192x960x12288` | connector.connector_proj | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 73.49 | 47.0 | 0.70 | 1.00 | 0.67 | compute | 2.1 | 38.1 (18.1 / 66.9) | 42.5 (18.1 / 66.9) | 1.00 (1.00 / 1.00) | 49.15 | 1 (1) | selected |
-| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | expert.cross_k_proj, expert.cross_v_proj | `splitK_x4y2g8_t128x64x32` | splitK, non-square groups | 64 | 10.53 | 3.6 | 0.37 | 1.00 | 0.10 | HBM | 21.0 | 4.8 (0.0 / 19.5) | 12.2 (0.0 / 24.4) | 1.25 (- / 1.25) | 2.05 | 2 (1) | selected |
-| `prefix.gemm_241x320x960_zto_pZs` | prefix.k_proj, prefix.v_proj | `splitK_x4y2g8_t128x64x120` | splitK, non-square groups | 64 | 10.35 | 10.9 | 0.55 | 1.00 | 0.20 | HBM | 8.6 | 11.6 (9.3 / 23.5) | 22.9 (22.3 / 23.5) | 1.40 (2.40 / 1.00) | 2.43 | 2 (1) | selected |
-| `prefix.gemm_241x960x960_zto` | prefix.q_proj | `splitK_x8y2g4_t128x64x120` | splitK, non-square groups | 64 | 13.84 | 24.5 | 0.83 | 1.00 | 0.30 | compute | 4.1 | 19.5 (14.3 / 27.7) | 25.9 (24.0 / 27.8) | 1.23 (1.68 / 1.00) | 3.84 | 2 (1) | selected |
-| `prefix.gemm_241x960x960_xfrom` | prefix.o_proj | `splitK_x8y2g4_t128x128x64` | splitK, non-square groups | 64 | 12.72 | 26.6 | 0.83 | 1.00 | 0.32 | compute | 3.8 | 21.3 (16.1 / 32.2) | 24.1 (16.1 / 32.2) | 1.00 (1.00 / 1.00) | 4.10 | 2 (2) | selected |
-| `prefix.gemm_241x960x2560` | prefix.mlp_down | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 20.73 | 43.6 | 0.88 | 1.00 | 0.49 | compute | 2.3 | 31.2 (17.3 / 49.4) | 33.3 (17.3 / 49.4) | 1.00 (1.00 / 1.00) | 10.24 | 1 (1) | selected |
-| `prefix.gemm_241x2560x960` | prefix.mlp_gate, prefix.mlp_up | `splitN_x8y2g4_t128x80x128` | splitN, non-square groups | 64 | 25.30 | 35.7 | 0.55 | 1.00 | 0.65 | compute | 2.8 | 25.5 (14.2 / 40.5) | 38.7 (28.8 / 48.6) | 1.42 (2.04 / 1.20) | 10.24 | 2 (1) | selected |
-| `vision.gemm_1024x768x768` | vision.patch_embed | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 20.48 | 45.0 | 0.75 | 1.00 | 0.60 | compute | 2.2 | 20.6 (30.0 / 11.3) | 20.7 (30.0 / 11.3) | 1.00 (1.00 / 1.00) | 6.14 | 1 (1) | selected |
-| `vision.gemm_1024x768x768_zto` | vision.q_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 33.50 | 27.5 | 0.75 | 1.00 | 0.37 | compute | 3.6 | 12.6 (21.4 / 9.2) | 19.9 (30.6 / 9.2) | 1.30 (1.43 / 1.00) | 7.17 | 2 (2) | selected |
-| `vision.gemm_1024x768x768_zto_pZs` | vision.k_proj, vision.v_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 31.23 | 29.5 | 0.75 | 1.00 | 0.39 | compute | 3.4 | 13.5 (9.8 / 23.0) | 21.3 (19.7 / 22.9) | 1.30 (2.00 / 1.00) | 7.17 | 2 (2) | selected |
-| `vision.gemm_1024x768x768_xfrom` | vision.o_proj | `Nosplit_x8y8g1_t128x96x64` | Nosplit | 64 | 24.98 | 36.9 | 0.75 | 1.00 | 0.49 | compute | 2.7 | 16.9 (24.6 / 9.2) | 16.9 (24.6 / 9.2) | 1.00 (1.00 / 1.00) | 6.14 | 2 (2) | selected |
-| `vision.gemm_1024x768x3072` | vision.mlp_down | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 60.90 | 60.5 | 0.75 | 1.00 | 0.81 | compute | 1.7 | 20.2 (25.2 / 15.1) | 20.2 (25.2 / 15.1) | 1.00 (1.00 / 1.00) | 15.36 | 1 (1) | selected |
-| `vision.gemm_1024x3072x768` | vision.mlp_up | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 79.64 | 46.3 | 0.75 | 1.00 | 0.62 | compute | 2.2 | 15.4 (19.3 / 11.6) | 21.2 (30.9 / 11.6) | 1.37 (1.60 / 1.00) | 15.36 | 1 (1) | selected |
-| `vision.gemm_3072x768x768` | vision.patch_embed | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 69.60 | 39.7 | 0.75 | 1.00 | 0.53 | compute | 2.5 | 14.9 (26.5 / 3.3) | 19.9 (26.5 / 13.2) | 1.33 (1.00 / 4.00) | 18.43 | 1 (1) | selected |
-| `vision.gemm_3072x768x768_zto` | vision.q_proj | `Nosplit_x8y8g1_t96x64x128` | Nosplit | 64 | 117.73 | 23.5 | 0.75 | 1.00 | 0.31 | compute | 4.3 | 8.8 (18.3 / 2.6) | 18.3 (26.1 / 10.4) | 1.75 (1.43 / 3.99) | 21.50 | 2 (2) | selected |
-| `vision.gemm_3072x768x768_zto_pZs` | vision.k_proj, vision.v_proj | `Nosplit_x8y8g1_t96x64x128` | Nosplit | 64 | 104.34 | 26.5 | 0.75 | 1.00 | 0.35 | compute | 3.8 | 9.9 (8.8 / 14.7) | 20.6 (17.7 / 23.6) | 1.75 (2.00 / 1.60) | 15.36 | 2 (2) | selected |
-| `vision.gemm_3072x768x768_xfrom` | vision.o_proj | `Nosplit_x8y8g1_t96x96x64` | Nosplit | 64 | 88.51 | 31.2 | 0.75 | 1.00 | 0.42 | compute | 3.2 | 11.7 (20.8 / 2.6) | 15.6 (20.8 / 10.4) | 1.33 (1.00 / 3.99) | 18.43 | 2 (2) | selected |
-| `vision.gemm_3072x768x3072` | vision.mlp_down | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 211.92 | 52.2 | 0.75 | 1.00 | 0.70 | compute | 1.9 | 13.0 (21.7 / 4.3) | 19.6 (21.7 / 17.4) | 1.50 (1.00 / 4.00) | 46.08 | 1 (1) | selected |
-| `vision.gemm_3072x3072x768` | vision.mlp_up | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 280.77 | 39.4 | 0.75 | 1.00 | 0.53 | compute | 2.5 | 9.8 (16.4 / 3.3) | 19.7 (26.3 / 13.1) | 2.00 (1.60 / 4.00) | 46.08 | 1 (1) | selected |
+| kernel | used by | selected setting | technique | active | time | AI, FLOP/B | activation, MB | weight, MB | MFU, % | f_pad | f_occ | f_rest | BWU_traffic, % (W / S) | runs (ok): upstream + constrained | trace |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `vision.flatattention_12x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 140.33 | 522.0 | 6.291 | 0.000 | 17.9 | 1.00 | 1.00 | 0.18 | 4.4 (4.4 / 4.4) | 1 (1) | selected |
+| `expert.flatattention_15x50x241x64` | expert.cross_qk | `attn_s2x2_b384x256` | collective | 20 | 16.24 | 94.3 | 0.500 | 0.000 | 2.2 | 0.37 | 0.31 | 0.19 | 4.9 (5.9 / 3.9) | 2 (1) | selected |
+| `expert.flatattention_15x50x291x64` | expert.self_qk | `attn_s4x2_b128x384` | collective | 40 | 24.62 | 100.9 | 0.564 | 0.000 | 1.8 | 0.30 | 0.62 | 0.10 | 7.8 (3.9 / 11.7) | 2 (1) | selected |
+| `prefix.flatattention_15x241x241x64` | prefix.qk | `attn_s2x4_b256x256` | collective | 40 | 26.00 | 184.3 | 1.234 | 0.000 | 6.7 | 0.89 | 0.62 | 0.12 | 7.4 (7.4 / 7.4) | 2 (1) | selected |
+| `vision.flatattention_36x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 419.70 | 522.0 | 18.874 | 0.000 | 17.9 | 1.00 | 1.00 | 0.18 | 4.4 (4.4 / 4.4) | 1 (1) | selected |
+| `expert.gemm_50x32x720` | expert.action_out_proj | `splitK_x1y2g32_t32x32x32` | splitK, non-square groups | 64 | 3.06 | 19.0 | 0.075 | 0.046 | 0.6 | 0.27 | 1.00 | 0.02 | 6.4 (8.6 / 4.2) | 2 (1) | selected |
+| `expert.gemm_50x320x720_zto_pZs` | expert.self_k_proj, expert.self_v_proj | `splitK_x4y1g16_t50x64x45` | splitK, non-square groups | 64 | 6.07 | 40.8 | 0.104 | 0.461 | 2.9 | 0.34 | 1.00 | 0.08 | 16.7 (7.8 / 25.6) | 2 (1) | selected |
+| `expert.gemm_50x720x32_pXs` | expert.action_in_proj | `splitK_x8y1g8_t50x96x4` | splitK, non-square groups | 64 | 3.75 | 19.0 | 0.075 | 0.046 | 0.5 | 0.07 | 1.00 | 0.07 | 4.3 (4.6 / 4.0) | 1 (1) | selected |
+| `expert.gemm_50x720x720` | expert.time_mlp_out | `splitK_x8y1g8_t50x96x90` | splitK, non-square groups | 64 | 6.10 | 43.9 | 0.144 | 1.037 | 6.5 | 0.51 | 1.00 | 0.13 | 20.7 (5.9 / 35.5) | 1 (1) | selected |
+| `expert.gemm_50x720x960_xfrom` | expert.o_proj | `splitK_x8y1g8_t128x96x64` | splitK, non-square groups | 64 | 9.19 | 44.6 | 0.168 | 1.382 | 5.7 | 0.26 | 1.00 | 0.22 | 21.6 (9.8 / 33.5) | 2 (2) | selected |
+| `expert.gemm_50x720x1440` | expert.time_mlp_in | `splitK_x8y1g8_t50x96x96` | splitK, non-square groups | 64 | 8.95 | 45.3 | 0.216 | 2.074 | 8.8 | 0.51 | 1.00 | 0.17 | 28.3 (5.1 / 51.5) | 1 (1) | selected |
+| `expert.gemm_50x720x2048` | expert.mlp_down | `splitK_x8y1g8_t50x96x128` | splitK, non-square groups | 64 | 10.71 | 45.7 | 0.277 | 2.949 | 10.5 | 0.55 | 1.00 | 0.19 | 31.3 (5.1 / 57.4) | 1 (1) | selected |
+| `expert.gemm_50x960x720_zto` | expert.q_proj, expert.self_q_proj | `splitK_x8y1g8_t128x64x90` | splitK, non-square groups | 64 | 9.49 | 44.6 | 0.168 | 1.382 | 5.6 | 0.34 | 1.00 | 0.16 | 22.9 (15.5 / 30.4) | 2 (1) | selected |
+| `expert.gemm_50x2048x720` | expert.mlp_gate, expert.mlp_up | `splitK_x8y1g8_t50x128x90` | splitK, non-square groups | 64 | 11.94 | 45.7 | 0.277 | 2.949 | 9.4 | 0.73 | 1.00 | 0.13 | 27.6 (6.9 / 48.2) | 2 (2) | selected |
+| `connector.gemm_192x960x12288` | connector.connector_proj | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 73.49 | 157.9 | 5.087 | 23.593 | 47.0 | 0.70 | 1.00 | 0.67 | 42.5 (18.1 / 66.9) | 1 (1) | selected |
+| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | expert.cross_k_proj, expert.cross_v_proj | `splitK_x4y2g8_t128x64x32` | splitK, non-square groups | 64 | 10.53 | 96.2 | 0.308 | 0.205 | 3.6 | 0.37 | 1.00 | 0.10 | 12.2 (0.0 / 24.4) | 2 (1) | selected |
+| `prefix.gemm_241x320x960_zto_pZs` | prefix.k_proj, prefix.v_proj | `splitK_x4y2g8_t128x64x120` | splitK, non-square groups | 64 | 10.35 | 120.2 | 0.617 | 0.614 | 10.9 | 0.55 | 1.00 | 0.20 | 22.9 (22.3 / 23.5) | 2 (1) | selected |
+| `prefix.gemm_241x960x960_zto` | prefix.q_proj | `splitK_x8y2g4_t128x64x120` | splitK, non-square groups | 64 | 13.84 | 160.4 | 0.925 | 1.843 | 24.5 | 0.83 | 1.00 | 0.30 | 25.9 (24.0 / 27.8) | 2 (1) | selected |
+| `prefix.gemm_241x960x960_xfrom` | prefix.o_proj | `splitK_x8y2g4_t128x128x64` | splitK, non-square groups | 64 | 12.72 | 160.4 | 0.925 | 1.843 | 26.6 | 0.83 | 1.00 | 0.32 | 24.1 (16.1 / 32.2) | 2 (2) | selected |
+| `prefix.gemm_241x960x2560` | prefix.mlp_down | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 20.73 | 179.2 | 1.697 | 4.915 | 43.6 | 0.88 | 1.00 | 0.49 | 33.3 (17.3 / 49.4) | 1 (1) | selected |
+| `prefix.gemm_241x2560x960` | prefix.mlp_gate, prefix.mlp_up | `splitN_x8y2g4_t128x80x128` | splitN, non-square groups | 64 | 25.30 | 179.2 | 1.697 | 4.915 | 35.7 | 0.55 | 1.00 | 0.65 | 38.7 (28.8 / 48.6) | 2 (1) | selected |
+| `vision.gemm_1024x768x768` | vision.patch_embed | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 20.48 | 279.3 | 3.146 | 1.180 | 45.0 | 0.75 | 1.00 | 0.60 | 20.7 (30.0 / 11.3) | 1 (1) | selected |
+| `vision.gemm_1024x768x768_zto` | vision.q_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 33.50 | 279.3 | 3.146 | 1.180 | 27.5 | 0.75 | 1.00 | 0.37 | 19.9 (30.6 / 9.2) | 2 (2) | selected |
+| `vision.gemm_1024x768x768_zto_pZs` | vision.k_proj, vision.v_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 31.23 | 279.3 | 3.146 | 1.180 | 29.5 | 0.75 | 1.00 | 0.39 | 21.3 (19.7 / 22.9) | 2 (2) | selected |
+| `vision.gemm_1024x768x768_xfrom` | vision.o_proj | `Nosplit_x8y8g1_t128x96x64` | Nosplit | 64 | 24.98 | 279.3 | 3.146 | 1.180 | 36.9 | 0.75 | 1.00 | 0.49 | 16.9 (24.6 / 9.2) | 2 (2) | selected |
+| `vision.gemm_1024x768x3072` | vision.mlp_down | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 60.90 | 384.0 | 7.864 | 4.719 | 60.5 | 0.75 | 1.00 | 0.81 | 20.2 (25.2 / 15.1) | 1 (1) | selected |
+| `vision.gemm_1024x3072x768` | vision.mlp_up | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 79.64 | 384.0 | 7.864 | 4.719 | 46.3 | 0.75 | 1.00 | 0.62 | 21.2 (30.9 / 11.6) | 1 (1) | selected |
+| `vision.gemm_3072x768x768` | vision.patch_embed | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 69.60 | 341.3 | 9.437 | 1.180 | 39.7 | 0.75 | 1.00 | 0.53 | 19.9 (26.5 / 13.2) | 1 (1) | selected |
+| `vision.gemm_3072x768x768_zto` | vision.q_proj | `Nosplit_x8y8g1_t96x64x128` | Nosplit | 64 | 117.73 | 341.3 | 9.437 | 1.180 | 23.5 | 0.75 | 1.00 | 0.31 | 18.3 (26.1 / 10.4) | 2 (2) | selected |
+| `vision.gemm_3072x768x768_zto_pZs` | vision.k_proj, vision.v_proj | `Nosplit_x8y8g1_t96x64x128` | Nosplit | 64 | 104.34 | 341.3 | 9.437 | 1.180 | 26.5 | 0.75 | 1.00 | 0.35 | 20.6 (17.7 / 23.6) | 2 (2) | selected |
+| `vision.gemm_3072x768x768_xfrom` | vision.o_proj | `Nosplit_x8y8g1_t96x96x64` | Nosplit | 64 | 88.51 | 341.3 | 9.437 | 1.180 | 31.2 | 0.75 | 1.00 | 0.42 | 15.6 (20.8 / 10.4) | 2 (2) | selected |
+| `vision.gemm_3072x768x3072` | vision.mlp_down | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 211.92 | 512.0 | 23.593 | 4.719 | 52.2 | 0.75 | 1.00 | 0.70 | 19.6 (21.7 / 17.4) | 1 (1) | selected |
+| `vision.gemm_3072x3072x768` | vision.mlp_up | `Nosplit_x8y8g1_t96x96x128` | Nosplit | 64 | 280.77 | 512.0 | 23.593 | 4.719 | 39.4 | 0.75 | 1.00 | 0.53 | 19.7 (26.3 / 13.1) | 1 (1) | selected |
 
 
 ### f_pad in words
@@ -493,45 +492,45 @@ In the kernel but never swept (per shape in the explorer): splitK beyond upstrea
 
 ## Row kernels
 
-No mapping knob: the kernel spreads the rows over the clusters itself. Effective bandwidth = the operator's unique bytes / time, and in brackets as a share of the 1,024 GB/s HBM peak (= BWU_unique); BWU_traffic, re-read and edge floor as for the matrix kernels (measured bytes of the selected run; re-reads above 1 here are small operands every cluster loads, e.g. a bias row or LayerNorm's gamma and beta). Busy fractions are means over the active clusters in the kernel window of the trace.
+No mapping knob: the kernel spreads the rows over the clusters itself. AI, activation and weight size, MFU and BWU_traffic as for the matrix kernels (measured bytes of the selected run). Busy fractions are means over the active clusters in the kernel window of the trace.
 
-| kernel | used by | time, µs | effective GB/s (% of peak) | BWU_traffic, % (W / S) | re-read (W / S) | edge floor, µs | active clusters (trace) | iDMA busy | Spatz busy |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `connector.eltwise_pixel_shuffle_3072x768` | connector.pixel_shuffle | 19.95 | 473 (46.2 %) | 46.2 (92.3 / 0.1) | 1.00 (1.00 / -) | 18.43 | 64 | 0.86 | 0.00 |
-| `connector.eltwise_scale_192x960_pOs` | connector.embed_scale | 2.29 | 323 (31.5 %) | 31.6 (31.6 / 31.6) | 1.00 (1.00 / 1.00) | 0.72 | 64 | 0.29 | 0.06 |
-| `expert.addi_50x720_pBwIsOs` | expert.residual_attn, expert.residual_mlp | 1.35 | 160 (15.6 %) | 16.4 (10.9 / 21.9) | 1.05 (1.05 / 1.05) | 0.28 | 50 | 0.32 | 0.04 |
-| `expert.eltwise_axpy_50x32_pIsOsZw` | expert.euler_update | 1.11 | 9 (0.8 %) | 0.9 (0.6 / 1.2) | 1.06 (1.10 / 1.03) | 0.01 | 50 | 0.17 | 0.00 |
-| `expert.eltwise_bias_50x32` | expert.bias_action_out | 1.21 | 5 (0.5 %) | 0.9 (1.0 / 0.7) | 1.65 (1.00 / 65.88) | 0.01 | 64 | 0.20 | 0.00 |
-| `expert.eltwise_bias_50x720` | expert.bias_action_in, expert.bias_time_in | 1.44 | 101 (9.9 %) | 16.9 (20.7 / 13.1) | 1.71 (1.06 / 66.78) | 0.28 | 64 | 0.30 | 0.03 |
-| `expert.eltwise_bias_50x720_pOs` | expert.bias_time_out | 1.37 | 106 (10.4 %) | 17.6 (10.6 / 24.7) | 1.70 (1.03 / 2.35) | 0.14 | 64 | 0.29 | 0.03 |
-| `expert.rmsnorm_50x720` | expert.rmsnorm_attn, expert.rmsnorm_final, expert.rmsnorm_mlp | 1.59 | 91 (8.9 %) | 9.4 (9.7 / 9.1) | 1.07 (1.10 / 1.03) | 0.14 | 50 | 0.18 | 0.17 |
-| `expert.rope_50x320_pCwIsOsSw` | expert.rope_k | 1.18 | 54 (5.3 %) | 8.2 (5.8 / 10.6) | 1.03 (1.09 / 1.00) | 0.12 | 50 | 0.23 | 0.02 |
-| `expert.rope_50x960` | expert.rope_q | 3.10 | 62 (6.0 %) | 23.4 (31.4 / 15.4) | 1.01 (1.01 / 0.99) | 0.96 | 64 | 0.55 | 0.05 |
-| `expert.silu_50x720` | expert.time_silu | 1.17 | 123 (12.0 %) | 12.9 (25.5 / 0.2) | 1.07 (1.06 / -) | 0.28 | 50 | 0.26 | 0.06 |
-| `expert.silu_gate_50x2048` | expert.silu_mul | 2.40 | 256 (25.0 %) | 25.1 (50.0 / 0.2) | 1.00 (1.00 / -) | 1.20 | 50 | 0.50 | 0.15 |
-| `prefix.addi_241x960_pBwIsOs` | prefix.residual_attn, prefix.residual_mlp | 4.59 | 302 (29.5 %) | 29.5 (19.7 / 39.3) | 1.00 (1.00 / 1.00) | 1.81 | 64 | 0.53 | 0.06 |
-| `prefix.rmsnorm_241x960` | prefix.rmsnorm_attn, prefix.rmsnorm_final, prefix.rmsnorm_mlp | 4.64 | 200 (19.5 %) | 19.5 (19.6 / 19.5) | 1.00 (1.00 / 1.00) | 0.90 | 64 | 0.14 | 0.30 |
-| `prefix.rope_241x320_pCwIsOsSw` | prefix.rope_k | 3.38 | 91 (8.9 %) | 14.6 (10.4 / 18.9) | 1.03 (1.10 / 1.00) | 0.64 | 64 | 0.41 | 0.03 |
-| `prefix.rope_241x960` | prefix.rope_q | 5.42 | 171 (16.7 %) | 26.9 (36.1 / 17.8) | 1.01 (1.02 / 1.00) | 1.92 | 64 | 0.56 | 0.06 |
-| `prefix.silu_gate_241x2560` | prefix.silu_mul | 10.47 | 353 (34.5 %) | 34.5 (69.0 / 0.1) | 1.00 (1.00 / -) | 7.23 | 64 | 0.60 | 0.16 |
-| `vision.addi_1024x768` | vision.bias_q | 12.92 | 244 (23.8 %) | 35.7 (47.6 / 23.8) | 1.00 (1.00 / 1.00) | 6.14 | 64 | 0.47 | 0.07 |
-| `vision.addi_1024x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 12.30 | 384 (37.5 %) | 37.5 (25.0 / 49.9) | 1.00 (1.00 / 1.00) | 6.14 | 64 | 0.41 | 0.08 |
-| `vision.addi_1024x768_pIsOs` | vision.bias_k, vision.bias_v | 13.02 | 242 (23.6 %) | 35.4 (0.0 / 70.8) | 1.00 (- / 1.00) | 9.22 | 64 | 0.44 | 0.07 |
-| `vision.addi_3072x768` | vision.bias_q | 41.18 | 229 (22.4 %) | 33.6 (44.8 / 22.3) | 1.00 (1.00 / 1.00) | 18.43 | 64 | 0.50 | 0.07 |
-| `vision.addi_3072x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 42.61 | 332 (32.4 %) | 32.5 (21.7 / 43.3) | 1.00 (1.00 / 1.00) | 18.43 | 64 | 0.49 | 0.07 |
-| `vision.addi_3072x768_pIsOs` | vision.bias_k, vision.bias_v | 45.43 | 208 (20.3 %) | 30.4 (0.0 / 60.9) | 1.00 (- / 1.00) | 27.65 | 64 | 0.58 | 0.06 |
-| `vision.eltwise_add_1024x768_pIsOs` | vision.pos_embed_add | 13.49 | 350 (34.2 %) | 34.2 (0.0 / 68.4) | 1.00 (- / 1.00) | 9.22 | 64 | 0.49 | 0.07 |
-| `vision.eltwise_add_3072x768_pIsOs` | vision.pos_embed_add | 44.78 | 246 (24.0 %) | 30.9 (0.0 / 61.8) | 1.00 (- / 1.00) | 27.65 | 64 | 0.60 | 0.06 |
-| `vision.eltwise_bias_1024x3072` | vision.bias_up | 32.97 | 382 (37.3 %) | 38.5 (74.6 / 2.4) | 1.03 (1.00 / 65.09) | 24.58 | 64 | 0.64 | 0.12 |
-| `vision.eltwise_bias_1024x768` | vision.bias_down, vision.bias_o | 9.91 | 318 (31.0 %) | 32.0 (62.1 / 1.9) | 1.03 (1.00 / 62.33) | 6.14 | 64 | 0.35 | 0.10 |
-| `vision.eltwise_bias_1024x768_pOs` | vision.bias_patch | 8.76 | 359 (35.1 %) | 36.2 (35.2 / 37.3) | 1.03 (1.00 / 1.06) | 3.08 | 64 | 0.25 | 0.11 |
-| `vision.eltwise_bias_3072x3072` | vision.bias_up | 96.74 | 390 (38.1 %) | 38.5 (76.2 / 0.8) | 1.01 (1.00 / 61.43) | 73.73 | 64 | 0.65 | 0.12 |
-| `vision.eltwise_bias_3072x768` | vision.bias_down, vision.bias_o | 30.32 | 311 (30.4 %) | 30.7 (60.8 / 0.7) | 1.01 (1.00 / 66.13) | 18.43 | 64 | 0.41 | 0.09 |
-| `vision.eltwise_bias_3072x768_pOs` | vision.bias_patch | 24.92 | 379 (37.0 %) | 37.4 (37.1 / 37.8) | 1.01 (1.00 / 1.02) | 9.22 | 64 | 0.28 | 0.11 |
-| `vision.gelu_1024x3072` | vision.gelu | 37.51 | 335 (32.8 %) | 32.8 (65.5 / 0.1) | 1.00 (1.00 / -) | 24.58 | 64 | 0.58 | 0.21 |
-| `vision.gelu_3072x3072` | vision.gelu | 106.57 | 354 (34.6 %) | 34.6 (69.2 / 0.0) | 1.00 (1.00 / -) | 73.73 | 64 | 0.57 | 0.22 |
-| `vision.layernorm_1024x768` | vision.ln1, vision.ln2, vision.ln_post | 11.27 | 279 (27.3 %) | 28.9 (27.2 / 30.6) | 1.06 (1.00 / 1.12) | 3.08 | 64 | 0.28 | 0.26 |
-| `vision.layernorm_3072x768` | vision.ln1, vision.ln2, vision.ln_post | 27.76 | 340 (33.2 %) | 33.9 (33.2 / 34.6) | 1.02 (1.00 / 1.04) | 9.22 | 64 | 0.21 | 0.32 |
+| kernel | used by | time, µs | AI, FLOP/B | activation, MB | weight, MB | MFU, % | BWU_traffic, % (W / S) | active clusters (trace) | iDMA busy | Spatz busy |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `connector.eltwise_pixel_shuffle_3072x768` | connector.pixel_shuffle | 19.95 | 0.0 | 9.437 | 0.000 | 0.00 | 46.2 (92.3 / 0.1) | 64 | 0.86 | 0.00 |
+| `connector.eltwise_scale_192x960_pOs` | connector.embed_scale | 2.29 | 0.2 | 0.737 | 0.000 | 0.06 | 31.6 (31.6 / 31.6) | 64 | 0.29 | 0.06 |
+| `expert.addi_50x720_pBwIsOs` | expert.residual_attn, expert.residual_mlp | 1.35 | 0.2 | 0.216 | 0.000 | 0.02 | 16.4 (10.9 / 21.9) | 50 | 0.32 | 0.04 |
+| `expert.eltwise_axpy_50x32_pIsOsZw` | expert.euler_update | 1.11 | 0.3 | 0.010 | 0.000 | 0.00 | 0.9 (0.6 / 1.2) | 50 | 0.17 | 0.00 |
+| `expert.eltwise_bias_50x32` | expert.bias_action_out | 1.21 | 0.2 | 0.006 | 0.000 | 0.00 | 0.9 (1.0 / 0.7) | 64 | 0.20 | 0.00 |
+| `expert.eltwise_bias_50x720` | expert.bias_action_in, expert.bias_time_in | 1.44 | 0.2 | 0.144 | 0.001 | 0.02 | 16.9 (20.7 / 13.1) | 64 | 0.30 | 0.03 |
+| `expert.eltwise_bias_50x720_pOs` | expert.bias_time_out | 1.37 | 0.2 | 0.144 | 0.001 | 0.02 | 17.6 (10.6 / 24.7) | 64 | 0.29 | 0.03 |
+| `expert.rmsnorm_50x720` | expert.rmsnorm_attn, expert.rmsnorm_final, expert.rmsnorm_mlp | 1.59 | 1.0 | 0.144 | 0.001 | 0.07 | 9.4 (9.7 / 9.1) | 50 | 0.18 | 0.17 |
+| `expert.rope_50x320_pCwIsOsSw` | expert.rope_k | 1.18 | 0.8 | 0.064 | 0.000 | 0.03 | 8.2 (5.8 / 10.6) | 50 | 0.23 | 0.02 |
+| `expert.rope_50x960` | expert.rope_q | 3.10 | 0.8 | 0.192 | 0.000 | 0.04 | 23.4 (31.4 / 15.4) | 64 | 0.55 | 0.05 |
+| `expert.silu_50x720` | expert.time_silu | 1.17 | 1.0 | 0.144 | 0.000 | 0.09 | 12.9 (25.5 / 0.2) | 50 | 0.26 | 0.06 |
+| `expert.silu_gate_50x2048` | expert.silu_mul | 2.40 | 0.8 | 0.614 | 0.000 | 0.16 | 25.1 (50.0 / 0.2) | 50 | 0.50 | 0.15 |
+| `prefix.addi_241x960_pBwIsOs` | prefix.residual_attn, prefix.residual_mlp | 4.59 | 0.2 | 1.388 | 0.000 | 0.04 | 29.5 (19.7 / 39.3) | 64 | 0.53 | 0.06 |
+| `prefix.rmsnorm_241x960` | prefix.rmsnorm_attn, prefix.rmsnorm_final, prefix.rmsnorm_mlp | 4.64 | 1.0 | 0.925 | 0.002 | 0.15 | 19.5 (19.6 / 19.5) | 64 | 0.14 | 0.30 |
+| `prefix.rope_241x320_pCwIsOsSw` | prefix.rope_k | 3.38 | 0.8 | 0.308 | 0.000 | 0.05 | 14.6 (10.4 / 18.9) | 64 | 0.41 | 0.03 |
+| `prefix.rope_241x960` | prefix.rope_q | 5.42 | 0.8 | 0.925 | 0.000 | 0.10 | 26.9 (36.1 / 17.8) | 64 | 0.56 | 0.06 |
+| `prefix.silu_gate_241x2560` | prefix.silu_mul | 10.47 | 0.8 | 3.702 | 0.000 | 0.22 | 34.5 (69.0 / 0.1) | 64 | 0.60 | 0.16 |
+| `vision.addi_1024x768` | vision.bias_q | 12.92 | 0.2 | 3.146 | 0.002 | 0.05 | 35.7 (47.6 / 23.8) | 64 | 0.47 | 0.07 |
+| `vision.addi_1024x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 12.30 | 0.2 | 4.719 | 0.000 | 0.05 | 37.5 (25.0 / 49.9) | 64 | 0.41 | 0.08 |
+| `vision.addi_1024x768_pIsOs` | vision.bias_k, vision.bias_v | 13.02 | 0.2 | 3.146 | 0.002 | 0.05 | 35.4 (0.0 / 70.8) | 64 | 0.44 | 0.07 |
+| `vision.addi_3072x768` | vision.bias_q | 41.18 | 0.2 | 9.437 | 0.002 | 0.04 | 33.6 (44.8 / 22.3) | 64 | 0.50 | 0.07 |
+| `vision.addi_3072x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 42.61 | 0.2 | 14.156 | 0.000 | 0.04 | 32.5 (21.7 / 43.3) | 64 | 0.49 | 0.07 |
+| `vision.addi_3072x768_pIsOs` | vision.bias_k, vision.bias_v | 45.43 | 0.2 | 9.437 | 0.002 | 0.04 | 30.4 (0.0 / 60.9) | 64 | 0.58 | 0.06 |
+| `vision.eltwise_add_1024x768_pIsOs` | vision.pos_embed_add | 13.49 | 0.2 | 3.146 | 1.573 | 0.04 | 34.2 (0.0 / 68.4) | 64 | 0.49 | 0.07 |
+| `vision.eltwise_add_3072x768_pIsOs` | vision.pos_embed_add | 44.78 | 0.2 | 9.437 | 1.573 | 0.04 | 30.9 (0.0 / 61.8) | 64 | 0.60 | 0.06 |
+| `vision.eltwise_bias_1024x3072` | vision.bias_up | 32.97 | 0.2 | 12.583 | 0.006 | 0.07 | 38.5 (74.6 / 2.4) | 64 | 0.64 | 0.12 |
+| `vision.eltwise_bias_1024x768` | vision.bias_down, vision.bias_o | 9.91 | 0.2 | 3.146 | 0.002 | 0.06 | 32.0 (62.1 / 1.9) | 64 | 0.35 | 0.10 |
+| `vision.eltwise_bias_1024x768_pOs` | vision.bias_patch | 8.76 | 0.2 | 3.146 | 0.002 | 0.07 | 36.2 (35.2 / 37.3) | 64 | 0.25 | 0.11 |
+| `vision.eltwise_bias_3072x3072` | vision.bias_up | 96.74 | 0.2 | 37.749 | 0.006 | 0.07 | 38.5 (76.2 / 0.8) | 64 | 0.65 | 0.12 |
+| `vision.eltwise_bias_3072x768` | vision.bias_down, vision.bias_o | 30.32 | 0.2 | 9.437 | 0.002 | 0.06 | 30.7 (60.8 / 0.7) | 64 | 0.41 | 0.09 |
+| `vision.eltwise_bias_3072x768_pOs` | vision.bias_patch | 24.92 | 0.2 | 9.437 | 0.002 | 0.07 | 37.4 (37.1 / 37.8) | 64 | 0.28 | 0.11 |
+| `vision.gelu_1024x3072` | vision.gelu | 37.51 | 2.0 | 12.583 | 0.000 | 0.51 | 32.8 (65.5 / 0.1) | 64 | 0.58 | 0.21 |
+| `vision.gelu_3072x3072` | vision.gelu | 106.57 | 2.0 | 37.749 | 0.000 | 0.54 | 34.6 (69.2 / 0.0) | 64 | 0.57 | 0.22 |
+| `vision.layernorm_1024x768` | vision.ln1, vision.ln2, vision.ln_post | 11.27 | 2.0 | 3.146 | 0.003 | 0.43 | 28.9 (27.2 / 30.6) | 64 | 0.28 | 0.26 |
+| `vision.layernorm_3072x768` | vision.ln1, vision.ln2, vision.ln_post | 27.76 | 2.0 | 9.437 | 0.003 | 0.52 | 33.9 (33.2 / 34.6) | 64 | 0.21 | 0.32 |
 
 ## Kernel parameter interfaces
 
@@ -903,311 +902,142 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | placement | `vision.gemm_3072x768x3072 / Nosplit_x8y8g1_t192x96x192 @3072x768x3072` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | sum | `W1` | pass | sum over operators of count x kernel time = 39.156 ms; operator-graph page 39.16 ms |
 | sum | `W1-b` | pass | sum over operators of count x kernel time = 40.713 ms; operator-graph page 40.71 ms |
-| bwu | `connector.gemm_192x960x12288` | pass | x roofline 2.13 x max(MFU 47.03 %, BWU_unique 38.11 %) = 1.000000 |
-| bwu | `expert.flatattention_15x50x241x64` | pass | x roofline 45.13 x max(MFU 2.22 %, BWU_unique 1.50 %) = 1.000000 |
-| bwu | `expert.flatattention_15x50x291x64` | pass | x roofline 56.66 x max(MFU 1.76 %, BWU_unique 1.12 %) = 1.000000 |
-| bwu | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | x roofline 21.00 x max(MFU 3.58 %, BWU_unique 4.76 %) = 1.000000 |
-| bwu | `expert.gemm_50x2048x720` | pass | x roofline 3.79 x max(MFU 9.42 %, BWU_unique 26.39 %) = 1.000000 |
-| bwu | `expert.gemm_50x320x720_zto_pZs` | pass | x roofline 11.00 x max(MFU 2.90 %, BWU_unique 9.09 %) = 1.000000 |
-| bwu | `expert.gemm_50x32x720` | pass | x roofline 25.83 x max(MFU 0.57 %, BWU_unique 3.87 %) = 1.000000 |
-| bwu | `expert.gemm_50x720x1440` | pass | x roofline 4.00 x max(MFU 8.84 %, BWU_unique 24.98 %) = 1.000000 |
-| bwu | `expert.gemm_50x720x2048` | pass | x roofline 3.40 x max(MFU 10.50 %, BWU_unique 29.41 %) = 1.000000 |
-| bwu | `expert.gemm_50x720x32_pXs` | pass | x roofline 31.70 x max(MFU 0.47 %, BWU_unique 3.15 %) = 1.000000 |
-| bwu | `expert.gemm_50x720x720` | pass | x roofline 5.29 x max(MFU 6.48 %, BWU_unique 18.89 %) = 1.000000 |
-| bwu | `expert.gemm_50x720x960_xfrom` | pass | x roofline 6.07 x max(MFU 5.74 %, BWU_unique 16.48 %) = 1.000000 |
-| bwu | `expert.gemm_50x960x720_zto` | pass | x roofline 6.27 x max(MFU 5.56 %, BWU_unique 15.95 %) = 1.000000 |
-| bwu | `prefix.flatattention_15x241x241x64` | pass | x roofline 14.99 x max(MFU 6.67 %, BWU_unique 2.32 %) = 1.000000 |
-| bwu | `prefix.gemm_241x2560x960` | pass | x roofline 2.80 x max(MFU 35.73 %, BWU_unique 25.53 %) = 1.000000 |
-| bwu | `prefix.gemm_241x320x960_zto_pZs` | pass | x roofline 8.60 x max(MFU 10.92 %, BWU_unique 11.62 %) = 1.000000 |
-| bwu | `prefix.gemm_241x960x2560` | pass | x roofline 2.29 x max(MFU 43.60 %, BWU_unique 31.15 %) = 1.000000 |
-| bwu | `prefix.gemm_241x960x960_xfrom` | pass | x roofline 3.75 x max(MFU 26.65 %, BWU_unique 21.26 %) = 1.000000 |
-| bwu | `prefix.gemm_241x960x960_zto` | pass | x roofline 4.08 x max(MFU 24.48 %, BWU_unique 19.53 %) = 1.000000 |
-| bwu | `vision.flatattention_12x1024x1024x64` | pass | x roofline 5.60 x max(MFU 17.86 %, BWU_unique 2.19 %) = 1.000000 |
-| bwu | `vision.flatattention_36x1024x1024x64` | pass | x roofline 5.58 x max(MFU 17.91 %, BWU_unique 2.20 %) = 1.000000 |
-| bwu | `vision.gemm_1024x3072x768` | pass | x roofline 2.16 x max(MFU 46.29 %, BWU_unique 15.43 %) = 1.000000 |
-| bwu | `vision.gemm_1024x768x3072` | pass | x roofline 1.65 x max(MFU 60.53 %, BWU_unique 20.18 %) = 1.000000 |
-| bwu | `vision.gemm_1024x768x768` | pass | x roofline 2.22 x max(MFU 45.00 %, BWU_unique 20.63 %) = 1.000000 |
-| bwu | `vision.gemm_1024x768x768_xfrom` | pass | x roofline 2.71 x max(MFU 36.89 %, BWU_unique 16.91 %) = 1.000000 |
-| bwu | `vision.gemm_1024x768x768_zto` | pass | x roofline 3.64 x max(MFU 27.51 %, BWU_unique 12.61 %) = 1.000000 |
-| bwu | `vision.gemm_1024x768x768_zto_pZs` | pass | x roofline 3.39 x max(MFU 29.51 %, BWU_unique 13.53 %) = 1.000000 |
-| bwu | `vision.gemm_3072x3072x768` | pass | x roofline 2.54 x max(MFU 39.39 %, BWU_unique 9.85 %) = 1.000000 |
-| bwu | `vision.gemm_3072x768x3072` | pass | x roofline 1.92 x max(MFU 52.19 %, BWU_unique 13.05 %) = 1.000000 |
-| bwu | `vision.gemm_3072x768x768` | pass | x roofline 2.52 x max(MFU 39.72 %, BWU_unique 14.90 %) = 1.000000 |
-| bwu | `vision.gemm_3072x768x768_xfrom` | pass | x roofline 3.20 x max(MFU 31.24 %, BWU_unique 11.71 %) = 1.000000 |
-| bwu | `vision.gemm_3072x768x768_zto` | pass | x roofline 4.26 x max(MFU 23.48 %, BWU_unique 8.81 %) = 1.000000 |
-| bwu | `vision.gemm_3072x768x768_zto_pZs` | pass | x roofline 3.77 x max(MFU 26.50 %, BWU_unique 9.94 %) = 1.000000 |
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (plan-constrained sweep) pipeline` | pass | kernel bytes west 9,427,490, south 8,053 (counter resolution +-9,942 B per edge) |
-| hbm >= unique | `connector.eltwise_pixel_shuffle_3072x768 (plan-constrained sweep) pipeline` | pass | west 9,427,490 vs unique 9,437,184 (x 0.999, tol 47,186); south 8,053 vs unique 0 |
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (upstream rule) default` | pass | kernel bytes west 9,427,490, south 8,053 (counter resolution +-9,942 B per edge) |
-| hbm >= unique | `connector.eltwise_pixel_shuffle_3072x768 (upstream rule) default` | pass | west 9,427,490 vs unique 9,437,184 (x 0.999, tol 47,186); south 8,053 vs unique 0 |
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (plan-constrained sweep) pipeline` | pass | kernel bytes west 368,422, south 367,376 (counter resolution +-2,201 B per edge) |
-| hbm >= unique | `connector.eltwise_scale_192x960_pOs (plan-constrained sweep) pipeline` | pass | west 368,422 vs unique 368,640 (x 0.999, tol 2,201); south 367,376 vs unique 368,640 (x 0.997, tol 2,201) |
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (upstream rule) default` | pass | kernel bytes west 369,338, south 370,245 (counter resolution +-2,163 B per edge) |
-| hbm >= unique | `connector.eltwise_scale_192x960_pOs (upstream rule) default` | pass | west 369,338 vs unique 368,640 (x 1.002, tol 2,163); south 370,245 vs unique 368,640 (x 1.004, tol 2,163) |
 | hbm >= 0 | `connector.gemm_192x960x12288 (plan-constrained sweep) splitK_x8y2g4_t128x128x128` | pass | kernel bytes west 6,817,725, south 25,164,154 (counter resolution +-4,220 B per edge) |
-| hbm >= unique | `connector.gemm_192x960x12288 (plan-constrained sweep) splitK_x8y2g4_t128x128x128` | pass | west 6,817,725 vs unique 6,815,744 (x 1.000, tol 34,079); south 25,164,154 vs unique 25,165,824 (x 1.000, tol 125,829) |
 | hbm >= 0 | `connector.gemm_192x960x12288 (upstream rule) splitK_x8y2g4_t128x128x128` | pass | kernel bytes west 6,817,725, south 25,164,154 (counter resolution +-4,220 B per edge) |
-| hbm >= unique | `connector.gemm_192x960x12288 (upstream rule) splitK_x8y2g4_t128x128x128` | pass | west 6,817,725 vs unique 6,815,744 (x 1.000, tol 34,079); south 25,164,154 vs unique 25,165,824 (x 1.000, tol 125,829) |
 | hbm >= 0 | `expert.addi_50x720_pBwIsOs (plan-constrained sweep) default` | pass | kernel bytes west 75,479, south 151,898 (counter resolution +-1,670 B per edge) |
-| hbm >= unique | `expert.addi_50x720_pBwIsOs (plan-constrained sweep) default` | pass | west 75,479 vs unique 72,000 (x 1.048, tol 1,670); south 151,898 vs unique 144,000 (x 1.055, tol 1,670) |
 | hbm >= 0 | `expert.addi_50x720_pBwIsOs (upstream rule) default` | pass | kernel bytes west 75,479, south 151,898 (counter resolution +-1,670 B per edge) |
-| hbm >= unique | `expert.addi_50x720_pBwIsOs (upstream rule) default` | pass | west 75,479 vs unique 72,000 (x 1.048, tol 1,670); south 151,898 vs unique 144,000 (x 1.055, tol 1,670) |
 | hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (plan-constrained sweep) pipeline` | pass | kernel bytes west 3,413, south 6,475 (counter resolution +-1,531 B per edge) |
-| hbm >= unique | `expert.eltwise_axpy_50x32_pIsOsZw (plan-constrained sweep) pipeline` | pass | west 3,413 vs unique 3,200 (x 1.067, tol 1,531); south 6,475 vs unique 6,400 (x 1.012, tol 1,531) |
 | hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (upstream rule) default` | pass | kernel bytes west 3,532, south 6,622 (counter resolution +-1,545 B per edge) |
-| hbm >= unique | `expert.eltwise_axpy_50x32_pIsOsZw (upstream rule) default` | pass | west 3,532 vs unique 3,200 (x 1.104, tol 1,545); south 6,622 vs unique 6,400 (x 1.035, tol 1,545) |
 | hbm >= 0 | `expert.eltwise_bias_50x32 (plan-constrained sweep) pipeline` | pass | kernel bytes west 6,471, south 3,485 (counter resolution +-1,531 B per edge) |
-| hbm >= unique | `expert.eltwise_bias_50x32 (plan-constrained sweep) pipeline` | pass | west 6,471 vs unique 6,400 (x 1.011, tol 1,531); south 3,485 vs unique 64 (x 54.453, tol 1,531) |
 | hbm >= 0 | `expert.eltwise_bias_50x32 (upstream rule) default` | pass | kernel bytes west 6,421, south 4,216 (counter resolution +-1,526 B per edge) |
-| hbm >= unique | `expert.eltwise_bias_50x32 (upstream rule) default` | pass | west 6,421 vs unique 6,400 (x 1.003, tol 1,526); south 4,216 vs unique 64 (x 65.875, tol 1,526) |
 | hbm >= 0 | `expert.eltwise_bias_50x720 (plan-constrained sweep) pipeline` | pass | kernel bytes west 152,392, south 75,009 (counter resolution +-1,676 B per edge) |
-| hbm >= unique | `expert.eltwise_bias_50x720 (plan-constrained sweep) pipeline` | pass | west 152,392 vs unique 144,000 (x 1.058, tol 1,676); south 75,009 vs unique 1,440 (x 52.090, tol 1,676) |
 | hbm >= 0 | `expert.eltwise_bias_50x720 (upstream rule) default` | pass | kernel bytes west 152,250, south 96,159 (counter resolution +-1,672 B per edge) |
-| hbm >= unique | `expert.eltwise_bias_50x720 (upstream rule) default` | pass | west 152,250 vs unique 144,000 (x 1.057, tol 1,672); south 96,159 vs unique 1,440 (x 66.777, tol 1,672) |
 | hbm >= 0 | `expert.eltwise_bias_50x720_pOs (plan-constrained sweep) default` | pass | kernel bytes west 73,942, south 172,911 (counter resolution +-1,671 B per edge) |
-| hbm >= unique | `expert.eltwise_bias_50x720_pOs (plan-constrained sweep) default` | pass | west 73,942 vs unique 72,000 (x 1.027, tol 1,671); south 172,911 vs unique 73,440 (x 2.354, tol 1,671) |
 | hbm >= 0 | `expert.eltwise_bias_50x720_pOs (upstream rule) default` | pass | kernel bytes west 73,942, south 172,911 (counter resolution +-1,671 B per edge) |
-| hbm >= unique | `expert.eltwise_bias_50x720_pOs (upstream rule) default` | pass | west 73,942 vs unique 72,000 (x 1.027, tol 1,671); south 172,911 vs unique 73,440 (x 2.354, tol 1,671) |
 | hbm >= 0 | `expert.flatattention_15x50x241x64 (plan-constrained sweep) attn_s8x1_b192x256` | pass | kernel bytes west 244,497, south 327,993 (counter resolution +-2,030 B per edge) |
-| hbm >= unique | `expert.flatattention_15x50x241x64 (plan-constrained sweep) attn_s8x1_b192x256` | pass | west 244,497 vs unique 245,760 (x 0.995, tol 2,030); south 327,993 vs unique 327,680 (x 1.001, tol 2,030) |
 | hbm >= 0 | `expert.flatattention_15x50x241x64 (upstream rule) attn_s2x2_b384x256` | pass | kernel bytes west 492,778, south 328,206 (counter resolution +-2,431 B per edge) |
-| hbm >= unique | `expert.flatattention_15x50x241x64 (upstream rule) attn_s2x2_b384x256` | pass | west 492,778 vs unique 491,520 (x 1.003, tol 2,458); south 328,206 vs unique 327,680 (x 1.002, tol 2,431) |
 | hbm >= 0 | `expert.flatattention_15x50x291x64 (plan-constrained sweep) attn_s4x1_b192x384` | pass | kernel bytes west 246,267, south 492,534 (counter resolution +-2,050 B per edge) |
-| hbm >= unique | `expert.flatattention_15x50x291x64 (plan-constrained sweep) attn_s4x1_b192x384` | pass | west 246,267 vs unique 245,760 (x 1.002, tol 2,050); south 492,534 vs unique 491,520 (x 1.002, tol 2,458) |
 | hbm >= 0 | `expert.flatattention_15x50x291x64 (upstream rule) attn_s4x2_b128x384` | pass | kernel bytes west 489,479, south 1,475,425 (counter resolution +-2,473 B per edge) |
-| hbm >= unique | `expert.flatattention_15x50x291x64 (upstream rule) attn_s4x2_b128x384` | pass | west 489,479 vs unique 491,520 (x 0.996, tol 2,473); south 1,475,425 vs unique 491,520 (x 3.002, tol 2,473) |
 | hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (plan-constrained sweep) Nosplit_x8y8g1_t32x64x64` | pass | kernel bytes west 792, south 752,661 (counter resolution +-2,100 B per edge) |
-| hbm >= unique | `expert.gemm_241x320x320_xfrom_zto_pXsZs (plan-constrained sweep) Nosplit_x8y8g1_t32x64x64` | pass | west 792 vs unique 0; south 752,661 vs unique 753,664 (x 0.999, tol 3,768) |
 | hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (upstream rule) splitK_x4y2g8_t128x64x32` | pass | kernel bytes west 436, south 1,312,899 (counter resolution +-2,301 B per edge) |
-| hbm >= unique | `expert.gemm_241x320x320_xfrom_zto_pXsZs (upstream rule) splitK_x4y2g8_t128x64x32` | pass | west 436 vs unique 0; south 1,312,899 vs unique 1,048,576 (x 1.252, tol 5,243) |
 | hbm >= 0 | `expert.gemm_50x2048x720 (plan-constrained sweep) splitK_x8y2g4_t32x256x96` | pass | kernel bytes west 362,288, south 3,143,698 (counter resolution +-2,441 B per edge) |
-| hbm >= unique | `expert.gemm_50x2048x720 (plan-constrained sweep) splitK_x8y2g4_t32x256x96` | pass | west 362,288 vs unique 360,448 (x 1.005, tol 2,441); south 3,143,698 vs unique 3,145,728 (x 0.999, tol 15,729) |
 | hbm >= 0 | `expert.gemm_50x2048x720 (upstream rule) splitK_x8y1g8_t50x128x90` | pass | kernel bytes west 422,464, south 2,946,800 (counter resolution +-2,479 B per edge) |
-| hbm >= unique | `expert.gemm_50x2048x720 (upstream rule) splitK_x8y1g8_t50x128x90` | pass | west 422,464 vs unique 276,800 (x 1.526, tol 2,479); south 2,946,800 vs unique 2,949,120 (x 0.999, tol 14,746) |
 | hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (plan-constrained sweep) splitK_x8y1g8_t50x64x96` | pass | kernel bytes west 75,084, south 837,437 (counter resolution +-1,791 B per edge) |
-| hbm >= unique | `expert.gemm_50x320x720_zto_pZs (plan-constrained sweep) splitK_x8y1g8_t50x64x96` | pass | west 75,084 vs unique 76,800 (x 0.978, tol 1,791); south 837,437 vs unique 837,632 (x 1.000, tol 4,188) |
 | hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (upstream rule) splitK_x4y1g16_t50x64x45` | pass | kernel bytes west 242,438, south 795,260 (counter resolution +-1,801 B per edge) |
-| hbm >= unique | `expert.gemm_50x320x720_zto_pZs (upstream rule) splitK_x4y1g16_t50x64x45` | pass | west 242,438 vs unique 72,000 (x 3.367, tol 1,801); south 795,260 vs unique 788,480 (x 1.009, tol 3,942) |
 | hbm >= 0 | `expert.gemm_50x32x720 (plan-constrained sweep) splitK_x1y2g32_t32x32x32` | pass | kernel bytes west 134,340, south 66,490 (counter resolution +-1,583 B per edge) |
-| hbm >= unique | `expert.gemm_50x32x720 (plan-constrained sweep) splitK_x1y2g32_t32x32x32` | pass | west 134,340 vs unique 135,168 (x 0.994, tol 1,583); south 66,490 vs unique 65,536 (x 1.015, tol 1,583) |
 | hbm >= 0 | `expert.gemm_50x32x720 (upstream rule) splitK_x1y2g32_t32x32x32` | pass | kernel bytes west 134,340, south 66,490 (counter resolution +-1,583 B per edge) |
-| hbm >= unique | `expert.gemm_50x32x720 (upstream rule) splitK_x1y2g32_t32x32x32` | pass | west 134,340 vs unique 135,168 (x 0.994, tol 1,583); south 66,490 vs unique 65,536 (x 1.015, tol 1,583) |
 | hbm >= 0 | `expert.gemm_50x720x1440 (plan-constrained sweep) splitK_x8y1g8_t50x96x96` | pass | kernel bytes west 232,341, south 2,360,833 (counter resolution +-1,957 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x1440 (plan-constrained sweep) splitK_x8y1g8_t50x96x96` | pass | west 232,341 vs unique 230,400 (x 1.008, tol 1,957); south 2,360,833 vs unique 2,359,296 (x 1.001, tol 11,796) |
 | hbm >= 0 | `expert.gemm_50x720x1440 (upstream rule) splitK_x8y1g8_t50x96x96` | pass | kernel bytes west 232,341, south 2,360,833 (counter resolution +-1,957 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x1440 (upstream rule) splitK_x8y1g8_t50x96x96` | pass | west 232,341 vs unique 230,400 (x 1.008, tol 1,957); south 2,360,833 vs unique 2,359,296 (x 1.001, tol 11,796) |
 | hbm >= 0 | `expert.gemm_50x720x2048 (plan-constrained sweep) splitK_x8y1g8_t50x96x128` | pass | kernel bytes west 282,391, south 3,147,814 (counter resolution +-1,998 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x2048 (plan-constrained sweep) splitK_x8y1g8_t50x96x128` | pass | west 282,391 vs unique 281,600 (x 1.003, tol 1,998); south 3,147,814 vs unique 3,145,728 (x 1.001, tol 15,729) |
 | hbm >= 0 | `expert.gemm_50x720x2048 (upstream rule) splitK_x8y1g8_t50x96x128` | pass | kernel bytes west 282,391, south 3,147,814 (counter resolution +-1,998 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x2048 (upstream rule) splitK_x8y1g8_t50x96x128` | pass | west 282,391 vs unique 281,600 (x 1.003, tol 1,998); south 3,147,814 vs unique 3,145,728 (x 1.001, tol 15,729) |
 | hbm >= 0 | `expert.gemm_50x720x32_pXs (plan-constrained sweep) splitN_x4y2g8_t32x32x32` | pass | kernel bytes west 132,182, south 100,181 (counter resolution +-1,710 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x32_pXs (plan-constrained sweep) splitN_x4y2g8_t32x32x32` | pass | west 132,182 vs unique 131,072 (x 1.008, tol 1,710); south 100,181 vs unique 69,632 (x 1.439, tol 1,710) |
 | hbm >= 0 | `expert.gemm_50x720x32_pXs (upstream rule) splitK_x8y1g8_t50x96x4` | pass | kernel bytes west 87,959, south 76,221 (counter resolution +-1,846 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x32_pXs (upstream rule) splitK_x8y1g8_t50x96x4` | pass | west 87,959 vs unique 76,800 (x 1.145, tol 1,846); south 76,221 vs unique 52,352 (x 1.456, tol 1,846) |
 | hbm >= 0 | `expert.gemm_50x720x720 (plan-constrained sweep) splitK_x4y2g8_t32x192x96` | pass | kernel bytes west 198,036, south 1,180,893 (counter resolution +-1,891 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x720 (plan-constrained sweep) splitK_x4y2g8_t32x192x96` | pass | west 198,036 vs unique 196,608 (x 1.007, tol 1,891); south 1,180,893 vs unique 1,179,648 (x 1.001, tol 5,898) |
 | hbm >= 0 | `expert.gemm_50x720x720 (upstream rule) splitK_x8y1g8_t50x96x90` | pass | kernel bytes west 184,076, south 1,108,163 (counter resolution +-1,896 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x720 (upstream rule) splitK_x8y1g8_t50x96x90` | pass | west 184,076 vs unique 148,800 (x 1.237, tol 1,896); south 1,108,163 vs unique 1,105,920 (x 1.002, tol 5,530) |
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (plan-constrained sweep) splitK_x4y2g8_t32x192x64` | pass | kernel bytes west 230,470, south 1,574,975 (counter resolution +-1,925 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x960_xfrom (plan-constrained sweep) splitK_x4y2g8_t32x192x64` | pass | west 230,470 vs unique 229,376 (x 1.005, tol 1,925); south 1,574,975 vs unique 1,572,864 (x 1.001, tol 7,864) |
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (upstream rule) splitK_x8y1g8_t128x96x64` | pass | kernel bytes west 460,598, south 1,574,536 (counter resolution +-1,953 B per edge) |
-| hbm >= unique | `expert.gemm_50x720x960_xfrom (upstream rule) splitK_x8y1g8_t128x96x64` | pass | west 460,598 vs unique 458,752 (x 1.004, tol 2,294); south 1,574,536 vs unique 1,572,864 (x 1.001, tol 7,864) |
 | hbm >= 0 | `expert.gemm_50x960x720_zto (plan-constrained sweep) splitK_x8y1g8_t64x64x90` | pass | kernel bytes west 377,318, south 1,475,244 (counter resolution +-2,054 B per edge) |
-| hbm >= unique | `expert.gemm_50x960x720_zto (plan-constrained sweep) splitK_x8y1g8_t64x64x90` | pass | west 377,318 vs unique 223,232 (x 1.690, tol 2,054); south 1,475,244 vs unique 1,474,560 (x 1.000, tol 7,373) |
 | hbm >= 0 | `expert.gemm_50x960x720_zto (upstream rule) splitK_x8y1g8_t128x64x90` | pass | kernel bytes west 753,568, south 1,475,046 (counter resolution +-2,453 B per edge) |
-| hbm >= unique | `expert.gemm_50x960x720_zto (upstream rule) splitK_x8y1g8_t128x64x90` | pass | west 753,568 vs unique 446,464 (x 1.688, tol 2,453); south 1,475,046 vs unique 1,474,560 (x 1.000, tol 7,373) |
 | hbm >= 0 | `expert.rmsnorm_50x720 (plan-constrained sweep) default` | pass | kernel bytes west 79,154, south 74,481 (counter resolution +-1,694 B per edge) |
-| hbm >= unique | `expert.rmsnorm_50x720 (plan-constrained sweep) default` | pass | west 79,154 vs unique 72,000 (x 1.099, tol 1,694); south 74,481 vs unique 72,000 (x 1.034, tol 1,694) |
 | hbm >= 0 | `expert.rmsnorm_50x720 (upstream rule) default` | pass | kernel bytes west 79,154, south 74,481 (counter resolution +-1,694 B per edge) |
-| hbm >= unique | `expert.rmsnorm_50x720 (upstream rule) default` | pass | west 79,154 vs unique 72,000 (x 1.099, tol 1,694); south 74,481 vs unique 72,000 (x 1.034, tol 1,694) |
 | hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (plan-constrained sweep) default` | pass | kernel bytes west 35,116, south 63,967 (counter resolution +-1,592 B per edge) |
-| hbm >= unique | `expert.rope_50x320_pCwIsOsSw (plan-constrained sweep) default` | pass | west 35,116 vs unique 32,200 (x 1.091, tol 1,592); south 63,967 vs unique 64,000 (x 0.999, tol 1,592) |
 | hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (upstream rule) default` | pass | kernel bytes west 35,116, south 63,967 (counter resolution +-1,592 B per edge) |
-| hbm >= unique | `expert.rope_50x320_pCwIsOsSw (upstream rule) default` | pass | west 35,116 vs unique 32,200 (x 1.091, tol 1,592); south 63,967 vs unique 64,000 (x 0.999, tol 1,592) |
 | hbm >= 0 | `expert.rope_50x960 (plan-constrained sweep) default` | pass | kernel bytes west 249,145, south 123,712 (counter resolution +-1,734 B per edge) |
-| hbm >= unique | `expert.rope_50x960 (plan-constrained sweep) default` | pass | west 249,145 vs unique 246,016 (x 1.013, tol 1,734); south 123,712 vs unique 122,880 (x 1.007, tol 1,734) |
 | hbm >= 0 | `expert.rope_50x960 (upstream rule) default` | pass | kernel bytes west 498,621, south 244,000 (counter resolution +-1,963 B per edge) |
-| hbm >= unique | `expert.rope_50x960 (upstream rule) default` | pass | west 498,621 vs unique 492,032 (x 1.013, tol 2,460); south 244,000 vs unique 245,760 (x 0.993, tol 1,963) |
 | hbm >= 0 | `expert.silu_50x720 (plan-constrained sweep) default` | pass | kernel bytes west 152,658, south 1,203 (counter resolution +-1,674 B per edge) |
-| hbm >= unique | `expert.silu_50x720 (plan-constrained sweep) default` | pass | west 152,658 vs unique 144,000 (x 1.060, tol 1,674); south 1,203 vs unique 0 |
 | hbm >= 0 | `expert.silu_50x720 (upstream rule) default` | pass | kernel bytes west 152,658, south 1,203 (counter resolution +-1,674 B per edge) |
-| hbm >= unique | `expert.silu_50x720 (upstream rule) default` | pass | west 152,658 vs unique 144,000 (x 1.060, tol 1,674); south 1,203 vs unique 0 |
 | hbm >= 0 | `expert.silu_gate_50x2048 (plan-constrained sweep) default` | pass | kernel bytes west 613,104, south 1,891 (counter resolution +-1,978 B per edge) |
-| hbm >= unique | `expert.silu_gate_50x2048 (plan-constrained sweep) default` | pass | west 613,104 vs unique 614,400 (x 0.998, tol 3,072); south 1,891 vs unique 0 |
 | hbm >= 0 | `expert.silu_gate_50x2048 (upstream rule) default` | pass | kernel bytes west 613,104, south 1,891 (counter resolution +-1,978 B per edge) |
-| hbm >= unique | `expert.silu_gate_50x2048 (upstream rule) default` | pass | west 613,104 vs unique 614,400 (x 0.998, tol 3,072); south 1,891 vs unique 0 |
 | hbm >= 0 | `prefix.addi_241x960_pBwIsOs (plan-constrained sweep) default` | pass | kernel bytes west 463,285, south 924,992 (counter resolution +-2,309 B per edge) |
-| hbm >= unique | `prefix.addi_241x960_pBwIsOs (plan-constrained sweep) default` | pass | west 463,285 vs unique 462,720 (x 1.001, tol 2,314); south 924,992 vs unique 925,440 (x 1.000, tol 4,627) |
 | hbm >= 0 | `prefix.addi_241x960_pBwIsOs (upstream rule) default` | pass | kernel bytes west 463,285, south 924,992 (counter resolution +-2,309 B per edge) |
-| hbm >= unique | `prefix.addi_241x960_pBwIsOs (upstream rule) default` | pass | west 463,285 vs unique 462,720 (x 1.001, tol 2,314); south 924,992 vs unique 925,440 (x 1.000, tol 4,627) |
 | hbm >= 0 | `prefix.flatattention_15x241x241x64 (plan-constrained sweep) attn_s2x4_b768x256` | pass | kernel bytes west 983,871, south 326,094 (counter resolution +-3,209 B per edge) |
-| hbm >= unique | `prefix.flatattention_15x241x241x64 (plan-constrained sweep) attn_s2x4_b768x256` | pass | west 983,871 vs unique 983,040 (x 1.001, tol 4,915); south 326,094 vs unique 327,680 (x 0.995, tol 3,209) |
 | hbm >= 0 | `prefix.flatattention_15x241x241x64 (upstream rule) attn_s2x4_b256x256` | pass | kernel bytes west 984,190, south 985,414 (counter resolution +-3,252 B per edge) |
-| hbm >= unique | `prefix.flatattention_15x241x241x64 (upstream rule) attn_s2x4_b256x256` | pass | west 984,190 vs unique 983,040 (x 1.001, tol 4,915); south 985,414 vs unique 327,680 (x 3.007, tol 3,252) |
 | hbm >= 0 | `prefix.gemm_241x2560x960 (plan-constrained sweep) splitN_x8y2g4_t128x80x128` | pass | kernel bytes west 3,735,776, south 6,290,106 (counter resolution +-4,144 B per edge) |
-| hbm >= unique | `prefix.gemm_241x2560x960 (plan-constrained sweep) splitN_x8y2g4_t128x80x128` | pass | west 3,735,776 vs unique 1,835,008 (x 2.036, tol 9,175); south 6,290,106 vs unique 5,242,880 (x 1.200, tol 26,214) |
 | hbm >= 0 | `prefix.gemm_241x2560x960 (upstream rule) splitN_x8y2g4_t128x80x128` | pass | kernel bytes west 3,735,776, south 6,290,106 (counter resolution +-4,144 B per edge) |
-| hbm >= unique | `prefix.gemm_241x2560x960 (upstream rule) splitN_x8y2g4_t128x80x128` | pass | west 3,735,776 vs unique 1,835,008 (x 2.036, tol 9,175); south 6,290,106 vs unique 5,242,880 (x 1.200, tol 26,214) |
 | hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (plan-constrained sweep) splitK_x4y2g8_t128x64x120` | pass | kernel bytes west 1,179,422, south 1,247,098 (counter resolution +-2,375 B per edge) |
-| hbm >= unique | `prefix.gemm_241x320x960_zto_pZs (plan-constrained sweep) splitK_x4y2g8_t128x64x120` | pass | west 1,179,422 vs unique 491,520 (x 2.400, tol 2,458); south 1,247,098 vs unique 1,245,184 (x 1.002, tol 6,226) |
 | hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (upstream rule) splitK_x4y2g8_t128x64x120` | pass | kernel bytes west 1,179,422, south 1,247,098 (counter resolution +-2,375 B per edge) |
-| hbm >= unique | `prefix.gemm_241x320x960_zto_pZs (upstream rule) splitK_x4y2g8_t128x64x120` | pass | west 1,179,422 vs unique 491,520 (x 2.400, tol 2,458); south 1,247,098 vs unique 1,245,184 (x 1.002, tol 6,226) |
 | hbm >= 0 | `prefix.gemm_241x960x2560 (plan-constrained sweep) splitK_x8y2g4_t128x128x128` | pass | kernel bytes west 1,832,067, south 5,241,764 (counter resolution +-3,278 B per edge) |
-| hbm >= unique | `prefix.gemm_241x960x2560 (plan-constrained sweep) splitK_x8y2g4_t128x128x128` | pass | west 1,832,067 vs unique 1,835,008 (x 0.998, tol 9,175); south 5,241,764 vs unique 5,242,880 (x 1.000, tol 26,214) |
 | hbm >= 0 | `prefix.gemm_241x960x2560 (upstream rule) splitK_x8y2g4_t128x128x128` | pass | kernel bytes west 1,832,067, south 5,241,764 (counter resolution +-3,278 B per edge) |
-| hbm >= unique | `prefix.gemm_241x960x2560 (upstream rule) splitK_x8y2g4_t128x128x128` | pass | west 1,832,067 vs unique 1,835,008 (x 0.998, tol 9,175); south 5,241,764 vs unique 5,242,880 (x 1.000, tol 26,214) |
 | hbm >= 0 | `prefix.gemm_241x960x960_xfrom (plan-constrained sweep) splitK_x8y2g4_t128x128x64` | pass | kernel bytes west 1,049,721, south 2,094,926 (counter resolution +-3,170 B per edge) |
-| hbm >= unique | `prefix.gemm_241x960x960_xfrom (plan-constrained sweep) splitK_x8y2g4_t128x128x64` | pass | west 1,049,721 vs unique 1,048,576 (x 1.001, tol 5,243); south 2,094,926 vs unique 2,097,152 (x 0.999, tol 10,486) |
 | hbm >= 0 | `prefix.gemm_241x960x960_xfrom (upstream rule) splitK_x8y2g4_t128x128x64` | pass | kernel bytes west 1,049,721, south 2,094,926 (counter resolution +-3,170 B per edge) |
-| hbm >= unique | `prefix.gemm_241x960x960_xfrom (upstream rule) splitK_x8y2g4_t128x128x64` | pass | west 1,049,721 vs unique 1,048,576 (x 1.001, tol 5,243); south 2,094,926 vs unique 2,097,152 (x 0.999, tol 10,486) |
 | hbm >= 0 | `prefix.gemm_241x960x960_zto (plan-constrained sweep) splitK_x8y2g4_t128x64x120` | pass | kernel bytes west 1,704,333, south 1,968,581 (counter resolution +-3,227 B per edge) |
-| hbm >= unique | `prefix.gemm_241x960x960_zto (plan-constrained sweep) splitK_x8y2g4_t128x64x120` | pass | west 1,704,333 vs unique 1,015,808 (x 1.678, tol 5,079); south 1,968,581 vs unique 1,966,080 (x 1.001, tol 9,830) |
 | hbm >= 0 | `prefix.gemm_241x960x960_zto (upstream rule) splitK_x8y2g4_t128x64x120` | pass | kernel bytes west 1,704,333, south 1,968,581 (counter resolution +-3,227 B per edge) |
-| hbm >= unique | `prefix.gemm_241x960x960_zto (upstream rule) splitK_x8y2g4_t128x64x120` | pass | west 1,704,333 vs unique 1,015,808 (x 1.678, tol 5,079); south 1,968,581 vs unique 1,966,080 (x 1.001, tol 9,830) |
 | hbm >= 0 | `prefix.rmsnorm_241x960 (plan-constrained sweep) default` | pass | kernel bytes west 464,515, south 462,691 (counter resolution +-2,423 B per edge) |
-| hbm >= unique | `prefix.rmsnorm_241x960 (plan-constrained sweep) default` | pass | west 464,515 vs unique 462,720 (x 1.004, tol 2,423); south 462,691 vs unique 462,720 (x 1.000, tol 2,423) |
 | hbm >= 0 | `prefix.rmsnorm_241x960 (upstream rule) default` | pass | kernel bytes west 464,515, south 462,691 (counter resolution +-2,423 B per edge) |
-| hbm >= unique | `prefix.rmsnorm_241x960 (upstream rule) default` | pass | west 464,515 vs unique 462,720 (x 1.004, tol 2,423); south 462,691 vs unique 462,720 (x 1.000, tol 2,423) |
 | hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (plan-constrained sweep) default` | pass | kernel bytes west 180,527, south 327,080 (counter resolution +-1,819 B per edge) |
-| hbm >= unique | `prefix.rope_241x320_pCwIsOsSw (plan-constrained sweep) default` | pass | west 180,527 vs unique 164,864 (x 1.095, tol 1,819); south 327,080 vs unique 327,680 (x 0.998, tol 1,819) |
 | hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (upstream rule) default` | pass | kernel bytes west 180,527, south 327,080 (counter resolution +-1,819 B per edge) |
-| hbm >= unique | `prefix.rope_241x320_pCwIsOsSw (upstream rule) default` | pass | west 180,527 vs unique 164,864 (x 1.095, tol 1,819); south 327,080 vs unique 327,680 (x 0.998, tol 1,819) |
 | hbm >= 0 | `prefix.rope_241x960 (plan-constrained sweep) default` | pass | kernel bytes west 1,000,637, south 493,843 (counter resolution +-2,418 B per edge) |
-| hbm >= unique | `prefix.rope_241x960 (plan-constrained sweep) default` | pass | west 1,000,637 vs unique 984,064 (x 1.017, tol 4,920); south 493,843 vs unique 491,520 (x 1.005, tol 2,458) |
 | hbm >= 0 | `prefix.rope_241x960 (upstream rule) default` | pass | kernel bytes west 1,000,637, south 493,843 (counter resolution +-2,418 B per edge) |
-| hbm >= unique | `prefix.rope_241x960 (upstream rule) default` | pass | west 1,000,637 vs unique 984,064 (x 1.017, tol 4,920); south 493,843 vs unique 491,520 (x 1.005, tol 2,458) |
 | hbm >= 0 | `prefix.silu_gate_241x2560 (plan-constrained sweep) default` | pass | kernel bytes west 3,697,942, south 3,378 (counter resolution +-3,910 B per edge) |
-| hbm >= unique | `prefix.silu_gate_241x2560 (plan-constrained sweep) default` | pass | west 3,697,942 vs unique 3,701,760 (x 0.999, tol 18,509); south 3,378 vs unique 0 |
 | hbm >= 0 | `prefix.silu_gate_241x2560 (upstream rule) default` | pass | kernel bytes west 3,697,942, south 3,378 (counter resolution +-3,910 B per edge) |
-| hbm >= unique | `prefix.silu_gate_241x2560 (upstream rule) default` | pass | west 3,697,942 vs unique 3,701,760 (x 0.999, tol 18,509); south 3,378 vs unique 0 |
 | hbm >= 0 | `vision.addi_1024x768 (plan-constrained sweep) default` | pass | kernel bytes west 3,144,662, south 1,572,011 (counter resolution +-4,074 B per edge) |
-| hbm >= unique | `vision.addi_1024x768 (plan-constrained sweep) default` | pass | west 3,144,662 vs unique 3,145,728 (x 1.000, tol 15,729); south 1,572,011 vs unique 1,572,864 (x 0.999, tol 7,864) |
 | hbm >= 0 | `vision.addi_1024x768 (upstream rule) default` | pass | kernel bytes west 3,144,662, south 1,572,011 (counter resolution +-4,074 B per edge) |
-| hbm >= unique | `vision.addi_1024x768 (upstream rule) default` | pass | west 3,144,662 vs unique 3,145,728 (x 1.000, tol 15,729); south 1,572,011 vs unique 1,572,864 (x 0.999, tol 7,864) |
 | hbm >= 0 | `vision.addi_1024x768_pBwIsOs (plan-constrained sweep) default` | pass | kernel bytes west 1,575,205, south 3,146,619 (counter resolution +-4,071 B per edge) |
-| hbm >= unique | `vision.addi_1024x768_pBwIsOs (plan-constrained sweep) default` | pass | west 1,575,205 vs unique 1,572,864 (x 1.001, tol 7,864); south 3,146,619 vs unique 3,145,728 (x 1.000, tol 15,729) |
 | hbm >= 0 | `vision.addi_1024x768_pBwIsOs (upstream rule) default` | pass | kernel bytes west 1,575,205, south 3,146,619 (counter resolution +-4,071 B per edge) |
-| hbm >= unique | `vision.addi_1024x768_pBwIsOs (upstream rule) default` | pass | west 1,575,205 vs unique 1,572,864 (x 1.001, tol 7,864); south 3,146,619 vs unique 3,145,728 (x 1.000, tol 15,729) |
 | hbm >= 0 | `vision.addi_1024x768_pIsOs (plan-constrained sweep) default` | pass | kernel bytes west 199, south 4,719,289 (counter resolution +-4,075 B per edge) |
-| hbm >= unique | `vision.addi_1024x768_pIsOs (plan-constrained sweep) default` | pass | west 199 vs unique 0; south 4,719,289 vs unique 4,718,592 (x 1.000, tol 23,593) |
 | hbm >= 0 | `vision.addi_1024x768_pIsOs (upstream rule) default` | pass | kernel bytes west 199, south 4,719,289 (counter resolution +-4,075 B per edge) |
-| hbm >= unique | `vision.addi_1024x768_pIsOs (upstream rule) default` | pass | west 199 vs unique 0; south 4,719,289 vs unique 4,718,592 (x 1.000, tol 23,593) |
 | hbm >= 0 | `vision.addi_3072x768 (plan-constrained sweep) default` | pass | kernel bytes west 9,436,597, south 4,710,796 (counter resolution +-9,159 B per edge) |
-| hbm >= unique | `vision.addi_3072x768 (plan-constrained sweep) default` | pass | west 9,436,597 vs unique 9,437,184 (x 1.000, tol 47,186); south 4,710,796 vs unique 4,718,592 (x 0.998, tol 23,593) |
 | hbm >= 0 | `vision.addi_3072x768 (upstream rule) default` | pass | kernel bytes west 9,436,597, south 4,710,796 (counter resolution +-9,159 B per edge) |
-| hbm >= unique | `vision.addi_3072x768 (upstream rule) default` | pass | west 9,436,597 vs unique 9,437,184 (x 1.000, tol 47,186); south 4,710,796 vs unique 4,718,592 (x 0.998, tol 23,593) |
 | hbm >= 0 | `vision.addi_3072x768_pBwIsOs (plan-constrained sweep) default` | pass | kernel bytes west 4,726,483, south 9,437,881 (counter resolution +-9,166 B per edge) |
-| hbm >= unique | `vision.addi_3072x768_pBwIsOs (plan-constrained sweep) default` | pass | west 4,726,483 vs unique 4,718,592 (x 1.002, tol 23,593); south 9,437,881 vs unique 9,437,184 (x 1.000, tol 47,186) |
 | hbm >= 0 | `vision.addi_3072x768_pBwIsOs (upstream rule) default` | pass | kernel bytes west 4,726,483, south 9,437,881 (counter resolution +-9,166 B per edge) |
-| hbm >= unique | `vision.addi_3072x768_pBwIsOs (upstream rule) default` | pass | west 4,726,483 vs unique 4,718,592 (x 1.002, tol 23,593); south 9,437,881 vs unique 9,437,184 (x 1.000, tol 47,186) |
 | hbm >= 0 | `vision.addi_3072x768_pIsOs (plan-constrained sweep) default` | pass | kernel bytes west 360, south 14,157,035 (counter resolution +-9,180 B per edge) |
-| hbm >= unique | `vision.addi_3072x768_pIsOs (plan-constrained sweep) default` | pass | west 360 vs unique 0; south 14,157,035 vs unique 14,155,776 (x 1.000, tol 70,779) |
 | hbm >= 0 | `vision.addi_3072x768_pIsOs (upstream rule) default` | pass | kernel bytes west 360, south 14,157,035 (counter resolution +-9,180 B per edge) |
-| hbm >= unique | `vision.addi_3072x768_pIsOs (upstream rule) default` | pass | west 360 vs unique 0; south 14,157,035 vs unique 14,155,776 (x 1.000, tol 70,779) |
 | hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (plan-constrained sweep) pipeline` | pass | kernel bytes west 888, south 4,721,701 (counter resolution +-4,419 B per edge) |
-| hbm >= unique | `vision.eltwise_add_1024x768_pIsOs (plan-constrained sweep) pipeline` | pass | west 888 vs unique 0; south 4,721,701 vs unique 4,718,592 (x 1.001, tol 23,593) |
 | hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (upstream rule) default` | pass | kernel bytes west -2,629, south 4,722,671 (counter resolution +-4,427 B per edge) |
-| hbm >= unique | `vision.eltwise_add_1024x768_pIsOs (upstream rule) default` | pass | west -2,629 vs unique 0; south 4,722,671 vs unique 4,718,592 (x 1.001, tol 23,593) |
 | hbm >= 0 | `vision.eltwise_add_3072x768_pIsOs (plan-constrained sweep) pipeline` | pass | kernel bytes west 1,879, south 14,152,113 (counter resolution +-10,238 B per edge) |
-| hbm >= unique | `vision.eltwise_add_3072x768_pIsOs (plan-constrained sweep) pipeline` | pass | west 1,879 vs unique 0; south 14,152,113 vs unique 14,155,776 (x 1.000, tol 70,779) |
 | hbm >= 0 | `vision.eltwise_add_3072x768_pIsOs (upstream rule) default` | pass | kernel bytes west 7,117, south 14,160,156 (counter resolution +-10,266 B per edge) |
-| hbm >= unique | `vision.eltwise_add_3072x768_pIsOs (upstream rule) default` | pass | west 7,117 vs unique 0; south 14,160,156 vs unique 14,155,776 (x 1.000, tol 70,779) |
 | hbm >= 0 | `vision.eltwise_bias_1024x3072 (plan-constrained sweep) pipeline` | pass | kernel bytes west 12,590,321, south 385,020 (counter resolution +-12,770 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_1024x3072 (plan-constrained sweep) pipeline` | pass | west 12,590,321 vs unique 12,582,912 (x 1.001, tol 62,915); south 385,020 vs unique 6,144 (x 62.666, tol 12,770) |
 | hbm >= 0 | `vision.eltwise_bias_1024x3072 (upstream rule) default` | pass | kernel bytes west 12,586,022, south 399,883 (counter resolution +-12,810 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_1024x3072 (upstream rule) default` | pass | west 12,586,022 vs unique 12,582,912 (x 1.000, tol 62,915); south 399,883 vs unique 6,144 (x 65.085, tol 12,810) |
 | hbm >= 0 | `vision.eltwise_bias_1024x768 (plan-constrained sweep) pipeline` | pass | kernel bytes west 3,149,547, south 100,732 (counter resolution +-4,342 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_1024x768 (plan-constrained sweep) pipeline` | pass | west 3,149,547 vs unique 3,145,728 (x 1.001, tol 15,729); south 100,732 vs unique 1,536 (x 65.581, tol 4,342) |
 | hbm >= 0 | `vision.eltwise_bias_1024x768 (upstream rule) default` | pass | kernel bytes west 3,149,822, south 95,740 (counter resolution +-4,347 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_1024x768 (upstream rule) default` | pass | west 3,149,822 vs unique 3,145,728 (x 1.001, tol 15,729); south 95,740 vs unique 1,536 (x 62.331, tol 4,347) |
 | hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (plan-constrained sweep) pipeline` | pass | kernel bytes west 1,572,008, south 1,668,299 (counter resolution +-4,338 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_1024x768_pOs (plan-constrained sweep) pipeline` | pass | west 1,572,008 vs unique 1,572,864 (x 0.999, tol 7,864); south 1,668,299 vs unique 1,574,400 (x 1.060, tol 7,872) |
 | hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (upstream rule) default` | pass | kernel bytes west 1,576,742, south 1,671,923 (counter resolution +-4,342 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_1024x768_pOs (upstream rule) default` | pass | west 1,576,742 vs unique 1,572,864 (x 1.002, tol 7,864); south 1,671,923 vs unique 1,574,400 (x 1.062, tol 7,872) |
 | hbm >= 0 | `vision.eltwise_bias_3072x3072 (plan-constrained sweep) pipeline` | pass | kernel bytes west 37,768,956, south 411,117 (counter resolution +-35,274 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_3072x3072 (plan-constrained sweep) pipeline` | pass | west 37,768,956 vs unique 37,748,736 (x 1.001, tol 188,744); south 411,117 vs unique 6,144 (x 66.914, tol 35,274) |
 | hbm >= 0 | `vision.eltwise_bias_3072x3072 (upstream rule) default` | pass | kernel bytes west 37,719,110, south 377,452 (counter resolution +-35,308 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_3072x3072 (upstream rule) default` | pass | west 37,719,110 vs unique 37,748,736 (x 0.999, tol 188,744); south 377,452 vs unique 6,144 (x 61.434, tol 35,308) |
 | hbm >= 0 | `vision.eltwise_bias_3072x768 (plan-constrained sweep) pipeline` | pass | kernel bytes west 9,438,975, south 95,322 (counter resolution +-10,015 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_3072x768 (plan-constrained sweep) pipeline` | pass | west 9,438,975 vs unique 9,437,184 (x 1.000, tol 47,186); south 95,322 vs unique 1,536 (x 62.059, tol 10,015) |
 | hbm >= 0 | `vision.eltwise_bias_3072x768 (upstream rule) default` | pass | kernel bytes west 9,429,681, south 101,577 (counter resolution +-10,011 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_3072x768 (upstream rule) default` | pass | west 9,429,681 vs unique 9,437,184 (x 0.999, tol 47,186); south 101,577 vs unique 1,536 (x 66.131, tol 10,011) |
 | hbm >= 0 | `vision.eltwise_bias_3072x768_pOs (plan-constrained sweep) pipeline` | pass | kernel bytes west 4,710,879, south 4,815,865 (counter resolution +-9,961 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_3072x768_pOs (plan-constrained sweep) pipeline` | pass | west 4,710,879 vs unique 4,718,592 (x 0.998, tol 23,593); south 4,815,865 vs unique 4,720,128 (x 1.020, tol 23,601) |
 | hbm >= 0 | `vision.eltwise_bias_3072x768_pOs (upstream rule) default` | pass | kernel bytes west 4,727,491, south 4,823,536 (counter resolution +-9,981 B per edge) |
-| hbm >= unique | `vision.eltwise_bias_3072x768_pOs (upstream rule) default` | pass | west 4,727,491 vs unique 4,718,592 (x 1.002, tol 23,593); south 4,823,536 vs unique 4,720,128 (x 1.022, tol 23,601) |
 | hbm >= 0 | `vision.flatattention_12x1024x1024x64 (plan-constrained sweep) attn_s8x4_b1024x1024_async` | pass | kernel bytes west 3,147,648, south 3,145,252 (counter resolution +-6,949 B per edge) |
-| hbm >= unique | `vision.flatattention_12x1024x1024x64 (plan-constrained sweep) attn_s8x4_b1024x1024_async` | pass | west 3,147,648 vs unique 3,145,728 (x 1.001, tol 15,729); south 3,145,252 vs unique 3,145,728 (x 1.000, tol 15,729) |
 | hbm >= 0 | `vision.flatattention_12x1024x1024x64 (upstream rule) attn_auto` | pass | kernel bytes west 3,142,852, south 3,142,277 (counter resolution +-7,279 B per edge) |
-| hbm >= unique | `vision.flatattention_12x1024x1024x64 (upstream rule) attn_auto` | pass | west 3,142,852 vs unique 3,145,728 (x 0.999, tol 15,729); south 3,142,277 vs unique 3,145,728 (x 0.999, tol 15,729) |
 | hbm >= 0 | `vision.flatattention_36x1024x1024x64 (plan-constrained sweep) attn_s8x4_b1024x1024_async` | pass | kernel bytes west 9,449,379, south 9,437,871 (counter resolution +-17,434 B per edge) |
-| hbm >= unique | `vision.flatattention_36x1024x1024x64 (plan-constrained sweep) attn_s8x4_b1024x1024_async` | pass | west 9,449,379 vs unique 9,437,184 (x 1.001, tol 47,186); south 9,437,871 vs unique 9,437,184 (x 1.000, tol 47,186) |
 | hbm >= 0 | `vision.flatattention_36x1024x1024x64 (upstream rule) attn_s8x8_b1024x1024` | pass | kernel bytes west 9,432,950, south 9,447,009 (counter resolution +-18,632 B per edge) |
-| hbm >= unique | `vision.flatattention_36x1024x1024x64 (upstream rule) attn_s8x8_b1024x1024` | pass | west 9,432,950 vs unique 9,437,184 (x 1.000, tol 47,186); south 9,447,009 vs unique 9,437,184 (x 1.001, tol 47,186) |
 | hbm >= 0 | `vision.gelu_1024x3072 (plan-constrained sweep) default` | pass | kernel bytes west 12,571,503, south 12,730 (counter resolution +-14,411 B per edge) |
-| hbm >= unique | `vision.gelu_1024x3072 (plan-constrained sweep) default` | pass | west 12,571,503 vs unique 12,582,912 (x 0.999, tol 62,915); south 12,730 vs unique 0 |
 | hbm >= 0 | `vision.gelu_1024x3072 (upstream rule) default` | pass | kernel bytes west 12,571,503, south 12,730 (counter resolution +-14,411 B per edge) |
-| hbm >= unique | `vision.gelu_1024x3072 (upstream rule) default` | pass | west 12,571,503 vs unique 12,582,912 (x 0.999, tol 62,915); south 12,730 vs unique 0 |
 | hbm >= 0 | `vision.gelu_3072x3072 (plan-constrained sweep) default` | pass | kernel bytes west 37,742,333, south -2,561 (counter resolution +-40,156 B per edge) |
-| hbm >= unique | `vision.gelu_3072x3072 (plan-constrained sweep) default` | pass | west 37,742,333 vs unique 37,748,736 (x 1.000, tol 188,744); south -2,561 vs unique 0 |
 | hbm >= 0 | `vision.gelu_3072x3072 (upstream rule) default` | pass | kernel bytes west 37,742,333, south -2,561 (counter resolution +-40,156 B per edge) |
-| hbm >= unique | `vision.gelu_3072x3072 (upstream rule) default` | pass | west 37,742,333 vs unique 37,748,736 (x 1.000, tol 188,744); south -2,561 vs unique 0 |
 | hbm >= 0 | `vision.gemm_1024x3072x768 (plan-constrained sweep) Nosplit_x8y8g1_t128x192x192` | pass | kernel bytes west 9,427,933, south 4,730,645 (counter resolution +-12,930 B per edge) |
-| hbm >= unique | `vision.gemm_1024x3072x768 (plan-constrained sweep) Nosplit_x8y8g1_t128x192x192` | pass | west 9,427,933 vs unique 7,864,320 (x 1.199, tol 39,322); south 4,730,645 vs unique 4,718,592 (x 1.003, tol 23,593) |
 | hbm >= 0 | `vision.gemm_1024x3072x768 (upstream rule) Nosplit_x8y8g1_t128x96x128` | pass | kernel bytes west 12,580,160, south 4,713,257 (counter resolution +-13,042 B per edge) |
-| hbm >= unique | `vision.gemm_1024x3072x768 (upstream rule) Nosplit_x8y8g1_t128x96x128` | pass | west 12,580,160 vs unique 7,864,320 (x 1.600, tol 39,322); south 4,713,257 vs unique 4,718,592 (x 0.999, tol 23,593) |
 | hbm >= 0 | `vision.gemm_1024x768x3072 (plan-constrained sweep) Nosplit_x8y8g1_t128x96x256` | pass | kernel bytes west 7,862,644, south 4,713,743 (counter resolution +-4,991 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x3072 (plan-constrained sweep) Nosplit_x8y8g1_t128x96x256` | pass | west 7,862,644 vs unique 7,864,320 (x 1.000, tol 39,322); south 4,713,743 vs unique 4,718,592 (x 0.999, tol 23,593) |
 | hbm >= 0 | `vision.gemm_1024x768x3072 (upstream rule) Nosplit_x8y8g1_t128x96x128` | pass | kernel bytes west 7,861,114, south 4,717,169 (counter resolution +-4,997 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x3072 (upstream rule) Nosplit_x8y8g1_t128x96x128` | pass | west 7,861,114 vs unique 7,864,320 (x 1.000, tol 39,322); south 4,717,169 vs unique 4,718,592 (x 1.000, tol 23,593) |
 | hbm >= 0 | `vision.gemm_1024x768x768 (plan-constrained sweep) Nosplit_x8y8g1_t128x96x128` | pass | kernel bytes west 3,150,183, south 1,182,767 (counter resolution +-4,471 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x768 (plan-constrained sweep) Nosplit_x8y8g1_t128x96x128` | pass | west 3,150,183 vs unique 3,145,728 (x 1.001, tol 15,729); south 1,182,767 vs unique 1,179,648 (x 1.003, tol 5,898) |
 | hbm >= 0 | `vision.gemm_1024x768x768 (upstream rule) Nosplit_x8y8g1_t128x96x128` | pass | kernel bytes west 3,150,183, south 1,182,767 (counter resolution +-4,471 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x768 (upstream rule) Nosplit_x8y8g1_t128x96x128` | pass | west 3,150,183 vs unique 3,145,728 (x 1.001, tol 15,729); south 1,182,767 vs unique 1,179,648 (x 1.003, tol 5,898) |
 | hbm >= 0 | `vision.gemm_1024x768x768_xfrom (plan-constrained sweep) Nosplit_x8y8g1_t128x96x64` | pass | kernel bytes west 3,150,436, south 1,178,056 (counter resolution +-4,888 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x768_xfrom (plan-constrained sweep) Nosplit_x8y8g1_t128x96x64` | pass | west 3,150,436 vs unique 3,145,728 (x 1.001, tol 15,729); south 1,178,056 vs unique 1,179,648 (x 0.999, tol 5,898) |
 | hbm >= 0 | `vision.gemm_1024x768x768_xfrom (upstream rule) Nosplit_x8y8g1_t128x96x64` | pass | kernel bytes west 3,150,436, south 1,178,056 (counter resolution +-4,888 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x768_xfrom (upstream rule) Nosplit_x8y8g1_t128x96x64` | pass | west 3,150,436 vs unique 3,145,728 (x 1.001, tol 15,729); south 1,178,056 vs unique 1,179,648 (x 0.999, tol 5,898) |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto (plan-constrained sweep) Nosplit_x8y8g1_t128x64x256` | pass | kernel bytes west 5,238,692, south 1,573,655 (counter resolution +-5,374 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x768_zto (plan-constrained sweep) Nosplit_x8y8g1_t128x64x256` | pass | west 5,238,692 vs unique 3,670,016 (x 1.427, tol 18,350); south 1,573,655 vs unique 1,572,864 (x 1.001, tol 7,864) |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto (upstream rule) Nosplit_x8y8g1_t128x64x128` | pass | kernel bytes west 5,241,141, south 1,571,705 (counter resolution +-5,396 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x768_zto (upstream rule) Nosplit_x8y8g1_t128x64x128` | pass | west 5,241,141 vs unique 3,670,016 (x 1.428, tol 18,350); south 1,571,705 vs unique 1,572,864 (x 0.999, tol 7,864) |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (plan-constrained sweep) Nosplit_x8y8g1_t128x64x256` | pass | kernel bytes west 3,146,662, south 3,672,266 (counter resolution +-5,363 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x768_zto_pZs (plan-constrained sweep) Nosplit_x8y8g1_t128x64x256` | pass | west 3,146,662 vs unique 1,572,864 (x 2.001, tol 7,864); south 3,672,266 vs unique 3,670,016 (x 1.001, tol 18,350) |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (upstream rule) Nosplit_x8y8g1_t128x64x128` | pass | kernel bytes west 3,150,251, south 3,667,203 (counter resolution +-5,385 B per edge) |
-| hbm >= unique | `vision.gemm_1024x768x768_zto_pZs (upstream rule) Nosplit_x8y8g1_t128x64x128` | pass | west 3,150,251 vs unique 1,572,864 (x 2.003, tol 7,864); south 3,667,203 vs unique 3,670,016 (x 0.999, tol 18,350) |
 | hbm >= 0 | `vision.gemm_3072x3072x768 (plan-constrained sweep) Nosplit_x8y8g1_t192x192x128` | pass | kernel bytes west 28,279,147, south 9,446,336 (counter resolution +-35,267 B per edge) |
-| hbm >= unique | `vision.gemm_3072x3072x768 (plan-constrained sweep) Nosplit_x8y8g1_t192x192x128` | pass | west 28,279,147 vs unique 23,592,960 (x 1.199, tol 117,965); south 9,446,336 vs unique 4,718,592 (x 2.002, tol 35,267) |
 | hbm >= 0 | `vision.gemm_3072x3072x768 (upstream rule) Nosplit_x8y8g1_t96x96x128` | pass | kernel bytes west 37,769,686, south 18,877,712 (counter resolution +-35,916 B per edge) |
-| hbm >= unique | `vision.gemm_3072x3072x768 (upstream rule) Nosplit_x8y8g1_t96x96x128` | pass | west 37,769,686 vs unique 23,592,960 (x 1.601, tol 117,965); south 18,877,712 vs unique 4,718,592 (x 4.001, tol 35,916) |
 | hbm >= 0 | `vision.gemm_3072x768x3072 (plan-constrained sweep) Nosplit_x8y8g1_t192x96x192` | pass | kernel bytes west 23,588,590, south 9,445,613 (counter resolution +-11,457 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x3072 (plan-constrained sweep) Nosplit_x8y8g1_t192x96x192` | pass | west 23,588,590 vs unique 23,592,960 (x 1.000, tol 117,965); south 9,445,613 vs unique 4,718,592 (x 2.002, tol 23,593) |
 | hbm >= 0 | `vision.gemm_3072x768x3072 (upstream rule) Nosplit_x8y8g1_t96x96x128` | pass | kernel bytes west 23,599,101, south 18,878,276 (counter resolution +-11,681 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x3072 (upstream rule) Nosplit_x8y8g1_t96x96x128` | pass | west 23,599,101 vs unique 23,592,960 (x 1.000, tol 117,965); south 18,878,276 vs unique 4,718,592 (x 4.001, tol 23,593) |
 | hbm >= 0 | `vision.gemm_3072x768x768 (plan-constrained sweep) Nosplit_x8y8g1_t192x96x192` | pass | kernel bytes west 9,440,894, south 2,363,374 (counter resolution +-10,189 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x768 (plan-constrained sweep) Nosplit_x8y8g1_t192x96x192` | pass | west 9,440,894 vs unique 9,437,184 (x 1.000, tol 47,186); south 2,363,374 vs unique 1,179,648 (x 2.003, tol 10,189) |
 | hbm >= 0 | `vision.gemm_3072x768x768 (upstream rule) Nosplit_x8y8g1_t96x96x128` | pass | kernel bytes west 9,439,240, south 4,715,818 (counter resolution +-10,277 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x768 (upstream rule) Nosplit_x8y8g1_t96x96x128` | pass | west 9,439,240 vs unique 9,437,184 (x 1.000, tol 47,186); south 4,715,818 vs unique 1,179,648 (x 3.998, tol 10,277) |
 | hbm >= 0 | `vision.gemm_3072x768x768_xfrom (plan-constrained sweep) Nosplit_x8y8g1_t192x96x64` | pass | kernel bytes west 9,438,867, south 2,348,768 (counter resolution +-11,454 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x768_xfrom (plan-constrained sweep) Nosplit_x8y8g1_t192x96x64` | pass | west 9,438,867 vs unique 9,437,184 (x 1.000, tol 47,186); south 2,348,768 vs unique 1,179,648 (x 1.991, tol 11,454) |
 | hbm >= 0 | `vision.gemm_3072x768x768_xfrom (upstream rule) Nosplit_x8y8g1_t96x96x64` | pass | kernel bytes west 9,431,893, south 4,707,051 (counter resolution +-11,574 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x768_xfrom (upstream rule) Nosplit_x8y8g1_t96x96x64` | pass | west 9,431,893 vs unique 9,437,184 (x 0.999, tol 47,186); south 4,707,051 vs unique 1,179,648 (x 3.990, tol 11,574) |
 | hbm >= 0 | `vision.gemm_3072x768x768_zto (plan-constrained sweep) Nosplit_x8y8g1_t192x64x256` | pass | kernel bytes west 15,717,438, south 3,138,635 (counter resolution +-12,868 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x768_zto (plan-constrained sweep) Nosplit_x8y8g1_t192x64x256` | pass | west 15,717,438 vs unique 11,010,048 (x 1.428, tol 55,050); south 3,138,635 vs unique 1,572,864 (x 1.995, tol 12,868) |
 | hbm >= 0 | `vision.gemm_3072x768x768_zto (upstream rule) Nosplit_x8y8g1_t96x64x128` | pass | kernel bytes west 15,724,216, south 6,282,486 (counter resolution +-13,085 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x768_zto (upstream rule) Nosplit_x8y8g1_t96x64x128` | pass | west 15,724,216 vs unique 11,010,048 (x 1.428, tol 55,050); south 6,282,486 vs unique 1,572,864 (x 3.994, tol 13,085) |
 | hbm >= 0 | `vision.gemm_3072x768x768_zto_pZs (plan-constrained sweep) Nosplit_x8y8g1_t192x64x256` | pass | kernel bytes west 9,437,070, south 9,426,518 (counter resolution +-12,830 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x768_zto_pZs (plan-constrained sweep) Nosplit_x8y8g1_t192x64x256` | pass | west 9,437,070 vs unique 4,718,592 (x 2.000, tol 23,593); south 9,426,518 vs unique 7,864,320 (x 1.199, tol 39,322) |
 | hbm >= 0 | `vision.gemm_3072x768x768_zto_pZs (upstream rule) Nosplit_x8y8g1_t96x64x128` | pass | kernel bytes west 9,443,538, south 12,589,266 (counter resolution +-13,021 B per edge) |
-| hbm >= unique | `vision.gemm_3072x768x768_zto_pZs (upstream rule) Nosplit_x8y8g1_t96x64x128` | pass | west 9,443,538 vs unique 4,718,592 (x 2.001, tol 23,593); south 12,589,266 vs unique 7,864,320 (x 1.601, tol 39,322) |
 | hbm >= 0 | `vision.layernorm_1024x768 (plan-constrained sweep) default` | pass | kernel bytes west 1,572,577, south 1,767,087 (counter resolution +-4,329 B per edge) |
-| hbm >= unique | `vision.layernorm_1024x768 (plan-constrained sweep) default` | pass | west 1,572,577 vs unique 1,572,864 (x 1.000, tol 7,864); south 1,767,087 vs unique 1,575,936 (x 1.121, tol 7,880) |
 | hbm >= 0 | `vision.layernorm_1024x768 (upstream rule) default` | pass | kernel bytes west 1,572,577, south 1,767,087 (counter resolution +-4,329 B per edge) |
-| hbm >= unique | `vision.layernorm_1024x768 (upstream rule) default` | pass | west 1,572,577 vs unique 1,572,864 (x 1.000, tol 7,864); south 1,767,087 vs unique 1,575,936 (x 1.121, tol 7,880) |
 | hbm >= 0 | `vision.layernorm_3072x768 (plan-constrained sweep) default` | pass | kernel bytes west 4,721,657, south 4,917,910 (counter resolution +-9,915 B per edge) |
-| hbm >= unique | `vision.layernorm_3072x768 (plan-constrained sweep) default` | pass | west 4,721,657 vs unique 4,718,592 (x 1.001, tol 23,593); south 4,917,910 vs unique 4,721,664 (x 1.042, tol 23,608) |
 | hbm >= 0 | `vision.layernorm_3072x768 (upstream rule) default` | pass | kernel bytes west 4,721,657, south 4,917,910 (counter resolution +-9,915 B per edge) |
-| hbm >= unique | `vision.layernorm_3072x768 (upstream rule) default` | pass | west 4,721,657 vs unique 4,718,592 (x 1.001, tol 23,593); south 4,917,910 vs unique 4,721,664 (x 1.042, tol 23,608) |
 | sum | `W1 expert per step` | pass | once-per-call operators ['cross_k_proj', 'cross_v_proj']; 10 x per step + once per call = 15.161 ms; expert stage 15.161 ms |
 | sum | `W1-b expert per step` | pass | once-per-call operators ['cross_k_proj', 'cross_v_proj']; 10 x per step + once per call = 15.161 ms; expert stage 15.161 ms |
 | sum | `plan bundle W1:upstream` | pass | sum of count x time over the bundle's operators 39.156 ms; page total 39.16 ms |
@@ -1220,6 +1050,4 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 * **reproducible**: a run both drivers made (upstream's run variant and setting, in `plan_runs_h1.csv` and `plan_sweep_h1.csv`) has the same status and the same time: a check on the simulator and the drivers, not a comparison of plans; it catches drift between the two drivers (flags, placement overrides). Plans are independent and may be better or worse than one another, so no check compares their times.
 * **placement**: for every traced setting, the clusters the kernel's group placement makes active (`placement()`, from `flex_group_barrier.h:43` and `SummaGEMM.h:131-138`) are exactly the clusters with RedMulE activity in the kernel window of the trace (`results/trace_summary_h1.json`). Coverage: the traces are of square groups (1x1, 2x2) and attention only. The selected non-square and splitK expert mappings and the scale-8 picks have no trace, so their mesh diagrams rest on the kernel source alone.
 * **sum**: count x kernel time over all operators gives the composed time of the operator-graph page; the expert's per-step and once-per-call rows add up to the expert stage.
-* **bwu**: per matrix kernel, x roofline x max(MFU, BWU_unique) = 1: the roofline columns and the utilizations use the same peaks and the same op-model bytes.
 * **hbm >= 0**: every pick (each plan's selected run, both pages) has measured kernel bytes (`results/hbm_bytes_h1.csv`, status ok, channels adding up to `arch.h1.hbm_channels`), none below zero on any edge beyond the counter resolution (DRAMSys prints AVG BW to 0.01 Gb/s: +-0.005 Gb/s x the simulated time per controller).
-* **hbm >= unique**: on every edge of every pick, kernel bytes >= the edge's unique bytes (arrays of the run on that edge, padded, golden excluded) minus the larger of 0.5 % and the counter resolution. 5 pick(s) are below the 0.5 % margin alone (edges with 77 to 246 kB unique), within the resolution.

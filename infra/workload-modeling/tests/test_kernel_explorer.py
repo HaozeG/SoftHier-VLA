@@ -27,25 +27,47 @@ def test_all_baseline_checks_pass():
     assert not bad, bad
     kinds = {c["kind"] for c in ex.checks}
     # every page is under the deployment plan: no sweep-preset kernels, so no constants / placement checks
-    assert {"pick", "sum", "bwu", "hbm >= 0", "hbm >= unique"} <= kinds <= {
-        "pick", "sum", "own runs", "reproducible", "placement", "bwu", "hbm >= 0", "hbm >= unique"}
+    assert {"pick", "sum", "hbm >= 0"} <= kinds <= {"pick", "sum", "own runs", "reproducible", "placement", "hbm >= 0"}
     assert all(k["plan"] for k in ex.kernels.values())
 
 
 def test_bandwidth_metrics_follow_definitions():
-    # BWU_unique is the bandwidth twin of MFU (x roofline = 1 / max(MFU, BWU_unique)); measured bytes per edge come
-    # from results/hbm_bytes_h1.csv for the selected run; per-edge peaks add up to the HBM peak
+    # measured bytes per edge come from results/hbm_bytes_h1.csv for the selected run; per-edge peaks add up to the
+    # HBM peak; BWU_traffic = measured bytes / (time x peak); no metric on unique bytes is left (D8)
     ex = kx.Explorer()
     for k in ex.kernels.values():
         h = k["hbm"]
         assert h is not None and h["run_dir"] == k["selected"]["run_dir"].strip(), k["name"]
         assert abs(sum(e["peak"] for e in h["edges"].values()) - ex.bw) < 1
         t = k["time_ns"] * 1e-9
-        assert abs(k["bwu_unique"] - k["bytes_call"] / (t * ex.bw)) < 1e-12
         assert abs(h["traffic"] - sum(e["traffic"] for e in h["edges"].values())) <= 1
-        assert abs(h["floor_ns"] - max(e["unique"] / e["peak"] for e in h["edges"].values()) * 1e9) < 1e-6
-        if k["kind"] != "row":
-            assert abs(k["time_ns"] / k["roof_ns"] * max(k["mfu"], k["bwu_unique"]) - 1) < 1e-9
+        assert abs(h["bwu_traffic"] - h["traffic"] / (t * ex.bw)) < 1e-12
+        for e in h["edges"].values():
+            assert abs(e["bwu_traffic"] - e["traffic"] / (t * e["peak"])) < 1e-12
+        assert not {"bwu_unique", "roof_ns", "bound", "hbm_eff_bw"} & set(k)
+        assert not {"unique_run", "reread", "floor_ns"} & set(h)
+
+
+def test_op_properties_follow_the_op_model():
+    # AI = FLOP / (activation + weight bytes), each tensor once at 2 B; attention: Q, K, V, O and no weights
+    ex = kx.Explorer()
+    seen = set()
+    for k in ex.kernels.values():
+        assert k["act_call"] > 0, k["name"]
+        assert abs(k["ai"] - k["flop_call"] / (k["act_call"] + k["weights_call"])) < 1e-9
+        seen.add(k["kind"])
+        if k["kind"] == "attn":
+            assert k["weights_call"] == 0
+            h, sq, skv, d = k["shape"]
+            hkv = ex.dims.t_kv_heads if h == ex.dims.t_heads else h
+            assert k["act_call"] == 2 * 2 * (h * sq * d + hkv * skv * d), k["name"]
+        if k["kind"] == "gemm":
+            M, N, K = k["shape"]
+            assert k["act_call"] == 2 * (M * K + M * N) and k["weights_call"] == 2 * K * N, k["name"]
+    assert seen == {"gemm", "attn", "row"}
+    for rows in ex.stage_tables.values():
+        for r in rows:
+            assert r["act_mb"] > 0 and r["ai"] > 0
 
 
 def test_redmule_constants_match_h1_arch_file():
@@ -141,7 +163,7 @@ def test_glossary_covers_every_name_on_the_page():
         for suf in re.findall(r"_p(?:[A-Z][ws])+$", n.rsplit(".", 1)[-1]):
             assert f"`{suf}`" in text, suf
     for token in ("_zto", "_xfrom", "addi", "head-major", "TALL", "W1-b", "h1_plan", "h1_psweep", "x<X>y<Y>g<G>",
-                  "attn_s<sx>x<sy>", "roofline", "f_pad"):
+                  "attn_s<sx>x<sy>", "arithmetic intensity", "activation size", "weight size", "f_pad"):
         assert token in text, token
     assert any(re.search(r"_x\d+y\d+g\d+_t", n) for n in names)
 

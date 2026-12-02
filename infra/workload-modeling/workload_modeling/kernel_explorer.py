@@ -66,7 +66,6 @@ PLAN_KDIR = {"gemm": "SummaGEMM", "attn": "FlatAttention", "elt": "Eltwise", "ac
 FALLBACK_FIX = "upstream opt() setting(s)"        # plan_runs.fallback(): fastest passing earlier setting
 # HBM edges with columns in results/hbm_bytes_h1.csv (infra/kernel-runs/hbm_bytes.py; H1 has channels on these two)
 HBM_EDGES = ("west", "south")
-HBM_UNIQUE_TOL = 0.005      # kernel bytes per edge >= unique bytes x (1 - this), or minus the counter resolution
 
 
 def _rows(path: Path) -> list[dict]:
@@ -319,8 +318,13 @@ class Explorer:
             key = m.hand_kernel_key(r, ks.group)
             ns = m.hand_kernel_ns(self.c, wid, r, ks.group)
             flop = r.flop + sum(x.flop for x in inc.get((r.stage, r.op), []))
+            # op properties (D8): each tensor of the algorithm once, 2 B per element (smolvla_ops). Attention: the
+            # QK^T row counts Q and K, the P.V row it includes counts V and O; the score matrix (softmax rows) and
+            # the on-chip K transpose are not tensors of the fused call.
+            act = r.memory_traffic_bytes - r.weights_read_bytes + sum(
+                x.memory_traffic_bytes - x.weights_read_bytes for x in inc.get((r.stage, r.op), []) if x.cls == "attn")
             op = dict(stage=r.stage, op=r.op, cls=r.cls, layers=r.layers, shape=list(r.shape), count=r.count,
-                      flop=flop, traffic=r.memory_traffic_bytes, weights=r.weights_read_bytes,
+                      flop=flop, traffic=r.memory_traffic_bytes, weights=r.weights_read_bytes, act=act,
                       kernel_name=r.hand_kernel, kernel=None, ns=ns,
                       included_in=m.INCLUDED_IN.get((r.stage, r.op)), host=r.op in m.HOST_OPS)
             if key and ns is not None:
@@ -331,8 +335,9 @@ class Explorer:
                 k["uses"].append(dict(page=name, stage=r.stage, op=r.op, count=r.count, layers=r.layers,
                                       total_ns=r.count * ns))
                 k["flop_call"] = flop / r.count
-                k["bytes_call"] = r.memory_traffic_bytes / r.count
                 k["weights_call"] = r.weights_read_bytes / r.count
+                k["act_call"] = act / r.count
+                k["ai"] = flop / (act + r.weights_read_bytes)
             ops.append(op)
         p = dict(name=name, desc=desc, ops=ops, group=ks.group, sums=render.kernel_sums(self.c, wid, rows, ks.group))
         # comparison: the same call, same lowering and plan, with the plan-constrained sweep's picks
@@ -418,20 +423,13 @@ class Explorer:
         self._factors(k)
 
     def _factors(self, k: dict) -> None:
-        """MFU, roofline and the f_pad x f_occ x f_rest split of a kernel from its time and selected setting."""
+        """MFU, BWU_traffic and the f_pad x f_occ x f_rest split of a kernel from its time and selected setting."""
         f = k["flop_call"]
         t = k["time_ns"] * 1e-9
         k["mfu"] = f / (t * self.peak)
         k["t_ideal_ns"] = f / self.peak * 1e9
-        k["t_hbm_min_ns"] = k["bytes_call"] / self.bw * 1e9
-        k["hbm_eff_bw"] = k["bytes_call"] / t
-        k["roof_ns"] = max(k["t_ideal_ns"], k["t_hbm_min_ns"])
-        k["bound"] = "compute" if k["t_ideal_ns"] >= k["t_hbm_min_ns"] else "HBM"
-        # bandwidth utilization (diagnostic, never a ranking criterion): op-model unique bytes / (t x peak), and
-        # the selected run's measured bytes per edge (see hbm_metrics)
-        k["bwu_unique"] = k["bytes_call"] / (t * self.bw)
+        # bandwidth utilization (diagnostic, never a ranking criterion): the selected run's measured bytes
         k["hbm"] = self.hbm_metrics(k["selected"].get("run_dir", ""), t)
-        k["t_hbm_edge_ns"] = k["hbm"]["floor_ns"] if k["hbm"] else None
         if k["kind"] != "row":
             s = k["selected"]["setting"]
             # f_pad = shape padding (whole tiles, work_ratio) x RedMulE array padding (whole 32 x 64 output blocks).
@@ -448,11 +446,8 @@ class Explorer:
     def hbm_metrics(self, run_dir: str, t: float) -> dict | None:
         """HBM metrics of one run from results/hbm_bytes_h1.csv; t = kernel time in s. None without an ok row.
 
-        Per edge: unique = the bytes of the arrays the run touches on that edge (preload.h: inputs, weights and the
-        output buffer at the run's padded sizes, golden excluded); traffic = measured kernel bytes; BWU_unique =
-        unique / (t x edge peak); BWU_traffic = traffic / (t x edge peak); re-read = traffic / unique. Edge peak =
-        channels on the edge (the run's hbm_chan_placement) x hbm_bw_per_channel. floor_ns = max over edges of
-        unique / edge peak (the HBM floor of this placement if every byte moved once)."""
+        Per edge: traffic = measured kernel bytes; BWU_traffic = traffic / (t x edge peak). Edge peak = channels on
+        the edge (the run's hbm_chan_placement) x hbm_bw_per_channel."""
         r = self.hbm.get(run_dir.strip())
         if not r or r["status"] != "ok":
             return None
@@ -462,26 +457,15 @@ class Explorer:
             if not ch:
                 continue
             peak = ch * self.bw_chan
-            u, b = int(r[f"unique_{e}"]), int(r[f"kernel_{e}"])
-            edges[e] = dict(chan=ch, peak=peak, unique=u, traffic=b, bwu_unique=u / (t * peak),
-                            bwu_traffic=b / (t * peak), reread=b / u if u else None)
-        tot, ut = int(r["kernel_total"]), int(r["unique_total"])
-        return dict(run_dir=run_dir.strip(), edges=edges, traffic=tot, unique_run=ut, bwu_traffic=tot / (t * self.bw),
-                    reread=tot / ut, floor_ns=max(x["unique"] / x["peak"] for x in edges.values()) * 1e9,
+            b = int(r[f"kernel_{e}"])
+            edges[e] = dict(chan=ch, peak=peak, traffic=b, bwu_traffic=b / (t * peak))
+        tot = int(r["kernel_total"])
+        return dict(run_dir=run_dir.strip(), edges=edges, traffic=tot, bwu_traffic=tot / (t * self.bw),
                     res_edge=int(r["res_edge"]))
 
     def _check_hbm(self) -> None:
-        """Bandwidth checks: the roofline identity per matrix kernel, and per pick (each plan's selected run, both
-        pages) the measured kernel bytes: an ok row, non-negative on every edge, and at least the edge's unique
-        bytes (within HBM_UNIQUE_TOL or the counter resolution, whichever is larger)."""
-        for k in sorted(self.kernels.values(), key=lambda k: k["name"]):
-            if k["kind"] == "row":
-                continue
-            x = k["time_ns"] / k["roof_ns"]
-            v = x * max(k["mfu"], k["bwu_unique"])
-            self._check("bwu", k["name"], abs(v - 1) < 1e-9,
-                        f"x roofline {x:.2f} x max(MFU {100 * k['mfu']:.2f} %, BWU_unique {100 * k['bwu_unique']:.2f} %)"
-                        f" = {v:.6f}")
+        """Bandwidth check per pick (each plan's selected run, both pages): the measured kernel bytes have an ok row
+        and are non-negative on every edge (within the counter resolution)."""
         picks = {}
         for k in self.kernels.values():
             picks.setdefault(k["selected"]["run_dir"].strip(), (k["name"], "upstream rule"))
@@ -489,7 +473,6 @@ class Explorer:
                 if a.get("run_dir"):
                     picks.setdefault(a["run_dir"].strip(), (k["name"], "plan-constrained sweep"))
         nch = int(self.c.value(f"arch.{ARCH}.hbm_channels"))
-        self.hbm_tight = []         # picks that pass only thanks to the counter resolution (below the 0.5 % margin)
         for d, (key, plan) in sorted(picks.items(), key=lambda x: (x[1], x[0])):
             r = self.hbm.get(d)
             what = f"{key} ({plan}) {d.rsplit('/', 1)[-1]}"
@@ -497,20 +480,12 @@ class Explorer:
             if not ok:
                 st = r["status"] if r else "no row in hbm_bytes_h1.csv"
                 self._check("hbm >= 0", what, False, f"{st}")
-                self._check("hbm >= unique", what, False, f"{st}")
                 continue
             res = int(r["res_edge"])
             kb = {e: int(r[f"kernel_{e}"]) for e in HBM_EDGES}
-            ub = {e: int(r[f"unique_{e}"]) for e in HBM_EDGES}
             self._check("hbm >= 0", what, all(kb[e] >= -res for e in HBM_EDGES),
                         "kernel bytes " + ", ".join(f"{e} {kb[e]:,}" for e in HBM_EDGES) +
                         f" (counter resolution +-{res:,} B per edge)")
-            tol = {e: max(HBM_UNIQUE_TOL * ub[e], res) for e in HBM_EDGES}
-            if any(ub[e] and kb[e] < ub[e] * (1 - HBM_UNIQUE_TOL) for e in HBM_EDGES):
-                self.hbm_tight.append(min(ub[e] for e in HBM_EDGES if ub[e] and kb[e] < ub[e] * (1 - HBM_UNIQUE_TOL)))
-            self._check("hbm >= unique", what, all(kb[e] >= ub[e] - tol[e] for e in HBM_EDGES),
-                        "; ".join(f"{e} {kb[e]:,} vs unique {ub[e]:,} (x {kb[e] / ub[e]:.3f}, tol {tol[e]:,.0f})"
-                                  if ub[e] else f"{e} {kb[e]:,} vs unique 0" for e in HBM_EDGES))
 
     def _finish_wrong(self, k: dict) -> None:
         if k["kind"] != "row":
@@ -904,9 +879,10 @@ class Explorer:
 
     # ----------------------------------------------------------------- per-stage table
     def _stage_table(self, page: dict, check: bool = True, kernels: dict | None = None) -> list[dict]:
-        """Per stage: time, share, kernel calls, MFU (the operator-graph definition), weight footprint, weight
-        reads and HBM traffic per call (op model, logical shapes, operators that run as their own kernel); the
-        expert also per denoising step and once per call. Checks that the expert split adds up."""
+        """Per stage: time, share, kernel calls, MFU (the operator-graph definition), weight footprint, and the op
+        properties per call (arithmetic intensity, activation and weight bytes: op model, logical shapes, operators
+        that run as their own kernel); BWU_traffic from the measured bytes; the expert also per denoising step and
+        once per call. Checks that the expert split adds up."""
         S = self.dims.steps
         kernels = kernels or self.kernels
         tot_ns = sum(o["count"] * o["ns"] for o in page["ops"] if o["ns"] is not None)
@@ -925,14 +901,14 @@ class Explorer:
             ops = [o for o in ops if o["kernel"] and o["ns"] is not None]
             t = sum(o["count"] * o["ns"] for o in ops) / div
             flop = sum(o["flop"] for o in ops) / div
-            traffic = sum(o["traffic"] for o in ops) / div
+            act = sum(o["act"] for o in ops) / div
+            w = sum(o["weights"] for o in ops) / div
             bt, be = measured(ops, t, div)
-            return dict(bwu_unique=traffic / (t * 1e-9 * self.bw) if t else 0.0, bwu_traffic=bt, bwu_traffic_edge=be,
+            return dict(bwu_traffic=bt, bwu_traffic_edge=be, ai=flop / (act + w) if act + w else 0.0,
                         label=label, stage=stage, kind=kind, ms=t / 1e6, share=t * div / tot_ns if kind == "stage" else None,
                         calls=sum(o["count"] for o in ops) // div, mfu=flop / (self.peak * t / 1e9) if t else 0.0,
                         footprint_mb=self.footprint.get(stage, 0) / 1e6 if kind == "stage" else None,
-                        weights_mb=sum(o["weights"] for o in ops) / div / 1e6, traffic_mb=traffic / 1e6,
-                        gbps=traffic / t if t else 0.0)
+                        weights_mb=w / 1e6, act_mb=act / 1e6)
         out = []
         for st in m.STAGES:
             ops = [o for o in page["ops"] if o["stage"] == st]
@@ -957,11 +933,11 @@ class Explorer:
 
     # ----------------------------------------------------------------- time budget (estimate)
     def budget(self, page: dict, kernels: dict | None = None) -> list[dict]:
-        """Per stage: ideal compute, padding, idle clusters, HBM floor, rest of the matrix kernels' time, row operators."""
+        """Per stage: ideal compute, padding, idle clusters, rest of the matrix kernels' time, row operators."""
         kernels = kernels or self.kernels
         out = []
         for st in m.STAGES:
-            b = dict(stage=st, ideal=0.0, padding=0.0, idle=0.0, hbm=0.0, rest=0.0, row=0.0)
+            b = dict(stage=st, ideal=0.0, padding=0.0, idle=0.0, rest=0.0, row=0.0)
             for o in page["ops"]:
                 if o["stage"] != st or o["kernel"] is None:
                     continue
@@ -977,9 +953,7 @@ class Explorer:
                 b["ideal"] += n * t0
                 b["padding"] += n * (t1 - t0)
                 b["idle"] += n * (t2 - t1)
-                t3 = max(t2, k["t_hbm_min_ns"])      # HBM floor: unique bytes at the assumed bandwidth
-                b["hbm"] += n * (t3 - t2)
-                b["rest"] += n * (t - t3)
+                b["rest"] += n * (t - t2)
             out.append(b)
         return out
 
@@ -1287,10 +1261,13 @@ def glossary(ex) -> list[dict]:
         ("f_pad · f_occ · f_rest", f"MFU factors of a matrix kernel: true / padded FLOP (shape padding x RedMulE "
                                    f"block fill) · active clusters / {NCL} · the matrix units' busy share inside the "
                                    "active clusters (everything else: data movement, sync, overhead)."),
-        ("roofline bound / × roofline", f"which lower limit is larger, true FLOP at {ex.peak / 1e12:.1f} TFLOP/s "
-                                        f"or the operator's unique bytes at {ex.bw / 1e9:,.0f} GB/s, and how many "
-                                        "times that limit the measured time is. A large × roofline means latency, "
-                                        "sync or overhead dominate, whatever the bound says."),
+        ("arithmetic intensity (AI)", "operator property: FLOP / (activation bytes + weight bytes), FLOP per byte, "
+                                      "each tensor of the algorithm counted once (op model, logical shapes)."),
+        ("activation size", f"operator property: bytes of the inputs and outputs that are not weights, each once, "
+                            f"{DTYPE_BYTES} B per element (attention: Q, K, V and O; the score matrix is not counted)."),
+        ("weight size", f"operator property: bytes of the preloaded weights and tables (GEMM weight matrix, bias row, "
+                        f"LayerNorm / RMSNorm gamma and beta, position table), {DTYPE_BYTES} B per element; 0 for "
+                        "attention and row kernels without weights."),
         ("MFU", f"all FLOP of the stage or call (row-operator FLOP included) at the {ex.peak / 1e12:.1f} TFLOP/s "
                 "RedMulE peak / time. One definition on every tile and table of this page."),
         ("kernel HBM bytes (*measured*)", "bytes a run moved to and from each HBM edge inside the kernel: DRAMSys's "
@@ -1299,22 +1276,10 @@ def glossary(ex) -> list[dict]:
                                           "and golden, read after the timer), per edge; `infra/kernel-runs/"
                                           "hbm_bytes.py`, `results/hbm_bytes_h1.csv`. Resolution +-0.005 Gb/s x "
                                           "simulated time per controller (a few kB per edge; `res_edge` per run)."),
-        ("BWU_unique (*estimate*)", f"bandwidth utilization from unique bytes: the operator's unique bytes (op "
-                                    f"model, logical shapes) / (time x {ex.bw / 1e9:,.0f} GB/s); per edge, the run's "
-                                    "unique bytes on that edge (padded arrays, preload.h) / (time x the edge's peak). "
-                                    "The bandwidth twin of MFU: x roofline = 1 / max(MFU, BWU_unique). A diagnostic, "
-                                    "never a ranking criterion."),
         ("BWU_traffic (*estimate*)", "bandwidth utilization from measured kernel HBM bytes / (time x peak), in total "
                                      f"({ex.bw / 1e9:,.0f} GB/s) and per edge (west / south, each its own channels x "
                                      f"{ex.bw_chan / 1e9:.0f} GB/s). Close to 100 % on an edge: the kernel sits "
-                                     "under that edge's bandwidth."),
-        ("re-read factor (*estimate*)", "measured kernel bytes / the run's unique bytes on that edge (or in total): "
-                                        "1 = every byte moved once; GEMM tiling re-reads X or W bands, row kernels "
-                                        "reload small operands (bias, gamma, beta) per cluster. Padding is not "
-                                        "counted as re-read (unique bytes are the padded arrays)."),
-        ("edge floor (*estimate*)", "per-edge HBM floor: max over edges of the run's unique bytes on the edge / the "
-                                    "edge's peak. Not the pooled HBM floor of the roofline columns, which spreads all "
-                                    "bytes over both edges."),
+                                     "under that edge's bandwidth. A diagnostic, never a ranking criterion."),
     ]
     return [dict(term=t, meaning=s) for t, s in G]
 
@@ -1443,8 +1408,9 @@ def render_md(ex: Explorer) -> str:
         "drivers' candidate generators (*inference*); MFU factors, the time budget and busy fractions are *estimate*; "
         "composed call and stage times are sums of measured kernel times (*estimate*: no overlap). Kernel HBM "
         "bytes per edge are *measured* (DRAMSys counters of the run minus the preload writes and the output-check "
-        "reads, `infra/kernel-runs/hbm_bytes.py`); bandwidth utilizations (BWU), re-read factors and the per-edge "
-        "HBM floor are *estimate*. Utilizations say which hardware limit a kernel sits under; they never rank "
+        "reads, `infra/kernel-runs/hbm_bytes.py`); the bandwidth utilization BWU_traffic is *estimate*. Operator "
+        "properties (arithmetic intensity, activation and weight size) come from the op model and say what the "
+        "algorithm needs; utilizations (MFU, BWU_traffic) say which hardware limit a run sits under. Neither ranks "
         "settings.",
         "",
     ]
@@ -1475,60 +1441,45 @@ def render_md(ex: Explorer) -> str:
           "mappings and the scale-8 picks have no trace, so their mesh diagrams rest on the kernel source alone.",
           "* **sum**: count x kernel time over all operators gives the composed time of the operator-graph page; "
           "the expert's per-step and once-per-call rows add up to the expert stage.",
-          "* **bwu**: per matrix kernel, x roofline x max(MFU, BWU_unique) = 1: the roofline columns and the "
-          "utilizations use the same peaks and the same op-model bytes.",
           "* **hbm >= 0**: every pick (each plan's selected run, both pages) has measured kernel bytes "
           "(`results/hbm_bytes_h1.csv`, status ok, channels adding up to `arch.h1.hbm_channels`), none below zero "
           "on any edge beyond the counter resolution (DRAMSys prints AVG BW to 0.01 Gb/s: +-0.005 Gb/s x the "
-          "simulated time per controller).",
-          f"* **hbm >= unique**: on every edge of every pick, kernel bytes >= the edge's unique bytes (arrays of "
-          f"the run on that edge, padded, golden excluded) minus the larger of {100 * HBM_UNIQUE_TOL:.1f} % and the "
-          f"counter resolution. {len(ex.hbm_tight)} pick(s) are below the {100 * HBM_UNIQUE_TOL:.1f} % margin alone "
-          + (f"(edges with {min(ex.hbm_tight) / 1e3:,.0f} to {max(ex.hbm_tight) / 1e3:,.0f} kB unique), within the "
-             "resolution." if ex.hbm_tight else "."), ""]
+          "simulated time per controller).", ""]
 
     L += render_plan_md(ex)
     L += ["## Where the time goes (estimate)", "",
           "Each matrix kernel's time split as: ideal (true FLOP at the 131.1 TFLOP/s peak) + padding (padded "
           "FLOP, same rate: shape padding to whole tiles, and for GEMM RedMulE array padding to whole "
-          f"{ex.rm_blk[0]} x {ex.rm_blk[1]} output blocks, see below) + idle clusters (padded FLOP on only the active clusters) + HBM floor (the extra time "
-          "if the operator's unique bytes, each moved once, need longer at 1,024 GB/s than the compute above; that "
-          "bandwidth is DRAMSys's peak, 16 channels x 64 GB/s) + rest (time "
-          "beyond that roofline: tiling re-reads, NoC, synchronisation, per-call overhead, HBM below peak). Row "
+          f"{ex.rm_blk[0]} x {ex.rm_blk[1]} output blocks, see below) + idle clusters (padded FLOP on only the active clusters) + rest (data movement, "
+          "NoC, synchronisation, per-call overhead). Row "
           "operators (vector cores) are counted whole. MFU = all FLOP at peak / time, as on the whole page (row-operator FLOP included, a small share). Times in ms per call.", ""]
     for p in ex.pages:
         L += [f"### {p['name']} ({p['desc']})", "",
-              "| stage | ideal | padding | idle clusters | HBM floor | rest beyond roofline | row operators | total | MFU, % |",
-              "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
-        tot = dict(ideal=0.0, padding=0.0, idle=0.0, hbm=0.0, rest=0.0, row=0.0)
+              "| stage | ideal | padding | idle clusters | rest | row operators | total | MFU, % |",
+              "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+        tot = dict(ideal=0.0, padding=0.0, idle=0.0, rest=0.0, row=0.0)
         smfu = {x["stage"]: x["mfu"] for x in p["sums"]["stages"]}
         for b in ex.budget(p):
             t = sum(b[x] for x in tot)
             for x in tot:
                 tot[x] += b[x]
             L.append(f"| {b['stage']} | {_f(b['ideal'] / 1e6, 2)} | {_f(b['padding'] / 1e6, 2)} | {_f(b['idle'] / 1e6, 2)} | "
-                     f"{_f(b['hbm'] / 1e6, 2)} | {_f(b['rest'] / 1e6, 2)} | {_f(b['row'] / 1e6, 2)} | {_f(t / 1e6, 2)} | {smfu[b['stage']]} |")
+                     f"{_f(b['rest'] / 1e6, 2)} | {_f(b['row'] / 1e6, 2)} | {_f(t / 1e6, 2)} | {smfu[b['stage']]} |")
         t = sum(tot.values())
         L += [f"| **all** | {_f(tot['ideal'] / 1e6, 2)} | {_f(tot['padding'] / 1e6, 2)} | {_f(tot['idle'] / 1e6, 2)} | "
-              f"{_f(tot['hbm'] / 1e6, 2)} | {_f(tot['rest'] / 1e6, 2)} | {_f(tot['row'] / 1e6, 2)} | **{_f(t / 1e6, 2)}** | **{p['sums']['total']['mfu']}** |",
+              f"{_f(tot['rest'] / 1e6, 2)} | {_f(tot['row'] / 1e6, 2)} | **{_f(t / 1e6, 2)}** | **{p['sums']['total']['mfu']}** |",
               "", "MFU as everywhere on this page: all FLOP of the stage (row operators included) at peak / time.", ""]
 
     L += ["## Matrix kernels", "",
           "MFU = f_pad x f_occ x f_rest. f_pad = true / padded FLOP = shape padding x RedMulE block fill (below); "
           f"f_occ = active clusters / {NCL}; f_rest = the rest, "
-          "the matrix units' share of time inside the active clusters. Roofline bound: which of the two lower "
-          f"limits, true FLOP at peak or the operator's unique bytes at {ex.bw / 1e9:,.0f} GB/s, is larger; "
-          "x roofline = measured time / that limit (a large value means latency, sync or overhead dominate, "
-          "whatever the bound). Time in µs per call; call totals are on the operator-graph pages.", "",
-          f"Bandwidth columns (diagnostic, never a ranking criterion): BWU_unique = the operator's unique bytes "
-          f"(op model) / (time x {ex.bw / 1e9:,.0f} GB/s), the bandwidth twin of MFU (x roofline = 1 / max(MFU, "
-          "BWU_unique)); BWU_traffic = the selected run's measured kernel bytes / (time x peak); re-read = measured "
-          "bytes / the run's unique bytes (padded arrays; padding is not a re-read). Each cell: total, then west / "
-          "south in brackets, an edge at its own peak (" + ", ".join(f"{e} {v / 1e9:,.0f} GB/s" for e, v in
-                                                          edge_peaks(ex).items()) + "); per-edge BWU_unique uses "
-          "the run's padded arrays on that edge, so the edges do not add up to the op-model total. Edge floor = the busiest "
-          "edge's unique bytes at its peak (the HBM floor of the run's placement; the HBM floor column of the time "
-          "budget pools both edges).", ""]
+          "the matrix units' share of time inside the active clusters. Time in µs per call; call totals are on the "
+          "operator-graph pages.", "",
+          "Operator properties (op model, logical shapes, each tensor once, 2 B per element): AI = FLOP / "
+          "(activation + weight bytes); activation and weight size per call. BWU_traffic (diagnostic, never a "
+          "ranking criterion) = the selected run's measured kernel bytes / (time x peak): total, then west / south "
+          "in brackets, an edge at its own peak (" + ", ".join(f"{e} {v / 1e9:,.0f} GB/s" for e, v in
+                                                     edge_peaks(ex).items()) + ").", ""]
     ks = sorted((k for k in ex.kernels.values() if k["kind"] != "row"), key=lambda k: (k["kind"], k["shape"]))
     for plan in (True, False):
         pg = ", ".join(p["name"] for p in ex.pages if (p["group"] != m.SWEEP_GROUP) == plan)
@@ -1536,10 +1487,9 @@ def render_md(ex: Explorer) -> str:
             continue
         runs = "runs (ok): upstream + constrained" if plan else "swept (ok) | valid space"
         L += [f"### {pg}: {'upstream deployment plan' if plan else 'sweep preset'}", "",
-              "| kernel | used by | selected setting | technique | active | time | MFU, % | f_pad | f_occ | f_rest | "
-              f"roofline bound | x roofline | BWU_unique, % (W / S) | BWU_traffic, % (W / S) | re-read (W / S) | edge floor, µs | "
-              f"{runs} | trace |",
-              "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: "
+              "| kernel | used by | selected setting | technique | active | time | AI, FLOP/B | activation, MB | "
+              f"weight, MB | MFU, % | f_pad | f_occ | f_rest | BWU_traffic, % (W / S) | {runs} | trace |",
+              "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: "
               "| ---: | "
               + ("" if plan else "---: | ") + "--- |"]
         for k in ks:
@@ -1549,8 +1499,8 @@ def render_md(ex: Explorer) -> str:
             sel = k["selected"]
             n_ok = sum(c["status"] == "ok" for c in k["candidates"])
             L.append(f"| `{k['name']}` | {uses} | `{sel['cand']}` | {sel['technique']} | {sel['setting']['active']} | "
-                     f"{_f(k['time_ns'] / 1e3, 2)} | {_f(100 * k['mfu'])} | {k['f_pad']:.2f} | {k['f_occ']:.2f} | "
-                     f"{k['f_rest']:.2f} | {k['bound']} | {k['time_ns'] / k['roof_ns']:.1f} | {hbm_cells(k)} | "
+                     f"{_f(k['time_ns'] / 1e3, 2)} | {op_cells(k)} | {_f(100 * k['mfu'])} | {k['f_pad']:.2f} | "
+                     f"{k['f_occ']:.2f} | {k['f_rest']:.2f} | {hbm_cells(k)} | "
                      + (f"{plan_runs_text(k)} | " if plan else f"{len(k['candidates'])} ({n_ok}) | ")
                      + ("" if plan else f"{sum(k['space'].values()):,} | ")
                      + f"{k['trace_status']} |")
@@ -1610,14 +1560,12 @@ def render_md(ex: Explorer) -> str:
           "is a separate Eltwise call.", ""]
 
     L += ["## Row kernels", "",
-          "No mapping knob: the kernel spreads the rows over the clusters itself. Effective bandwidth = the "
-          f"operator's unique bytes / time, and in brackets as a share of the {ex.bw / 1e9:,.0f} GB/s HBM peak "
-          "(= BWU_unique); BWU_traffic, re-read and edge floor as for the matrix kernels (measured bytes of the "
-          "selected run; re-reads above 1 here are small operands every cluster loads, e.g. a bias row or LayerNorm's "
-          "gamma and beta). Busy fractions are means over the active clusters in the kernel window of the trace.", "",
-          "| kernel | used by | time, µs | effective GB/s (% of peak) | BWU_traffic, % (W / S) | re-read (W / S) | "
-          "edge floor, µs | active clusters (trace) | iDMA busy | Spatz busy |",
-          "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+          "No mapping knob: the kernel spreads the rows over the clusters itself. AI, activation and weight size, "
+          "MFU and BWU_traffic as for the matrix kernels (measured bytes of the selected run). Busy fractions are "
+          "means over the active clusters in the kernel window of the trace.", "",
+          "| kernel | used by | time, µs | AI, FLOP/B | activation, MB | weight, MB | MFU, % | BWU_traffic, % (W / S) | "
+          "active clusters (trace) | iDMA busy | Spatz busy |",
+          "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for k in sorted((k for k in ex.kernels.values() if k["kind"] == "row"), key=lambda k: k["name"]):
         uses = ", ".join(sorted({f"{u['stage']}.{u['op']}" for u in k["uses"]}))
         tr = k.get("trace") or {}
@@ -1627,8 +1575,8 @@ def render_md(ex: Explorer) -> str:
             extra = f"{len(a)} | {mean('idma'):.2f} | {mean('spatz'):.2f}"
         else:
             extra = "- | - | -"
-        L.append(f"| `{k['name']}` | {uses} | {_f(k['time_ns'] / 1e3, 2)} | {_f(k['hbm_eff_bw'] / 1e9, 0)} "
-                 f"({_f(100 * k['bwu_unique'])} %) | {hbm_cells(k, unique=False)} | {extra} |")
+        L.append(f"| `{k['name']}` | {uses} | {_f(k['time_ns'] / 1e3, 2)} | {op_cells(k)} | {_f(100 * k['mfu'], 2)} | "
+                 f"{hbm_cells(k)} | {extra} |")
     L.append("")
     L += render_interfaces_md(ex)
     L += C
@@ -1642,22 +1590,22 @@ def render_context_md(ex: Explorer) -> list[str]:
     L += ["", "## Per stage, per policy call", "",
           "Time and MFU as on the operator-graph pages (sums of measured kernel times, *estimate*). Weight "
           f"footprint: the checkpoint's parameters x {DTYPE_BYTES} B (token embedding and state_proj are host-side, "
-          "lm_head is never called). Weight reads and HBM traffic per call: op model on logical shapes (plan "
-          "padding not included), for the operators that run as their own kernel (*estimate*). GB/s = traffic / "
-          f"time. BWU_unique = that traffic / (time x {ex.bw / 1e9:,.0f} GB/s); BWU_traffic = the selected runs' "
-          "measured kernel bytes (count x bytes per call) / (time x peak), total and per edge (west / south, each "
-          "at its own peak) (*estimate* from measured bytes).", ""]
+          "lm_head is never called). AI, activation and weight size per call: op model on logical shapes (plan "
+          "padding not included), summed over the operators that run as their own kernel; AI = the stage's FLOP / "
+          "(activation + weight bytes). BWU_traffic = the selected runs' measured kernel bytes (count x bytes per "
+          "call) / (time x peak), total and per edge (west / south, each at its own peak) (*estimate* from "
+          "measured bytes).", ""]
     for p in ex.pages:
         L += [f"### {p['name']} ({p['desc']})", "",
-              "| stage | time, ms | share | kernel calls | MFU, % | weight footprint, MB | weight reads, MB | "
-              "HBM traffic, MB | GB/s | BWU_unique, % | BWU_traffic, % | BWU_traffic W / S, % |",
-              "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+              "| stage | time, ms | share | kernel calls | MFU, % | weight footprint, MB | AI, FLOP/B | "
+              "activation, MB | weight, MB | BWU_traffic, % | BWU_traffic W / S, % |",
+              "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
         for r in ex.stage_tables[p["name"]]:
             lab = r["label"] if r["kind"] == "stage" else f"↳ {r['label']}"
             L.append(f"| {lab} | {_f(r['ms'], 3)} | {'' if r['share'] is None else _f(100 * r['share']) + ' %'} | "
                      f"{r['calls']:,} | {_f(100 * r['mfu'])} | "
-                     f"{'' if r['footprint_mb'] is None else _f(r['footprint_mb'])} | {_f(r['weights_mb'])} | "
-                     f"{_f(r['traffic_mb'])} | {_f(r['gbps'], 0)} | {_f(100 * r['bwu_unique'])} | "
+                     f"{'' if r['footprint_mb'] is None else _f(r['footprint_mb'])} | {_f(r['ai'])} | "
+                     f"{_f(r['act_mb'])} | {_f(r['weights_mb'])} | "
                      + ("- | - |" if r["bwu_traffic"] is None else
                         f"{_f(100 * r['bwu_traffic'])} | "
                         + " / ".join(_f(100 * max(0.0, r["bwu_traffic_edge"][e])) for e in HBM_EDGES) + " |"))
@@ -1678,20 +1626,20 @@ def edge_peaks(ex) -> dict[str, float]:
     return {e: v["peak"] for e, v in next(k["hbm"] for k in ex.kernels.values() if k["hbm"])["edges"].items()}
 
 
-def hbm_cells(k: dict, unique: bool = True) -> str:
-    """Markdown cells, each `total (west / south)`: [BWU_unique |] BWU_traffic | re-read | edge floor (µs)."""
+def op_cells(k: dict) -> str:
+    """Markdown cells of the operator properties per call: AI (FLOP/B) | activation, MB | weight, MB."""
+    return f"{_f(k['ai'])} | {_f(k['act_call'] / 1e6, 3)} | {_f(k['weights_call'] / 1e6, 3)}"
+
+
+def hbm_cells(k: dict) -> str:
+    """Markdown cell `total (west / south)` of BWU_traffic, %."""
     h = k.get("hbm")
     if not h:
-        return ("- | " if unique else "") + "- | - | -"
+        return "-"
     e = h["edges"]
     # max(0, .): an edge without arrays shows its counter noise (within the resolution) as 0
-    per = lambda f: " / ".join(f(e[x]) for x in HBM_EDGES)
     pc = lambda v: _f(100 * max(0.0, v))
-    rr = lambda v: "-" if v["reread"] is None else f"{v['reread']:.2f}"
-    head = f"{_f(100 * k['bwu_unique'])} ({per(lambda v: pc(v['bwu_unique']))}) | " if unique else ""
-    return (head + f"{pc(h['bwu_traffic'])} ({per(lambda v: pc(v['bwu_traffic']))}) | "
-            + f"{h['reread']:.2f} ({per(rr)}) | "
-            + _f(h["floor_ns"] / 1e3, 2))
+    return f"{pc(h['bwu_traffic'])} ({' / '.join(pc(e[x]['bwu_traffic']) for x in HBM_EDGES)})"
 
 
 def plan_runs_text(k: dict, sel: str = "upstream") -> str:
