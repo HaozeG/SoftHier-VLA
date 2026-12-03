@@ -568,6 +568,9 @@ def cmd_run(a):
     t_all = time.time()
     par = a.set in PARALLEL                         # parallel-safe: claim under the lock, merge results under it
     for i, k in enumerate(todo):
+        if a.stop_if and Path(a.stop_if).exists():
+            print(f"stop file {a.stop_if} exists: stopping", flush=True)
+            break
         r = rows[k]
         d = rdir(r["run_dir"])
         if par:
@@ -1183,6 +1186,7 @@ def main():
     ap.add_argument("--key", action="append")
     ap.add_argument("--region", action="append")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--stop-if", help="run: stop before the next claim once this file exists")
     ap.add_argument("--run", action="store_true", help="traces: run the traced simulations (else parse only)")
     a = ap.parse_args()
     if a.cmd == "h1btable":

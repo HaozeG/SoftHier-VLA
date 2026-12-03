@@ -137,6 +137,8 @@ def main():
     for (data, rs, key, kern), xs in sorted(groups.items()):
         if len(xs) < 2:
             continue
+        if data == "pilot":
+            assert key in count, f"pilot key {key} has no W1 count in plan_sweep_pick_w1_h1.csv"
         for m in MODELS:
             g = group_metrics(xs, m)
             gout.append(dict(data=data, region=rs, key=key, kernel=kern, model=m, count=count.get(key, ""), **g))
@@ -156,7 +158,7 @@ def main():
             if not gs:
                 continue
             rg = [g["regret"] for g in gs]
-            wts = [(g["count"] or 1) for g in gs]
+            wts = [g["count"] for g in gs] if data == "pilot" else [1] * len(gs)
             s = dict(data=data, region=rs, kernel=kern, model=m, groups=len(gs),
                      regret_mean=statistics.mean(rg), regret_median=statistics.median(rg), regret_max=max(rg),
                      **{f"top{n}_mean": statistics.mean(g[f"top{n}"] for g in gs) for n in NS},

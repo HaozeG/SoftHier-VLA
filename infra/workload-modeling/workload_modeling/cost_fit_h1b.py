@@ -37,7 +37,7 @@ import math
 import statistics
 
 from . import constants, cost_fit as CF, cost_model as CM, kernel_model as KM
-from .region import FULL
+from .region import FULL, Region
 
 MANIFEST = CF.RES / "runs_h1b.csv"
 TRACE_SUMMARY = CF.RES / "trace_summary_h1b.json"
@@ -118,7 +118,7 @@ def calibrate(A, P) -> dict:
         else:
             a = (int(s["hq"]), int(s["hkv"]), int(s["q_pad"]), int(s["kv_pad"]), 64, int(s["sx"]), int(s["sy"]),
                  int(s["Br"]), int(s["Bc"]), int(s["async"]))
-            t = CM.attn_terms(*a, A, P)
+            t = CM.attn_terms(*a, A, P, Region.parse(s["region"]))
             sig.append(dict(run=name, spatz_busy_ns=round(_busy(v, "spatz")), n_spatz=t["n_spatz"],
                             sigma=_busy(v, "spatz") / t["n_spatz"]))
     return dict(**dma,
