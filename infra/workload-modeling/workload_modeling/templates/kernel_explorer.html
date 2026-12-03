@@ -774,7 +774,8 @@ function regionPlacement(gx, gy, groups, rx, ry) {
 }
 function regionMesh(kind, p, rx, ry) {
   if (!p || p.ns == null) return null;
-  if (!p.setting) return regionPlacement(rx, ry, 1, rx, ry).map(m => m.g < 0 ? m : { ...m, label: "", info: "<br>rows of this row kernel (default parameters, rows spread over R)" });
+  // row kernels: which clusters get rows is not traced on a region; draw none busy (the outline shows R)
+  if (!p.setting) return regionPlacement(rx, ry, 1, rx, ry).map(m => m.g < 0 ? m : { g: -1, cx: 0, cy: 0 });
   return regionPlacement(p.setting.gx, p.setting.gy, p.setting.groups, rx, ry);
 }
 function renderRegion() {
@@ -818,11 +819,11 @@ function renderRegionDetail(reg) {
   const d = $("#regionDetail"); const R = DATA.regions; const k = R.keys.find(x => x.key === RS.key);
   if (!k) { d.innerHTML = `<h3 style="margin-top:0">Mapping</h3><p class="sec">Pick a run key in the table.</p>`; return; }
   const p = k.by[RS.region] || {}, ref = k.ref;
-  const line = (name, q, rx, ry) => `<tr><td>${name}</td><td class="mono">${esc(q.cand || "–")}</td><td class="n">${q.ns ? us(q.ns) : "–"}</td><td class="n">${q.setting ? q.setting.active : rx * ry}</td><td class="n">${q.mfu == null ? "–" : pct(q.mfu)}</td><td class="n">${q.bwu ? `${pct(Math.max(0, q.bwu.total))} (${pct(Math.max(0, q.bwu.west))} / ${pct(Math.max(0, q.bwu.south))})` : "–"}</td></tr>`;
+  const line = (name, q, rx, ry) => `<tr><td>${name}</td><td class="mono">${esc(q.cand || "–")}</td><td class="n">${q.ns ? us(q.ns) : "–"}</td><td class="n">${q.setting ? q.setting.active : "–"}</td><td class="n">${q.mfu == null ? "–" : pct(q.mfu)}</td><td class="n">${q.bwu ? `${pct(Math.max(0, q.bwu.total))} (${pct(Math.max(0, q.bwu.west))} / ${pct(Math.max(0, q.bwu.south))})` : "–"}</td></tr>`;
   d.innerHTML = `<h3 class="mono" style="margin-top:0">${esc(k.key)}</h3>
     <p class="sec">${k.calls} calls · AI ${fmt(k.ai, 1)} FLOP/B · activation ${fmt(k.act / 1e6, 3)} MB · weight ${fmt(k.wt / 1e6, 3)} MB per call (op model)${p.x ? ` · <b>${p.x.toFixed(2)}x</b> the 8 x 8 time` : ""}</p>
     <table><tr><th>region</th><th>pick</th><th class="n">µs</th><th class="n">active</th><th class="n">MFU, %</th><th class="n">BWU, % (W / S)</th></tr>${line("8 x 8", ref, R.ref.rx, R.ref.ry)}${line(`${reg.rx} x ${reg.ry}`, p, reg.rx, reg.ry)}</table>
-    <p class="sec" style="margin:6px 0">${p.setting ? esc(p.setting.text) : "row kernel at default parameters: the rows spread over the region's clusters"}${p.via && p.via !== "row" ? `; S5 rank ${p.s5_rank}${p.via === "seed" ? ` (seed: ${esc(p.sel)})` : ""}, S5 #1 ${esc(p.s5_1_cand)} ${p.gap_s5_1 ? "+" + fmt(p.gap_s5_1, 1) + " %" : "(the pick)"}; ${p.ok} of ${p.sim} simulated runs passed` : ""}</p>
+    <p class="sec" style="margin:6px 0">${p.setting ? esc(p.setting.text) : "row kernel at default parameters: rows spread over R by row rank (which clusters get rows is not traced on the region, so the mesh shows only R)"}${p.via && p.via !== "row" ? `; S5 rank ${p.s5_rank}${p.via === "seed" ? ` (seed: ${esc(p.sel)})` : ""}, S5 #1 ${esc(p.s5_1_cand)} ${p.gap_s5_1 ? "+" + fmt(p.gap_s5_1, 1) + " %" : "(the pick)"}; ${p.ok} of ${p.sim} simulated runs passed` : ""}</p>
     <div class="row" style="align-items:flex-start;gap:8px"><div><div class="sec">8 x 8 reference</div><div class="rm0"></div></div><div><div class="sec">${reg.rx} x ${reg.ry} (outlined)</div><div class="rm1"></div></div></div>
     <p class="sec" style="font-size:12.5px">Group placement from the generated kernel header and <code>region.h</code> (groups row-major over R from the region-relative position); y = 0 at the bottom, HBM on the west and south edges.</p>`;
   const draw = (host, q, rx, ry, region) => { const mesh = regionMesh(k.kind, q, rx, ry); if (!mesh) return;

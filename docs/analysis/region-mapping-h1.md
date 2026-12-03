@@ -99,47 +99,47 @@ Pick time / 8 x 8 reference time per key and region. Operator properties per cal
 
 ## Picks per region
 
-Per key: the setting kept, its time, the clusters it keeps busy, MFU (region peak) and BWU_traffic, % total (west / south). Mapping text from the run's generated kernel header.
+Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, attention; row kernels: -), MFU (region peak) and BWU_traffic, % total (west / south). Mapping text from the run's generated kernel header.
 
 ### 8 x 8 reference (S2 rerun of the h1_psweep picks)
 
 | run key | calls | pick | µs | active | MFU, % | BWU_traffic, % (W / S) | mapping |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
-| `vision.addi_1024x768` | 36 | `default` | 12.92 | 64 | - | 35.7 (47.6 / 23.8) | row kernel, default parameters, rows over all 64 clusters |
-| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 12.30 | 64 | - | 37.5 (25.0 / 49.9) | row kernel, default parameters, rows over all 64 clusters |
-| `vision.addi_1024x768_pIsOs` | 72 | `default` | 13.02 | 64 | - | 35.4 (0.0 / 70.8) | row kernel, default parameters, rows over all 64 clusters |
-| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 11.79 | 64 | - | 39.1 (0.0 / 78.2) | row kernel, default parameters, rows over all 64 clusters |
-| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 28.94 | 64 | - | 43.8 (85.0 / 2.6) | row kernel, default parameters, rows over all 64 clusters |
-| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 7.84 | 64 | - | 40.5 (78.4 / 2.5) | row kernel, default parameters, rows over all 64 clusters |
-| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 7.00 | 64 | - | 45.2 (43.8 / 46.5) | row kernel, default parameters, rows over all 64 clusters |
+| `vision.addi_1024x768` | 36 | `default` | 12.92 | - | - | 35.7 (47.6 / 23.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 12.30 | - | - | 37.5 (25.0 / 49.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pIsOs` | 72 | `default` | 13.02 | - | - | 35.4 (0.0 / 70.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 11.79 | - | - | 39.1 (0.0 / 78.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 28.94 | - | - | 43.8 (85.0 / 2.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 7.84 | - | - | 40.5 (78.4 / 2.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 7.00 | - | - | 45.2 (43.8 / 46.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.flatattention_12x1024x1024x64` | 36 | `attn_s8x4_b1024x1024_async` | 74.25 | 64 | 33.7 | 8.3 (8.3 / 8.3) | async, 2 of 2 groups of 8x4 busy (6/6 KV heads), block 1024x1024, padded q 1024 kv 1024 |
-| `vision.gelu_1024x3072` | 36 | `default` | 37.51 | 64 | - | 32.8 (65.5 / 0.1) | row kernel, default parameters, rows over all 64 clusters |
+| `vision.gelu_1024x3072` | 36 | `default` | 37.51 | - | - | 32.8 (65.5 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.gemm_1024x3072x768` | 36 | `Nosplit_x8y8g1_t128x192x192` | 56.44 | 64 | 65.3 | 24.5 (32.6 / 16.4) | Nosplit, 1 group(s) of 8x8, tile 128x192x192, padded 1024x3072x768 |
 | `vision.gemm_1024x768x3072` | 36 | `Nosplit_x8y8g1_t128x96x256` | 59.84 | 64 | 61.6 | 20.5 (25.7 / 15.4) | Nosplit, 1 group(s) of 8x8, tile 128x96x256, padded 1024x768x3072 |
 | `vision.gemm_1024x768x768` | 3 | `Nosplit_x8y8g1_t128x96x128` | 20.48 | 64 | 45.0 | 20.7 (30.0 / 11.3) | Nosplit, 1 group(s) of 8x8, tile 128x96x128, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_xfrom` | 36 | `Nosplit_x8y8g1_t128x96x64` | 24.98 | 64 | 36.9 | 16.9 (24.6 / 9.2) | Nosplit, 1 group(s) of 8x8, tile 128x96x64, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_zto` | 36 | `Nosplit_x8y8g1_t128x64x256` | 29.13 | 64 | 31.6 | 22.8 (35.1 / 10.6) | Nosplit, 1 group(s) of 8x8, tile 128x64x256, padded 1024x1024x768 |
 | `vision.gemm_1024x768x768_zto_pZs` | 72 | `Nosplit_x8y8g1_t128x64x256` | 27.33 | 64 | 33.7 | 24.4 (22.5 / 26.2) | Nosplit, 1 group(s) of 8x8, tile 128x64x256, padded 1024x1024x768 |
-| `vision.layernorm_1024x768` | 75 | `default` | 11.27 | 64 | - | 28.9 (27.2 / 30.6) | row kernel, default parameters, rows over all 64 clusters |
-| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 19.95 | 64 | - | 46.2 (92.3 / 0.1) | row kernel, default parameters, rows over all 64 clusters |
-| `connector.eltwise_scale_192x960_pOs` | 1 | `pipeline` | 2.22 | 64 | - | 32.3 (32.4 / 32.3) | row kernel, default parameters, rows over all 64 clusters |
+| `vision.layernorm_1024x768` | 75 | `default` | 11.27 | - | - | 28.9 (27.2 / 30.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 19.95 | - | - | 46.2 (92.3 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_scale_192x960_pOs` | 1 | `pipeline` | 2.22 | - | - | 32.3 (32.4 / 32.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g4_t128x128x128` | 74.79 | 64 | 46.2 | 41.8 (17.8 / 65.7) | splitK, 4 group(s) of 8x2, tile 128x128x128, padded 256x1024x12288 |
-| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 4.59 | 64 | - | 29.5 (19.7 / 39.3) | row kernel, default parameters, rows over all 64 clusters |
+| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 4.59 | - | - | 29.5 (19.7 / 39.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s2x4_b768x256` | 17.13 | 40 | 10.1 | 7.5 (11.2 / 3.7) | collective, 5 of 8 groups of 2x4 busy (1/1/1/1/1 KV heads), block 768x256, padded q 256 kv 256 |
 | `prefix.gemm_241x2560x960` | 32 | `splitN_x8y2g4_t128x80x128` | 25.52 | 64 | 35.4 | 38.4 (28.6 / 48.2) | splitN, 4 group(s) of 8x2, tile 128x80x128, padded 256x2560x1024 |
 | `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitK_x4y2g8_t128x64x120` | 11.07 | 64 | 10.2 | 21.4 (20.8 / 22.0) | splitK, 8 group(s) of 4x2, tile 128x64x120, padded 256x512x960 |
 | `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g4_t128x128x128` | 21.32 | 64 | 42.4 | 32.4 (16.8 / 48.0) | splitK, 4 group(s) of 8x2, tile 128x128x128, padded 256x1024x2560 |
 | `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g4_t128x128x64` | 12.72 | 64 | 26.6 | 24.1 (16.1 / 32.2) | splitK, 4 group(s) of 8x2, tile 128x128x64, padded 256x1024x1024 |
 | `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g4_t128x64x120` | 14.51 | 64 | 23.4 | 24.7 (22.9 / 26.5) | splitK, 4 group(s) of 8x2, tile 128x64x120, padded 256x1024x960 |
-| `prefix.rmsnorm_241x960` | 33 | `default` | 4.64 | 64 | - | 19.5 (19.6 / 19.5) | row kernel, default parameters, rows over all 64 clusters |
-| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 3.38 | 64 | - | 14.6 (10.4 / 18.9) | row kernel, default parameters, rows over all 64 clusters |
-| `prefix.rope_241x960` | 16 | `default` | 5.42 | 64 | - | 26.9 (36.1 / 17.8) | row kernel, default parameters, rows over all 64 clusters |
-| `prefix.silu_gate_241x2560` | 16 | `default` | 10.47 | 64 | - | 34.5 (69.0 / 0.1) | row kernel, default parameters, rows over all 64 clusters |
-| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 1.35 | 64 | - | 16.4 (10.9 / 21.9) | row kernel, default parameters, rows over all 64 clusters |
-| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `pipeline` | 1.05 | 64 | - | 0.9 (0.6 / 1.2) | row kernel, default parameters, rows over all 64 clusters |
-| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 1.16 | 64 | - | 0.8 (1.1 / 0.6) | row kernel, default parameters, rows over all 64 clusters |
-| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 1.35 | 64 | - | 16.5 (22.1 / 10.9) | row kernel, default parameters, rows over all 64 clusters |
-| `expert.eltwise_bias_50x720_pOs` | 10 | `default` | 1.37 | 64 | - | 17.6 (10.6 / 24.7) | row kernel, default parameters, rows over all 64 clusters |
+| `prefix.rmsnorm_241x960` | 33 | `default` | 4.64 | - | - | 19.5 (19.6 / 19.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 3.38 | - | - | 14.6 (10.4 / 18.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x960` | 16 | `default` | 5.42 | - | - | 26.9 (36.1 / 17.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.silu_gate_241x2560` | 16 | `default` | 10.47 | - | - | 34.5 (69.0 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 1.35 | - | - | 16.4 (10.9 / 21.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `pipeline` | 1.05 | - | - | 0.9 (0.6 / 1.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 1.16 | - | - | 0.8 (1.1 / 0.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 1.35 | - | - | 16.5 (22.1 / 10.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720_pOs` | 10 | `default` | 1.37 | - | - | 17.6 (10.6 / 24.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s8x1_b192x256` | 12.04 | 40 | 3.0 | 4.6 (4.0 / 5.3) | collective, 5 of 8 groups of 8x1 busy (1/1/1/1/1 KV heads), block 192x256, padded q 64 kv 256 |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s4x1_b192x384` | 14.06 | 20 | 3.1 | 5.1 (3.4 / 6.8) | collective, 5 of 16 groups of 4x1 busy (1/1/1/1/1 KV heads), block 192x384, padded q 64 kv 384 |
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `Nosplit_x8y8g1_t32x64x64` | 9.12 | 64 | 4.1 | 8.1 (0.0 / 16.1) | Nosplit, 1 group(s) of 8x8, tile 32x64x64, padded 256x512x320 |
@@ -152,51 +152,51 @@ Per key: the setting kept, its time, the clusters it keeps busy, MFU (region pea
 | `expert.gemm_50x720x720` | 10 | `splitK_x4y2g8_t32x192x96` | 6.46 | 64 | 6.1 | 20.8 (6.0 / 35.7) | splitK, 8 group(s) of 4x2, tile 32x192x96, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y2g8_t32x192x64` | 7.55 | 64 | 7.0 | 23.3 (6.0 / 40.7) | splitK, 8 group(s) of 4x2, tile 32x192x64, padded 64x768x1024 |
 | `expert.gemm_50x960x720_zto` | 160 | `splitK_x8y1g8_t64x64x90` | 8.29 | 64 | 6.4 | 21.8 (8.9 / 34.7) | splitK, 8 group(s) of 8x1, tile 64x64x90, padded 64x1024x720 |
-| `expert.rmsnorm_50x720` | 330 | `default` | 1.59 | 64 | - | 9.4 (9.7 / 9.1) | row kernel, default parameters, rows over all 64 clusters |
-| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.18 | 64 | - | 8.2 (5.8 / 10.6) | row kernel, default parameters, rows over all 64 clusters |
-| `expert.rope_50x960` | 160 | `default` | 1.75 | 64 | - | 20.8 (27.8 / 13.8) | row kernel, default parameters, rows over all 64 clusters |
-| `expert.silu_50x720` | 10 | `default` | 1.17 | 64 | - | 12.9 (25.5 / 0.2) | row kernel, default parameters, rows over all 64 clusters |
-| `expert.silu_gate_50x2048` | 160 | `default` | 2.40 | 64 | - | 25.1 (50.0 / 0.2) | row kernel, default parameters, rows over all 64 clusters |
+| `expert.rmsnorm_50x720` | 330 | `default` | 1.59 | - | - | 9.4 (9.7 / 9.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.18 | - | - | 8.2 (5.8 / 10.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x960` | 160 | `default` | 1.75 | - | - | 20.8 (27.8 / 13.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_50x720` | 10 | `default` | 1.17 | - | - | 12.9 (25.5 / 0.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_gate_50x2048` | 160 | `default` | 2.40 | - | - | 25.1 (50.0 / 0.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 
 ### 8 x 4
 
 | run key | calls | pick | µs | x 8x8 | S5 rank | active | MFU, % | BWU_traffic, % (W / S) | mapping |
 | --- | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |
-| `vision.addi_1024x768` | 36 | `default` | 18.18 | 1.41x | row | 32 | - | 25.4 (33.8 / 16.9) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 18.64 | 1.51x | row | 32 | - | 24.7 (16.5 / 32.9) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.addi_1024x768_pIsOs` | 72 | `default` | 18.58 | 1.43x | row | 32 | - | 24.8 (0.0 / 49.6) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 14.50 | 1.23x | row | 32 | - | 31.8 (0.0 / 63.6) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 35.14 | 1.21x | row | 32 | - | 35.5 (69.9 / 1.0) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 13.86 | 1.77x | row | 32 | - | 22.5 (44.3 / 0.7) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 12.71 | 1.82x | row | 32 | - | 24.5 (24.1 / 24.9) | row kernel, default parameters, rows over all 32 clusters |
+| `vision.addi_1024x768` | 36 | `default` | 18.18 | 1.41x | row | - | - | 25.4 (33.8 / 16.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 18.64 | 1.51x | row | - | - | 24.7 (16.5 / 32.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pIsOs` | 72 | `default` | 18.58 | 1.43x | row | - | - | 24.8 (0.0 / 49.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 14.50 | 1.23x | row | - | - | 31.8 (0.0 / 63.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 35.14 | 1.21x | row | - | - | 35.5 (69.9 / 1.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 13.86 | 1.77x | row | - | - | 22.5 (44.3 / 0.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 12.71 | 1.82x | row | - | - | 24.5 (24.1 / 24.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.flatattention_12x1024x1024x64` | 36 | `attn_s8x2_b512x1024_async` | 133.76 | 1.80x | 2 | 32 | 37.5 | 6.9 (4.6 / 9.2) | async, 2 of 2 groups of 8x2 busy (6/6 KV heads), block 512x1024, padded q 1024 kv 1024 |
-| `vision.gelu_1024x3072` | 36 | `default` | 47.81 | 1.27x | row | 32 | - | 25.7 (51.4 / 0.0) | row kernel, default parameters, rows over all 32 clusters |
+| `vision.gelu_1024x3072` | 36 | `default` | 47.81 | 1.27x | row | - | - | 25.7 (51.4 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.gemm_1024x3072x768` | 36 | `splitN_x4y4g2_t256x128x128` | 96.02 | 1.70x | 1 | 32 | 76.8 | 20.8 (32.0 / 9.6) | splitN, 2 group(s) of 4x4, tile 256x128x128, padded 1024x3072x768 |
 | `vision.gemm_1024x768x3072` | 36 | `splitN_x4y4g2_t256x96x128` | 112.35 | 1.88x | 1 | 32 | 65.6 | 16.4 (24.6 / 8.2) | splitN, 2 group(s) of 4x4, tile 256x96x128, padded 1024x768x3072 |
 | `vision.gemm_1024x768x768` | 3 | `splitN_x4y4g2_t256x96x128` | 35.26 | 1.72x | 1 | 32 | 52.3 | 16.3 (26.1 / 6.6) | splitN, 2 group(s) of 4x4, tile 256x96x128, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_xfrom` | 36 | `splitN_x4y4g2_t256x96x64` | 41.04 | 1.64x | 1 | 32 | 44.9 | 14.0 (22.4 / 5.6) | splitN, 2 group(s) of 4x4, tile 256x96x64, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_zto` | 36 | `splitN_x4y4g2_t256x64x192` | 43.91 | 1.51x | 1 | 32 | 42.0 | 22.1 (37.3 / 7.0) | splitN, 2 group(s) of 4x4, tile 256x64x192, padded 1024x1024x768 |
 | `vision.gemm_1024x768x768_zto_pZs` | 72 | `splitN_x4y4g2_t256x64x192` | 41.12 | 1.50x | 1 | 32 | 44.8 | 23.7 (29.9 / 17.4) | splitN, 2 group(s) of 4x4, tile 256x64x192, padded 1024x1024x768 |
-| `vision.layernorm_1024x768` | 75 | `default` | 17.13 | 1.52x | row | 32 | - | 19.0 (17.9 / 20.2) | row kernel, default parameters, rows over all 32 clusters |
-| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 21.86 | 1.10x | row | 32 | - | 42.2 (84.3 / 0.0) | row kernel, default parameters, rows over all 32 clusters |
-| `connector.eltwise_scale_192x960_pOs` | 1 | `default` | 3.25 | 1.46x | row | 32 | - | 22.2 (22.2 / 22.2) | row kernel, default parameters, rows over all 32 clusters |
+| `vision.layernorm_1024x768` | 75 | `default` | 17.13 | 1.52x | row | - | - | 19.0 (17.9 / 20.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 21.86 | 1.10x | row | - | - | 42.2 (84.3 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_scale_192x960_pOs` | 1 | `default` | 3.25 | 1.46x | row | - | - | 22.2 (22.2 / 22.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g2_t128x128x128` | 118.26 | 1.58x | 1 | 32 | 58.4 | 26.4 (11.3 / 41.6) | splitK, 2 group(s) of 8x2, tile 128x128x128, padded 256x1024x12288 |
-| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 5.69 | 1.24x | row | 32 | - | 23.8 (15.9 / 31.7) | row kernel, default parameters, rows over all 32 clusters |
+| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 5.69 | 1.24x | row | - | - | 23.8 (15.9 / 31.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s1x4_b768x128` | 25.59 | 1.49x | 1 | 20 | 13.6 | 5.0 (7.5 / 2.5) | collective, 5 of 8 groups of 1x4 busy (1/1/1/1/1 KV heads), block 768x128, padded q 256 kv 256 |
 | `prefix.gemm_241x2560x960` | 32 | `splitN_x2y2g8_t128x160x160` | 34.11 | 1.34x | 1 | 32 | 53.0 | 29.1 (30.0 / 28.2) | splitN, 8 group(s) of 2x2, tile 128x160x160, padded 256x2560x960 |
 | `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitN_x4y4g2_t64x64x192` | 13.12 | 1.19x | 2 | 32 | 17.2 | 16.6 (14.7 / 18.6) | splitN, 2 group(s) of 4x4, tile 64x64x192, padded 256x512x960 |
 | `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g2_t128x128x128` | 29.74 | 1.40x | 1 | 32 | 60.8 | 23.2 (12.0 / 34.4) | splitK, 2 group(s) of 8x2, tile 128x128x128, padded 256x1024x2560 |
 | `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g2_t128x128x64` | 18.83 | 1.48x | 1 | 32 | 36.0 | 16.3 (10.9 / 21.7) | splitK, 2 group(s) of 8x2, tile 128x128x64, padded 256x1024x1024 |
 | `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g2_t128x64x120` | 21.24 | 1.46x | 1 | 32 | 31.9 | 16.9 (15.7 / 18.1) | splitK, 2 group(s) of 8x2, tile 128x64x120, padded 256x1024x960 |
-| `prefix.rmsnorm_241x960` | 33 | `default` | 8.48 | 1.83x | row | 32 | - | 10.6 (10.6 / 10.6) | row kernel, default parameters, rows over all 32 clusters |
-| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 6.30 | 1.86x | row | 32 | - | 7.8 (5.5 / 10.1) | row kernel, default parameters, rows over all 32 clusters |
-| `prefix.rope_241x960` | 16 | `default` | 6.99 | 1.29x | row | 32 | - | 20.8 (27.9 / 13.7) | row kernel, default parameters, rows over all 32 clusters |
-| `prefix.silu_gate_241x2560` | 16 | `default` | 13.12 | 1.25x | row | 32 | - | 27.6 (55.1 / 0.0) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 1.87 | 1.38x | row | 32 | - | 11.9 (7.8 / 16.0) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `default` | 1.39 | 1.32x | row | 32 | - | 0.7 (0.5 / 0.9) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 1.47 | 1.27x | row | 32 | - | 0.6 (0.9 / 0.3) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 1.47 | 1.09x | row | 32 | - | 13.4 (20.2 / 6.5) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 1.53 | 1.12x | row | 32 | - | 12.9 (9.6 / 16.2) | row kernel, default parameters, rows over all 32 clusters |
+| `prefix.rmsnorm_241x960` | 33 | `default` | 8.48 | 1.83x | row | - | - | 10.6 (10.6 / 10.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 6.30 | 1.86x | row | - | - | 7.8 (5.5 / 10.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x960` | 16 | `default` | 6.99 | 1.29x | row | - | - | 20.8 (27.9 / 13.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.silu_gate_241x2560` | 16 | `default` | 13.12 | 1.25x | row | - | - | 27.6 (55.1 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 1.87 | 1.38x | row | - | - | 11.9 (7.8 / 16.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `default` | 1.39 | 1.32x | row | - | - | 0.7 (0.5 / 0.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 1.47 | 1.27x | row | - | - | 0.6 (0.9 / 0.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 1.47 | 1.09x | row | - | - | 13.4 (20.2 / 6.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 1.53 | 1.12x | row | - | - | 12.9 (9.6 / 16.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s4x1_b192x256` | 12.46 | 1.04x | 1 | 20 | 5.8 | 4.5 (3.9 / 5.1) | collective, 5 of 8 groups of 4x1 busy (1/1/1/1/1 KV heads), block 192x256, padded q 64 kv 256 |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s4x1_b192x384` | 14.03 | 1.00x | 1 | 20 | 6.2 | 5.1 (3.4 / 6.8) | collective, 5 of 8 groups of 4x1 busy (1/1/1/1/1 KV heads), block 192x384, padded q 64 kv 384 |
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitN_x4y4g2_t64x64x64` | 9.15 | 1.00x | 1 | 32 | 8.2 | 9.8 (0.0 / 19.6) | splitN, 2 group(s) of 4x4, tile 64x64x64, padded 256x512x320 |
@@ -209,51 +209,51 @@ Per key: the setting kept, its time, the clusters it keeps busy, MFU (region pea
 | `expert.gemm_50x720x720` | 10 | `splitK_x8y1g4_t50x96x96` | 7.05 | 1.09x | 1 | 32 | 11.2 | 18.5 (4.3 / 32.7) | splitK, 4 group(s) of 8x1, tile 50x96x96, padded 50x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y1g8_t64x192x64` | 8.17 | 1.08x | 1 | 32 | 12.9 | 21.6 (5.5 / 37.6) | splitK, 8 group(s) of 4x1, tile 64x192x64, padded 64x768x1024 |
 | `expert.gemm_50x960x720_zto` | 160 | `splitN_x8y2g2_t32x64x256` | 8.18 | 0.99x | 1 | 32 | 12.9 | 22.7 (7.9 / 37.6) | splitN, 2 group(s) of 8x2, tile 32x64x256, padded 64x1024x768 |
-| `expert.rmsnorm_50x720` | 330 | `default` | 2.50 | 1.57x | row | 32 | - | 6.0 (6.1 / 5.9) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.84 | 1.55x | row | 32 | - | 5.3 (3.7 / 6.8) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.rope_50x960` | 160 | `default` | 2.31 | 1.32x | row | 32 | - | 15.8 (21.1 / 10.5) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.silu_50x720` | 10 | `default` | 1.53 | 1.31x | row | 32 | - | 9.8 (19.4 / 0.2) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.silu_gate_50x2048` | 160 | `default` | 2.82 | 1.18x | row | 32 | - | 21.2 (42.5 / 0.0) | row kernel, default parameters, rows over all 32 clusters |
+| `expert.rmsnorm_50x720` | 330 | `default` | 2.50 | 1.57x | row | - | - | 6.0 (6.1 / 5.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.84 | 1.55x | row | - | - | 5.3 (3.7 / 6.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x960` | 160 | `default` | 2.31 | 1.32x | row | - | - | 15.8 (21.1 / 10.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_50x720` | 10 | `default` | 1.53 | 1.31x | row | - | - | 9.8 (19.4 / 0.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_gate_50x2048` | 160 | `default` | 2.82 | 1.18x | row | - | - | 21.2 (42.5 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 
 ### 4 x 8
 
 | run key | calls | pick | µs | x 8x8 | S5 rank | active | MFU, % | BWU_traffic, % (W / S) | mapping |
 | --- | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |
-| `vision.addi_1024x768` | 36 | `default` | 16.59 | 1.28x | row | 32 | - | 27.8 (37.0 / 18.5) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 17.23 | 1.40x | row | 32 | - | 26.7 (17.9 / 35.6) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.addi_1024x768_pIsOs` | 72 | `default` | 17.21 | 1.32x | row | 32 | - | 26.8 (0.0 / 53.6) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 12.64 | 1.07x | row | 32 | - | 36.4 (0.0 / 72.9) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 35.11 | 1.21x | row | 32 | - | 35.5 (69.9 / 1.1) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 14.19 | 1.81x | row | 32 | - | 22.0 (43.3 / 0.7) | row kernel, default parameters, rows over all 32 clusters |
-| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 12.82 | 1.83x | row | 32 | - | 24.4 (24.0 / 24.8) | row kernel, default parameters, rows over all 32 clusters |
+| `vision.addi_1024x768` | 36 | `default` | 16.59 | 1.28x | row | - | - | 27.8 (37.0 / 18.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 17.23 | 1.40x | row | - | - | 26.7 (17.9 / 35.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pIsOs` | 72 | `default` | 17.21 | 1.32x | row | - | - | 26.8 (0.0 / 53.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 12.64 | 1.07x | row | - | - | 36.4 (0.0 / 72.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 35.11 | 1.21x | row | - | - | 35.5 (69.9 / 1.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 14.19 | 1.81x | row | - | - | 22.0 (43.3 / 0.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 12.82 | 1.83x | row | - | - | 24.4 (24.0 / 24.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.flatattention_12x1024x1024x64` | 36 | `attn_s4x4_b1024x512_async` | 134.55 | 1.81x | 1 | 32 | 37.2 | 4.6 (4.6 / 4.6) | async, 2 of 2 groups of 4x4 busy (6/6 KV heads), block 1024x512, padded q 1024 kv 1024 |
-| `vision.gelu_1024x3072` | 36 | `default` | 47.80 | 1.27x | row | 32 | - | 25.7 (51.4 / 0.0) | row kernel, default parameters, rows over all 32 clusters |
+| `vision.gelu_1024x3072` | 36 | `default` | 47.80 | 1.27x | row | - | - | 25.7 (51.4 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.gemm_1024x3072x768` | 36 | `splitN_x4y4g2_t256x128x128` | 93.96 | 1.66x | 1 | 32 | 78.5 | 21.3 (32.7 / 9.8) | splitN, 2 group(s) of 4x4, tile 256x128x128, padded 1024x3072x768 |
 | `vision.gemm_1024x768x3072` | 36 | `splitN_x4y4g2_t256x96x128` | 111.94 | 1.87x | 1 | 32 | 65.9 | 16.5 (24.7 / 8.2) | splitN, 2 group(s) of 4x4, tile 256x96x128, padded 1024x768x3072 |
 | `vision.gemm_1024x768x768` | 3 | `splitN_x4y4g2_t256x96x128` | 33.82 | 1.65x | 1 | 32 | 54.5 | 17.0 (27.2 / 6.8) | splitN, 2 group(s) of 4x4, tile 256x96x128, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_xfrom` | 36 | `splitN_x4y4g2_t256x96x64` | 39.94 | 1.60x | 1 | 32 | 46.1 | 14.4 (23.1 / 5.8) | splitN, 2 group(s) of 4x4, tile 256x96x64, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_zto` | 36 | `splitN_x4y4g2_t256x64x192` | 43.14 | 1.48x | 2 | 32 | 42.7 | 22.5 (38.0 / 7.1) | splitN, 2 group(s) of 4x4, tile 256x64x192, padded 1024x1024x768 |
 | `vision.gemm_1024x768x768_zto_pZs` | 72 | `splitN_x4y4g2_t256x64x192` | 42.29 | 1.55x | 2 | 32 | 43.6 | 23.0 (29.0 / 17.0) | splitN, 2 group(s) of 4x4, tile 256x64x192, padded 1024x1024x768 |
-| `vision.layernorm_1024x768` | 75 | `default` | 16.84 | 1.49x | row | 32 | - | 19.3 (18.2 / 20.5) | row kernel, default parameters, rows over all 32 clusters |
-| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 20.77 | 1.04x | row | 32 | - | 44.3 (88.7 / 0.0) | row kernel, default parameters, rows over all 32 clusters |
-| `connector.eltwise_scale_192x960_pOs` | 1 | `pipeline` | 3.33 | 1.50x | row | 32 | - | 21.6 (21.7 / 21.6) | row kernel, default parameters, rows over all 32 clusters |
+| `vision.layernorm_1024x768` | 75 | `default` | 16.84 | 1.49x | row | - | - | 19.3 (18.2 / 20.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 20.77 | 1.04x | row | - | - | 44.3 (88.7 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_scale_192x960_pOs` | 1 | `pipeline` | 3.33 | 1.50x | row | - | - | 21.6 (21.7 / 21.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `connector.gemm_192x960x12288` | 1 | `splitK_x4y2g4_t128x128x128` | 132.86 | 1.78x | 1 | 32 | 52.0 | 28.1 (19.3 / 37.0) | splitK, 4 group(s) of 4x2, tile 128x128x128, padded 256x1024x12288 |
-| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 5.31 | 1.16x | row | 32 | - | 25.5 (17.0 / 34.0) | row kernel, default parameters, rows over all 32 clusters |
+| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 5.31 | 1.16x | row | - | - | 25.5 (17.0 / 34.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s1x4_b768x128` | 25.62 | 1.50x | 1 | 20 | 13.5 | 5.0 (7.5 / 2.5) | collective, 5 of 8 groups of 1x4 busy (1/1/1/1/1 KV heads), block 768x128, padded q 256 kv 256 |
 | `prefix.gemm_241x2560x960` | 32 | `splitN_x2y2g8_t128x160x192` | 35.55 | 1.39x | 2 | 32 | 50.8 | 27.9 (28.8 / 27.0) | splitN, 8 group(s) of 2x2, tile 128x160x192, padded 256x2560x960 |
 | `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitN_x4y4g2_t64x64x256` | 13.65 | 1.23x | 1 | 32 | 16.6 | 16.9 (15.0 / 18.8) | splitN, 2 group(s) of 4x4, tile 64x64x256, padded 256x512x1024 |
 | `prefix.gemm_241x960x2560` | 16 | `splitK_x4y2g4_t128x128x128` | 33.07 | 1.55x | 2 | 32 | 54.7 | 24.8 (18.6 / 31.0) | splitK, 4 group(s) of 4x2, tile 128x128x128, padded 256x1024x2560 |
 | `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x4y2g4_t128x128x64` | 20.68 | 1.63x | 1 | 32 | 32.8 | 17.3 (14.9 / 19.8) | splitK, 4 group(s) of 4x2, tile 128x128x64, padded 256x1024x1024 |
 | `prefix.gemm_241x960x960_zto` | 16 | `splitN_x2y2g8_t128x64x192` | 22.41 | 1.54x | 1 | 32 | 30.2 | 28.0 (38.9 / 17.1) | splitN, 8 group(s) of 2x2, tile 128x64x192, padded 256x1024x960 |
-| `prefix.rmsnorm_241x960` | 33 | `default` | 8.44 | 1.82x | row | 32 | - | 10.7 (10.7 / 10.7) | row kernel, default parameters, rows over all 32 clusters |
-| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 6.05 | 1.79x | row | 32 | - | 8.2 (5.9 / 10.6) | row kernel, default parameters, rows over all 32 clusters |
-| `prefix.rope_241x960` | 16 | `default` | 7.39 | 1.36x | row | 32 | - | 19.7 (26.4 / 13.0) | row kernel, default parameters, rows over all 32 clusters |
-| `prefix.silu_gate_241x2560` | 16 | `default` | 13.75 | 1.31x | row | 32 | - | 26.2 (52.5 / 0.0) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 1.67 | 1.24x | row | 32 | - | 13.3 (8.8 / 17.7) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `default` | 1.42 | 1.35x | row | 32 | - | 0.7 (0.5 / 0.9) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 1.42 | 1.22x | row | 32 | - | 0.6 (0.9 / 0.3) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 1.46 | 1.08x | row | 32 | - | 13.5 (20.5 / 6.6) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 1.55 | 1.14x | row | 32 | - | 12.7 (9.4 / 15.9) | row kernel, default parameters, rows over all 32 clusters |
+| `prefix.rmsnorm_241x960` | 33 | `default` | 8.44 | 1.82x | row | - | - | 10.7 (10.7 / 10.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 6.05 | 1.79x | row | - | - | 8.2 (5.9 / 10.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x960` | 16 | `default` | 7.39 | 1.36x | row | - | - | 19.7 (26.4 / 13.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.silu_gate_241x2560` | 16 | `default` | 13.75 | 1.31x | row | - | - | 26.2 (52.5 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 1.67 | 1.24x | row | - | - | 13.3 (8.8 / 17.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `default` | 1.42 | 1.35x | row | - | - | 0.7 (0.5 / 0.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 1.42 | 1.22x | row | - | - | 0.6 (0.9 / 0.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 1.46 | 1.08x | row | - | - | 13.5 (20.5 / 6.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 1.55 | 1.14x | row | - | - | 12.7 (9.4 / 15.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s4x1_b192x256` | 12.38 | 1.03x | 1 | 20 | 5.8 | 4.5 (3.9 / 5.1) | collective, 5 of 8 groups of 4x1 busy (1/1/1/1/1 KV heads), block 192x256, padded q 64 kv 256 |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s4x1_b192x384` | 14.09 | 1.00x | 1 | 20 | 6.2 | 5.1 (3.4 / 6.8) | collective, 5 of 8 groups of 4x1 busy (1/1/1/1/1 KV heads), block 192x384, padded q 64 kv 384 |
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitN_x4y4g2_t64x64x64` | 9.69 | 1.06x | 1 | 32 | 7.8 | 9.2 (0.0 / 18.5) | splitN, 2 group(s) of 4x4, tile 64x64x64, padded 256x512x320 |
@@ -266,51 +266,51 @@ Per key: the setting kept, its time, the clusters it keeps busy, MFU (region pea
 | `expert.gemm_50x720x720` | 10 | `splitK_x4y1g8_t64x192x96` | 7.10 | 1.10x | 1 | 32 | 11.1 | 19.0 (5.4 / 32.5) | splitK, 8 group(s) of 4x1, tile 64x192x96, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y1g8_t64x192x64` | 8.15 | 1.08x | 1 | 32 | 12.9 | 21.6 (5.5 / 37.7) | splitK, 8 group(s) of 4x1, tile 64x192x64, padded 64x768x1024 |
 | `expert.gemm_50x960x720_zto` | 160 | `splitN_x4y1g4_t64x64x256` | 8.48 | 1.02x | 2 | 16 | 12.4 | 24.2 (12.1 / 36.2) | splitN, 4 group(s) of 4x1, tile 64x64x256, padded 64x1024x768 |
-| `expert.rmsnorm_50x720` | 330 | `default` | 2.41 | 1.51x | row | 32 | - | 6.2 (6.3 / 6.1) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.78 | 1.50x | row | 32 | - | 5.4 (3.9 / 6.9) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.rope_50x960` | 160 | `default` | 2.35 | 1.34x | row | 32 | - | 15.4 (20.8 / 10.1) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.silu_50x720` | 10 | `default` | 1.54 | 1.32x | row | 32 | - | 9.7 (19.3 / 0.1) | row kernel, default parameters, rows over all 32 clusters |
-| `expert.silu_gate_50x2048` | 160 | `default` | 2.80 | 1.17x | row | 32 | - | 21.5 (42.8 / 0.1) | row kernel, default parameters, rows over all 32 clusters |
+| `expert.rmsnorm_50x720` | 330 | `default` | 2.41 | 1.51x | row | - | - | 6.2 (6.3 / 6.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.78 | 1.50x | row | - | - | 5.4 (3.9 / 6.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x960` | 160 | `default` | 2.35 | 1.34x | row | - | - | 15.4 (20.8 / 10.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_50x720` | 10 | `default` | 1.54 | 1.32x | row | - | - | 9.7 (19.3 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_gate_50x2048` | 160 | `default` | 2.80 | 1.17x | row | - | - | 21.5 (42.8 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 
 ### 4 x 4
 
 | run key | calls | pick | µs | x 8x8 | S5 rank | active | MFU, % | BWU_traffic, % (W / S) | mapping |
 | --- | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |
-| `vision.addi_1024x768` | 36 | `default` | 32.50 | 2.52x | row | 16 | - | 14.2 (18.9 / 9.4) | row kernel, default parameters, rows over all 16 clusters |
-| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 32.51 | 2.64x | row | 16 | - | 14.2 (9.4 / 18.9) | row kernel, default parameters, rows over all 16 clusters |
-| `vision.addi_1024x768_pIsOs` | 72 | `default` | 32.75 | 2.52x | row | 16 | - | 14.1 (0.0 / 28.1) | row kernel, default parameters, rows over all 16 clusters |
-| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 24.65 | 2.09x | row | 16 | - | 18.7 (0.0 / 37.4) | row kernel, default parameters, rows over all 16 clusters |
-| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 48.11 | 1.66x | row | 16 | - | 25.8 (51.1 / 0.4) | row kernel, default parameters, rows over all 16 clusters |
-| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 24.69 | 3.15x | row | 16 | - | 12.5 (24.9 / 0.2) | row kernel, default parameters, rows over all 16 clusters |
-| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 24.75 | 3.53x | row | 16 | - | 12.5 (12.4 / 12.6) | row kernel, default parameters, rows over all 16 clusters |
+| `vision.addi_1024x768` | 36 | `default` | 32.50 | 2.52x | row | - | - | 14.2 (18.9 / 9.4) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 32.51 | 2.64x | row | - | - | 14.2 (9.4 / 18.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pIsOs` | 72 | `default` | 32.75 | 2.52x | row | - | - | 14.1 (0.0 / 28.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 24.65 | 2.09x | row | - | - | 18.7 (0.0 / 37.4) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 48.11 | 1.66x | row | - | - | 25.8 (51.1 / 0.4) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 24.69 | 3.15x | row | - | - | 12.5 (24.9 / 0.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 24.75 | 3.53x | row | - | - | 12.5 (12.4 / 12.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.flatattention_12x1024x1024x64` | 36 | `attn_s2x4_b1024x256_async` | 251.24 | 3.38x | 1 | 16 | 39.9 | 2.4 (2.4 / 2.4) | async, 2 of 2 groups of 2x4 busy (6/6 KV heads), block 1024x256, padded q 1024 kv 1024 |
-| `vision.gelu_1024x3072` | 36 | `default` | 69.83 | 1.86x | row | 16 | - | 17.6 (35.2 / 0.0) | row kernel, default parameters, rows over all 16 clusters |
+| `vision.gelu_1024x3072` | 36 | `default` | 69.83 | 1.86x | row | - | - | 17.6 (35.2 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.gemm_1024x3072x768` | 36 | `Nosplit_x4y4g1_t256x128x128` | 175.84 | 3.12x | 2 | 16 | 83.9 | 11.4 (17.5 / 5.3) | Nosplit, 1 group(s) of 4x4, tile 256x128x128, padded 1024x3072x768 |
 | `vision.gemm_1024x768x3072` | 36 | `Nosplit_x4y4g1_t128x192x192` | 163.47 | 2.73x | 1 | 16 | 90.2 | 10.3 (9.4 / 11.3) | Nosplit, 1 group(s) of 4x4, tile 128x192x192, padded 1024x768x3072 |
 | `vision.gemm_1024x768x768` | 3 | `Nosplit_x4y4g1_t128x192x192` | 47.71 | 2.33x | 1 | 16 | 77.3 | 11.3 (12.9 / 9.7) | Nosplit, 1 group(s) of 4x4, tile 128x192x192, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_xfrom` | 36 | `Nosplit_x4y4g1_t256x192x64` | 56.38 | 2.26x | 1 | 16 | 65.4 | 7.5 (10.9 / 4.1) | Nosplit, 1 group(s) of 4x4, tile 256x192x64, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_zto` | 36 | `Nosplit_x4y4g1_t256x64x192` | 52.63 | 1.81x | 1 | 16 | 70.0 | 13.9 (23.3 / 4.4) | Nosplit, 1 group(s) of 4x4, tile 256x64x192, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_zto_pZs` | 72 | `Nosplit_x4y4g1_t256x64x192` | 51.30 | 1.88x | 1 | 16 | 71.9 | 14.2 (18.0 / 10.5) | Nosplit, 1 group(s) of 4x4, tile 256x64x192, padded 1024x768x768 |
-| `vision.layernorm_1024x768` | 75 | `default` | 30.89 | 2.74x | row | 16 | - | 10.6 (10.0 / 11.2) | row kernel, default parameters, rows over all 16 clusters |
-| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 23.25 | 1.17x | row | 16 | - | 39.7 (79.3 / 0.1) | row kernel, default parameters, rows over all 16 clusters |
-| `connector.eltwise_scale_192x960_pOs` | 1 | `default` | 5.54 | 2.49x | row | 16 | - | 13.0 (13.0 / 13.1) | row kernel, default parameters, rows over all 16 clusters |
+| `vision.layernorm_1024x768` | 75 | `default` | 30.89 | 2.74x | row | - | - | 10.6 (10.0 / 11.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 23.25 | 1.17x | row | - | - | 39.7 (79.3 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_scale_192x960_pOs` | 1 | `default` | 5.54 | 2.49x | row | - | - | 13.0 (13.0 / 13.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `connector.gemm_192x960x12288` | 1 | `splitN_x2y2g4_t96x128x256` | 173.68 | 2.32x | 1 | 16 | 79.6 | 25.0 (21.7 / 28.3) | splitN, 4 group(s) of 2x2, tile 96x128x256, padded 192x1024x12288 |
-| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 10.09 | 2.20x | row | 16 | - | 13.4 (8.9 / 17.9) | row kernel, default parameters, rows over all 16 clusters |
+| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 10.09 | 2.20x | row | - | - | 13.4 (8.9 / 17.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s2x4_b768x256` | 44.00 | 2.57x | 1 | 16 | 15.8 | 2.9 (4.4 / 1.5) | collective, 2 of 2 groups of 2x4 busy (3/2 KV heads), block 768x256, padded q 256 kv 256 |
 | `prefix.gemm_241x2560x960` | 32 | `splitN_x1y1g16_t256x160x96` | 57.36 | 2.25x | 1 | 16 | 63.0 | 24.0 (31.3 / 16.7) | splitN, 16 group(s) of 1x1, tile 256x160x96, padded 256x2560x960 |
 | `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitN_x2y2g4_t128x64x192` | 16.73 | 1.51x | 1 | 16 | 27.0 | 18.7 (22.9 / 14.5) | splitN, 4 group(s) of 2x2, tile 128x64x192, padded 256x512x960 |
 | `prefix.gemm_241x960x2560` | 16 | `splitN_x2y2g4_t128x128x256` | 49.76 | 2.33x | 1 | 16 | 72.7 | 21.6 (22.6 / 20.6) | splitN, 4 group(s) of 2x2, tile 128x128x256, padded 256x1024x2560 |
 | `prefix.gemm_241x960x960_xfrom` | 16 | `splitN_x4y2g2_t128x128x64` | 27.23 | 2.14x | 2 | 16 | 49.8 | 12.4 (10.8 / 14.1) | splitN, 2 group(s) of 4x2, tile 128x128x64, padded 256x1024x960 |
 | `prefix.gemm_241x960x960_zto` | 16 | `splitN_x1y1g16_t256x64x160` | 25.30 | 1.74x | 2 | 16 | 53.6 | 40.0 (64.8 / 15.2) | splitN, 16 group(s) of 1x1, tile 256x64x160, padded 256x1024x960 |
-| `prefix.rmsnorm_241x960` | 33 | `default` | 16.12 | 3.48x | row | 16 | - | 5.6 (5.6 / 5.6) | row kernel, default parameters, rows over all 16 clusters |
-| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 12.00 | 3.55x | row | 16 | - | 4.1 (3.0 / 5.3) | row kernel, default parameters, rows over all 16 clusters |
-| `prefix.rope_241x960` | 16 | `default` | 13.20 | 2.43x | row | 16 | - | 11.0 (14.8 / 7.2) | row kernel, default parameters, rows over all 16 clusters |
-| `prefix.silu_gate_241x2560` | 16 | `default` | 17.54 | 1.67x | row | 16 | - | 20.6 (41.2 / 0.0) | row kernel, default parameters, rows over all 16 clusters |
-| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 2.78 | 2.05x | row | 16 | - | 8.0 (5.3 / 10.7) | row kernel, default parameters, rows over all 16 clusters |
-| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `pipeline` | 2.32 | 2.22x | row | 16 | - | 0.4 (0.3 / 0.6) | row kernel, default parameters, rows over all 16 clusters |
-| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 2.15 | 1.85x | row | 16 | - | 0.4 (0.6 / 0.1) | row kernel, default parameters, rows over all 16 clusters |
-| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 2.26 | 1.68x | row | 16 | - | 7.7 (13.2 / 2.2) | row kernel, default parameters, rows over all 16 clusters |
-| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 2.19 | 1.61x | row | 16 | - | 8.0 (6.7 / 9.2) | row kernel, default parameters, rows over all 16 clusters |
+| `prefix.rmsnorm_241x960` | 33 | `default` | 16.12 | 3.48x | row | - | - | 5.6 (5.6 / 5.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 12.00 | 3.55x | row | - | - | 4.1 (3.0 / 5.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x960` | 16 | `default` | 13.20 | 2.43x | row | - | - | 11.0 (14.8 / 7.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.silu_gate_241x2560` | 16 | `default` | 17.54 | 1.67x | row | - | - | 20.6 (41.2 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 2.78 | 2.05x | row | - | - | 8.0 (5.3 / 10.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `pipeline` | 2.32 | 2.22x | row | - | - | 0.4 (0.3 / 0.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 2.15 | 1.85x | row | - | - | 0.4 (0.6 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 2.26 | 1.68x | row | - | - | 7.7 (13.2 / 2.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 2.19 | 1.61x | row | - | - | 8.0 (6.7 / 9.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s2x1_b192x256` | 14.61 | 1.21x | 1 | 10 | 9.9 | 3.8 (3.3 / 4.4) | collective, 5 of 8 groups of 2x1 busy (1/1/1/1/1 KV heads), block 192x256, padded q 64 kv 256 |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s2x1_b192x192` | 24.77 | 1.76x | 1 | 10 | 7.0 | 2.9 (1.9 / 3.9) | collective, 5 of 8 groups of 2x1 busy (1/1/1/1/1 KV heads), block 192x192, padded q 64 kv 384 |
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitN_x2y2g4_t128x64x64` | 10.45 | 1.15x | 1 | 16 | 14.4 | 11.6 (0.0 / 23.3) | splitN, 4 group(s) of 2x2, tile 128x64x64, padded 256x512x320 |
@@ -323,51 +323,51 @@ Per key: the setting kept, its time, the clusters it keeps busy, MFU (region pea
 | `expert.gemm_50x720x720` | 10 | `splitK_x4y1g4_t64x192x96` | 7.76 | 1.20x | 1 | 16 | 20.4 | 17.4 (5.0 / 29.7) | splitK, 4 group(s) of 4x1, tile 64x192x96, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y1g4_t64x192x64` | 8.94 | 1.18x | 1 | 16 | 23.6 | 19.7 (5.0 / 34.4) | splitK, 4 group(s) of 4x1, tile 64x192x64, padded 64x768x1024 |
 | `expert.gemm_50x960x720_zto` | 160 | `splitN_x4y1g4_t64x64x256` | 8.42 | 1.02x | 1 | 16 | 25.0 | 24.3 (12.1 / 36.5) | splitN, 4 group(s) of 4x1, tile 64x64x256, padded 64x1024x768 |
-| `expert.rmsnorm_50x720` | 330 | `default` | 4.21 | 2.64x | row | 16 | - | 3.5 (3.6 / 3.5) | row kernel, default parameters, rows over all 16 clusters |
-| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 3.03 | 2.56x | row | 16 | - | 3.2 (2.3 / 4.1) | row kernel, default parameters, rows over all 16 clusters |
-| `expert.rope_50x960` | 160 | `default` | 3.60 | 2.05x | row | 16 | - | 10.1 (13.5 / 6.7) | row kernel, default parameters, rows over all 16 clusters |
-| `expert.silu_50x720` | 10 | `default` | 2.40 | 2.05x | row | 16 | - | 6.3 (12.4 / 0.1) | row kernel, default parameters, rows over all 16 clusters |
-| `expert.silu_gate_50x2048` | 160 | `default` | 4.37 | 1.83x | row | 16 | - | 13.7 (27.4 / 0.0) | row kernel, default parameters, rows over all 16 clusters |
+| `expert.rmsnorm_50x720` | 330 | `default` | 4.21 | 2.64x | row | - | - | 3.5 (3.6 / 3.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 3.03 | 2.56x | row | - | - | 3.2 (2.3 / 4.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x960` | 160 | `default` | 3.60 | 2.05x | row | - | - | 10.1 (13.5 / 6.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_50x720` | 10 | `default` | 2.40 | 2.05x | row | - | - | 6.3 (12.4 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_gate_50x2048` | 160 | `default` | 4.37 | 1.83x | row | - | - | 13.7 (27.4 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 
 ### 4 x 2
 
 | run key | calls | pick | µs | x 8x8 | S5 rank | active | MFU, % | BWU_traffic, % (W / S) | mapping |
 | --- | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |
-| `vision.addi_1024x768` | 36 | `default` | 58.22 | 4.51x | row | 8 | - | 7.9 (10.5 / 5.3) | row kernel, default parameters, rows over all 8 clusters |
-| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 58.16 | 4.73x | row | 8 | - | 7.9 (5.3 / 10.6) | row kernel, default parameters, rows over all 8 clusters |
-| `vision.addi_1024x768_pIsOs` | 72 | `default` | 57.44 | 4.41x | row | 8 | - | 8.0 (0.0 / 16.0) | row kernel, default parameters, rows over all 8 clusters |
-| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 45.98 | 3.90x | row | 8 | - | 10.0 (0.0 / 20.0) | row kernel, default parameters, rows over all 8 clusters |
-| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 66.20 | 2.29x | row | 8 | - | 18.6 (37.1 / 0.2) | row kernel, default parameters, rows over all 8 clusters |
-| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 48.73 | 6.21x | row | 8 | - | 6.3 (12.6 / 0.1) | row kernel, default parameters, rows over all 8 clusters |
-| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 48.82 | 6.97x | row | 8 | - | 6.3 (6.3 / 6.3) | row kernel, default parameters, rows over all 8 clusters |
+| `vision.addi_1024x768` | 36 | `default` | 58.22 | 4.51x | row | - | - | 7.9 (10.5 / 5.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 58.16 | 4.73x | row | - | - | 7.9 (5.3 / 10.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pIsOs` | 72 | `default` | 57.44 | 4.41x | row | - | - | 8.0 (0.0 / 16.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 45.98 | 3.90x | row | - | - | 10.0 (0.0 / 20.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 66.20 | 2.29x | row | - | - | 18.6 (37.1 / 0.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 48.73 | 6.21x | row | - | - | 6.3 (12.6 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 48.82 | 6.97x | row | - | - | 6.3 (6.3 / 6.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.flatattention_12x1024x1024x64` | 36 | `attn_s2x2_b512x256_async` | 491.83 | 6.62x | 1 | 8 | 40.8 | 1.9 (1.2 / 2.5) | async, 2 of 2 groups of 2x2 busy (6/6 KV heads), block 512x256, padded q 1024 kv 1024 |
-| `vision.gelu_1024x3072` | 36 | `default` | 122.00 | 3.25x | row | 8 | - | 10.1 (20.1 / 0.0) | row kernel, default parameters, rows over all 8 clusters |
+| `vision.gelu_1024x3072` | 36 | `default` | 122.00 | 3.25x | row | - | - | 10.1 (20.1 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.gemm_1024x3072x768` | 36 | `splitN_x1y1g8_t256x128x128` | 342.88 | 6.08x | 4 | 8 | 86.0 | 17.9 (25.1 / 10.7) | splitN, 8 group(s) of 1x1, tile 256x128x128, padded 1024x3072x768 |
 | `vision.gemm_1024x768x3072` | 36 | `splitN_x2y2g2_t128x192x192` | 325.41 | 5.44x | 1 | 8 | 90.6 | 9.9 (8.5 / 11.3) | splitN, 2 group(s) of 2x2, tile 128x192x192, padded 1024x768x3072 |
 | `vision.gemm_1024x768x768` | 3 | `splitN_x2y2g2_t128x192x128` | 91.89 | 4.49x | 3 | 8 | 80.2 | 10.0 (10.0 / 10.0) | splitN, 2 group(s) of 2x2, tile 128x192x128, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_xfrom` | 36 | `splitN_x2y2g2_t256x192x64` | 107.08 | 4.29x | 1 | 8 | 68.9 | 6.5 (8.6 / 4.3) | splitN, 2 group(s) of 2x2, tile 256x192x64, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_zto` | 36 | `splitN_x2y2g2_t256x64x192` | 117.14 | 4.02x | 1 | 8 | 62.9 | 11.1 (18.4 / 3.9) | splitN, 2 group(s) of 2x2, tile 256x64x192, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_zto_pZs` | 72 | `splitN_x2y2g2_t256x64x192` | 115.03 | 4.21x | 1 | 8 | 64.1 | 11.3 (16.0 / 6.7) | splitN, 2 group(s) of 2x2, tile 256x64x192, padded 1024x768x768 |
-| `vision.layernorm_1024x768` | 75 | `default` | 59.62 | 5.29x | row | 8 | - | 5.5 (5.2 / 5.8) | row kernel, default parameters, rows over all 8 clusters |
-| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 33.44 | 1.68x | row | 8 | - | 27.5 (55.1 / 0.0) | row kernel, default parameters, rows over all 8 clusters |
-| `connector.eltwise_scale_192x960_pOs` | 1 | `pipeline` | 9.78 | 4.40x | row | 8 | - | 7.4 (7.4 / 7.3) | row kernel, default parameters, rows over all 8 clusters |
+| `vision.layernorm_1024x768` | 75 | `default` | 59.62 | 5.29x | row | - | - | 5.5 (5.2 / 5.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 33.44 | 1.68x | row | - | - | 27.5 (55.1 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_scale_192x960_pOs` | 1 | `pipeline` | 9.78 | 4.40x | row | - | - | 7.4 (7.4 / 7.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `connector.gemm_192x960x12288` | 1 | `splitN_x1y1g8_t192x128x192` | 316.07 | 4.23x | 1 | 8 | 87.5 | 19.6 (23.6 / 15.5) | splitN, 8 group(s) of 1x1, tile 192x128x192, padded 192x1024x12288 |
-| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 15.98 | 3.48x | row | 8 | - | 8.5 (5.7 / 11.3) | row kernel, default parameters, rows over all 8 clusters |
+| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 15.98 | 3.48x | row | - | - | 8.5 (5.7 / 11.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s1x1_b256x128` | 85.20 | 4.97x | 2 | 5 | 16.3 | 2.2 (2.2 / 2.3) | collective, 5 of 8 groups of 1x1 busy (1/1/1/1/1 KV heads), block 256x128, padded q 256 kv 256 |
 | `prefix.gemm_241x2560x960` | 32 | `splitN_x2y2g2_t128x128x192` | 99.45 | 3.90x | 1 | 8 | 72.7 | 10.9 (12.2 / 9.7) | splitN, 2 group(s) of 2x2, tile 128x128x192, padded 256x2560x960 |
 | `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitN_x1y1g8_t256x64x192` | 22.29 | 2.01x | 1 | 8 | 40.5 | 22.7 (34.4 / 10.9) | splitN, 8 group(s) of 1x1, tile 256x64x192, padded 256x512x960 |
 | `prefix.gemm_241x960x2560` | 16 | `splitN_x1y1g8_t256x128x128` | 92.55 | 4.34x | 2 | 8 | 78.1 | 17.1 (23.2 / 11.1) | splitN, 8 group(s) of 1x1, tile 256x128x128, padded 256x1024x2560 |
 | `prefix.gemm_241x960x960_xfrom` | 16 | `splitN_x1y1g8_t256x128x64` | 46.81 | 3.68x | 2 | 8 | 57.9 | 13.4 (18.6 / 8.2) | splitN, 8 group(s) of 1x1, tile 256x128x64, padded 256x1024x960 |
 | `prefix.gemm_241x960x960_zto` | 16 | `splitN_x1y1g8_t256x64x192` | 43.16 | 2.98x | 1 | 8 | 62.8 | 23.4 (38.0 / 8.9) | splitN, 8 group(s) of 1x1, tile 256x64x192, padded 256x1024x960 |
-| `prefix.rmsnorm_241x960` | 33 | `default` | 29.62 | 6.39x | row | 8 | - | 3.0 (3.0 / 3.0) | row kernel, default parameters, rows over all 8 clusters |
-| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 20.39 | 6.02x | row | 8 | - | 2.4 (1.7 / 3.1) | row kernel, default parameters, rows over all 8 clusters |
-| `prefix.rope_241x960` | 16 | `default` | 24.66 | 4.55x | row | 8 | - | 5.9 (7.9 / 3.9) | row kernel, default parameters, rows over all 8 clusters |
-| `prefix.silu_gate_241x2560` | 16 | `default` | 30.74 | 2.94x | row | 8 | - | 11.8 (23.5 / 0.0) | row kernel, default parameters, rows over all 8 clusters |
-| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 4.33 | 3.20x | row | 8 | - | 5.1 (3.4 / 6.8) | row kernel, default parameters, rows over all 8 clusters |
-| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `pipeline` | 3.29 | 3.14x | row | 8 | - | 0.3 (0.2 / 0.4) | row kernel, default parameters, rows over all 8 clusters |
-| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 3.35 | 2.89x | row | 8 | - | 0.2 (0.4 / 0.0) | row kernel, default parameters, rows over all 8 clusters |
-| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 3.32 | 2.46x | row | 8 | - | 4.9 (9.0 / 0.8) | row kernel, default parameters, rows over all 8 clusters |
-| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 3.34 | 2.44x | row | 8 | - | 4.9 (4.4 / 5.3) | row kernel, default parameters, rows over all 8 clusters |
+| `prefix.rmsnorm_241x960` | 33 | `default` | 29.62 | 6.39x | row | - | - | 3.0 (3.0 / 3.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 20.39 | 6.02x | row | - | - | 2.4 (1.7 / 3.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x960` | 16 | `default` | 24.66 | 4.55x | row | - | - | 5.9 (7.9 / 3.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.silu_gate_241x2560` | 16 | `default` | 30.74 | 2.94x | row | - | - | 11.8 (23.5 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 4.33 | 3.20x | row | - | - | 5.1 (3.4 / 6.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `pipeline` | 3.29 | 3.14x | row | - | - | 0.3 (0.2 / 0.4) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 3.35 | 2.89x | row | - | - | 0.2 (0.4 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 3.32 | 2.46x | row | - | - | 4.9 (9.0 / 0.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 3.34 | 2.44x | row | - | - | 4.9 (4.4 / 5.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s1x1_b192x128` | 22.97 | 1.91x | 1 | 5 | 12.5 | 2.4 (2.1 / 2.8) | collective, 5 of 8 groups of 1x1 busy (1/1/1/1/1 KV heads), block 192x128, padded q 64 kv 256 |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s1x1_b192x128` | 33.34 | 2.37x | 2 | 5 | 10.4 | 2.2 (1.4 / 2.9) | collective, 5 of 8 groups of 1x1 busy (1/1/1/1/1 KV heads), block 192x128, padded q 64 kv 384 |
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitN_x1y1g8_t256x64x64` | 11.08 | 1.22x | 1 | 8 | 27.2 | 16.7 (0.0 / 33.5) | splitN, 8 group(s) of 1x1, tile 256x64x64, padded 256x512x320 |
@@ -380,51 +380,51 @@ Per key: the setting kept, its time, the clusters it keeps busy, MFU (region pea
 | `expert.gemm_50x720x720` | 10 | `splitK_x4y1g2_t64x192x128` | 9.35 | 1.45x | 2 | 8 | 33.9 | 14.4 (4.1 / 24.7) | splitK, 2 group(s) of 4x1, tile 64x192x128, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y1g2_t64x192x64` | 13.69 | 1.81x | 1 | 8 | 30.8 | 12.9 (3.3 / 22.5) | splitK, 2 group(s) of 4x1, tile 64x192x64, padded 64x768x1024 |
 | `expert.gemm_50x960x720_zto` | 160 | `splitN_x1y1g8_t64x64x256` | 15.25 | 1.84x | 5 (seed) | 8 | 27.7 | 21.0 (21.8 / 20.1) | splitN, 8 group(s) of 1x1, tile 64x64x256, padded 64x1024x768 |
-| `expert.rmsnorm_50x720` | 330 | `default` | 6.56 | 4.12x | row | 8 | - | 2.3 (2.4 / 2.2) | row kernel, default parameters, rows over all 8 clusters |
-| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 4.73 | 4.00x | row | 8 | - | 2.1 (1.5 / 2.7) | row kernel, default parameters, rows over all 8 clusters |
-| `expert.rope_50x960` | 160 | `default` | 6.61 | 3.77x | row | 8 | - | 5.5 (7.4 / 3.7) | row kernel, default parameters, rows over all 8 clusters |
-| `expert.silu_50x720` | 10 | `default` | 3.58 | 3.06x | row | 8 | - | 4.2 (8.3 / 0.1) | row kernel, default parameters, rows over all 8 clusters |
-| `expert.silu_gate_50x2048` | 160 | `default` | 7.12 | 2.97x | row | 8 | - | 8.5 (16.9 / 0.0) | row kernel, default parameters, rows over all 8 clusters |
+| `expert.rmsnorm_50x720` | 330 | `default` | 6.56 | 4.12x | row | - | - | 2.3 (2.4 / 2.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 4.73 | 4.00x | row | - | - | 2.1 (1.5 / 2.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x960` | 160 | `default` | 6.61 | 3.77x | row | - | - | 5.5 (7.4 / 3.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_50x720` | 10 | `default` | 3.58 | 3.06x | row | - | - | 4.2 (8.3 / 0.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_gate_50x2048` | 160 | `default` | 7.12 | 2.97x | row | - | - | 8.5 (16.9 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 
 ### 2 x 2
 
 | run key | calls | pick | µs | x 8x8 | S5 rank | active | MFU, % | BWU_traffic, % (W / S) | mapping |
 | --- | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |
-| `vision.addi_1024x768` | 36 | `default` | 115.65 | 8.95x | row | 4 | - | 4.0 (5.3 / 2.7) | row kernel, default parameters, rows over all 4 clusters |
-| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 115.67 | 9.40x | row | 4 | - | 4.0 (2.7 / 5.3) | row kernel, default parameters, rows over all 4 clusters |
-| `vision.addi_1024x768_pIsOs` | 72 | `default` | 126.75 | 9.74x | row | 4 | - | 3.6 (0.0 / 7.3) | row kernel, default parameters, rows over all 4 clusters |
-| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 96.75 | 8.20x | row | 4 | - | 4.8 (0.0 / 9.5) | row kernel, default parameters, rows over all 4 clusters |
-| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 130.55 | 4.51x | row | 4 | - | 9.4 (18.8 / 0.0) | row kernel, default parameters, rows over all 4 clusters |
-| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 96.57 | 12.31x | row | 4 | - | 3.2 (6.4 / 0.0) | row kernel, default parameters, rows over all 4 clusters |
-| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 96.68 | 13.80x | row | 4 | - | 3.2 (3.2 / 3.2) | row kernel, default parameters, rows over all 4 clusters |
+| `vision.addi_1024x768` | 36 | `default` | 115.65 | 8.95x | row | - | - | 4.0 (5.3 / 2.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pBwIsOs` | 72 | `default` | 115.67 | 9.40x | row | - | - | 4.0 (2.7 / 5.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.addi_1024x768_pIsOs` | 72 | `default` | 126.75 | 9.74x | row | - | - | 3.6 (0.0 / 7.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_add_1024x768_pIsOs` | 3 | `pipeline` | 96.75 | 8.20x | row | - | - | 4.8 (0.0 / 9.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x3072` | 36 | `pipeline` | 130.55 | 4.51x | row | - | - | 9.4 (18.8 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768` | 72 | `pipeline` | 96.57 | 12.31x | row | - | - | 3.2 (6.4 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `vision.eltwise_bias_1024x768_pOs` | 3 | `pipeline` | 96.68 | 13.80x | row | - | - | 3.2 (3.2 / 3.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.flatattention_12x1024x1024x64` | 36 | `attn_s1x2_b512x128_async` | 836.61 | 11.27x | 1 | 4 | 47.9 | 1.1 (0.7 / 1.5) | async, 2 of 2 groups of 1x2 busy (6/6 KV heads), block 512x128, padded q 1024 kv 1024 |
-| `vision.gelu_1024x3072` | 36 | `default` | 219.90 | 5.86x | row | 4 | - | 5.6 (11.2 / 0.0) | row kernel, default parameters, rows over all 4 clusters |
+| `vision.gelu_1024x3072` | 36 | `default` | 219.90 | 5.86x | row | - | - | 5.6 (11.2 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `vision.gemm_1024x3072x768` | 36 | `splitN_x1y1g4_t256x128x128` | 666.44 | 11.81x | 2 | 4 | 88.5 | 9.2 (12.9 / 5.5) | splitN, 4 group(s) of 1x1, tile 256x128x128, padded 1024x3072x768 |
 | `vision.gemm_1024x768x3072` | 36 | `splitN_x1y1g4_t128x192x192` | 638.06 | 10.66x | 1 | 4 | 92.4 | 9.9 (8.2 / 11.6) | splitN, 4 group(s) of 1x1, tile 128x192x192, padded 1024x768x3072 |
 | `vision.gemm_1024x768x768` | 3 | `splitN_x1y1g4_t128x192x192` | 171.56 | 8.38x | 4 | 4 | 85.9 | 9.8 (8.9 / 10.7) | splitN, 4 group(s) of 1x1, tile 128x192x192, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_xfrom` | 36 | `splitN_x1y1g4_t256x192x64` | 203.87 | 8.16x | 1 | 4 | 72.3 | 6.0 (7.5 / 4.5) | splitN, 4 group(s) of 1x1, tile 256x192x64, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_zto` | 36 | `splitN_x1y1g4_t256x64x192` | 185.36 | 6.36x | 1 | 4 | 79.6 | 13.3 (21.5 / 5.0) | splitN, 4 group(s) of 1x1, tile 256x64x192, padded 1024x768x768 |
 | `vision.gemm_1024x768x768_zto_pZs` | 72 | `splitN_x1y1g4_t256x64x192` | 185.34 | 6.78x | 1 | 4 | 79.6 | 13.3 (19.9 / 6.6) | splitN, 4 group(s) of 1x1, tile 256x64x192, padded 1024x768x768 |
-| `vision.layernorm_1024x768` | 75 | `default` | 115.66 | 10.26x | row | 4 | - | 2.8 (2.7 / 3.0) | row kernel, default parameters, rows over all 4 clusters |
-| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 36.33 | 1.82x | row | 4 | - | 25.4 (50.7 / 0.0) | row kernel, default parameters, rows over all 4 clusters |
-| `connector.eltwise_scale_192x960_pOs` | 1 | `default` | 21.48 | 9.67x | row | 4 | - | 3.4 (3.3 / 3.4) | row kernel, default parameters, rows over all 4 clusters |
+| `vision.layernorm_1024x768` | 75 | `default` | 115.66 | 10.26x | row | - | - | 2.8 (2.7 / 3.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 36.33 | 1.82x | row | - | - | 25.4 (50.7 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `connector.eltwise_scale_192x960_pOs` | 1 | `default` | 21.48 | 9.67x | row | - | - | 3.4 (3.3 / 3.4) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `connector.gemm_192x960x12288` | 1 | `splitN_x1y1g4_t192x128x192` | 627.53 | 8.39x | 1 | 4 | 88.1 | 9.9 (11.9 / 7.8) | splitN, 4 group(s) of 1x1, tile 192x128x192, padded 192x1024x12288 |
-| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 31.11 | 6.77x | row | 4 | - | 4.4 (2.9 / 5.8) | row kernel, default parameters, rows over all 4 clusters |
+| `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 31.11 | 6.77x | row | - | - | 4.4 (2.9 / 5.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s1x2_b384x128` | 136.71 | 7.98x | 3 | 4 | 20.3 | 1.2 (1.4 / 0.9) | collective, 2 of 2 groups of 1x2 busy (3/2 KV heads), block 384x128, padded q 256 kv 256 |
 | `prefix.gemm_241x2560x960` | 32 | `splitN_x1y1g4_t256x128x96` | 177.58 | 6.96x | 1 | 4 | 81.4 | 8.8 (12.2 / 5.4) | splitN, 4 group(s) of 1x1, tile 256x128x96, padded 256x2560x960 |
 | `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitN_x1y1g4_t256x64x192` | 39.02 | 3.52x | 4 | 4 | 46.3 | 13.0 (19.7 / 6.2) | splitN, 4 group(s) of 1x1, tile 256x64x192, padded 256x512x960 |
 | `prefix.gemm_241x960x2560` | 16 | `splitN_x1y1g4_t256x128x128` | 179.39 | 8.41x | 2 | 4 | 80.6 | 8.8 (12.0 / 5.7) | splitN, 4 group(s) of 1x1, tile 256x128x128, padded 256x1024x2560 |
 | `prefix.gemm_241x960x960_xfrom` | 16 | `splitN_x1y1g4_t256x128x64` | 88.20 | 6.93x | 3 | 4 | 61.5 | 7.1 (9.9 / 4.4) | splitN, 4 group(s) of 1x1, tile 256x128x64, padded 256x1024x960 |
 | `prefix.gemm_241x960x960_zto` | 16 | `splitN_x1y1g4_t256x64x192` | 75.41 | 5.20x | 1 | 4 | 71.9 | 13.4 (21.7 / 5.1) | splitN, 4 group(s) of 1x1, tile 256x64x192, padded 256x1024x960 |
-| `prefix.rmsnorm_241x960` | 33 | `default` | 57.59 | 12.42x | row | 4 | - | 1.6 (1.6 / 1.6) | row kernel, default parameters, rows over all 4 clusters |
-| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 41.99 | 12.40x | row | 4 | - | 1.2 (0.8 / 1.5) | row kernel, default parameters, rows over all 4 clusters |
-| `prefix.rope_241x960` | 16 | `default` | 48.70 | 8.98x | row | 4 | - | 3.0 (4.0 / 2.0) | row kernel, default parameters, rows over all 4 clusters |
-| `prefix.silu_gate_241x2560` | 16 | `default` | 59.14 | 5.65x | row | 4 | - | 6.1 (12.2 / 0.0) | row kernel, default parameters, rows over all 4 clusters |
-| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 6.71 | 4.96x | row | 4 | - | 3.3 (2.2 / 4.4) | row kernel, default parameters, rows over all 4 clusters |
-| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `pipeline` | 6.81 | 6.50x | row | 4 | - | 0.2 (0.1 / 0.2) | row kernel, default parameters, rows over all 4 clusters |
-| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 6.83 | 5.88x | row | 4 | - | 0.1 (0.2 / 0.0) | row kernel, default parameters, rows over all 4 clusters |
-| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 5.47 | 4.06x | row | 4 | - | 2.9 (5.5 / 0.3) | row kernel, default parameters, rows over all 4 clusters |
-| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 5.56 | 4.07x | row | 4 | - | 2.8 (2.6 / 3.0) | row kernel, default parameters, rows over all 4 clusters |
+| `prefix.rmsnorm_241x960` | 33 | `default` | 57.59 | 12.42x | row | - | - | 1.6 (1.6 / 1.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 41.99 | 12.40x | row | - | - | 1.2 (0.8 / 1.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.rope_241x960` | 16 | `default` | 48.70 | 8.98x | row | - | - | 3.0 (4.0 / 2.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `prefix.silu_gate_241x2560` | 16 | `default` | 59.14 | 5.65x | row | - | - | 6.1 (12.2 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.addi_50x720_pBwIsOs` | 320 | `default` | 6.71 | 4.96x | row | - | - | 3.3 (2.2 / 4.4) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_axpy_50x32_pIsOsZw` | 10 | `pipeline` | 6.81 | 6.50x | row | - | - | 0.2 (0.1 / 0.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x32` | 10 | `pipeline` | 6.83 | 5.88x | row | - | - | 0.1 (0.2 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720` | 20 | `pipeline` | 5.47 | 4.06x | row | - | - | 2.9 (5.5 / 0.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.eltwise_bias_50x720_pOs` | 10 | `pipeline` | 5.56 | 4.07x | row | - | - | 2.8 (2.6 / 3.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s2x1_b192x256` | 40.59 | 3.37x | 1 | 4 | 14.2 | 1.4 (1.2 / 1.6) | collective, 2 of 2 groups of 2x1 busy (3/2 KV heads), block 192x256, padded q 64 kv 256 |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s1x1_b192x128` | 64.11 | 4.56x | 2 | 3 | 10.8 | 1.1 (0.7 / 1.5) | collective, 3 of 4 groups of 1x1 busy (2/2/1 KV heads), block 192x128, padded q 64 kv 384 |
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitN_x1y1g4_t256x64x64` | 21.25 | 2.33x | 1 | 4 | 28.4 | 8.7 (0.0 / 17.5) | splitN, 4 group(s) of 1x1, tile 256x64x64, padded 256x512x320 |
@@ -437,11 +437,11 @@ Per key: the setting kept, its time, the clusters it keeps busy, MFU (region pea
 | `expert.gemm_50x720x720` | 10 | `splitN_x2y1g2_t64x192x192` | 13.57 | 2.10x | 4 | 4 | 46.6 | 10.6 (4.3 / 17.0) | splitN, 2 group(s) of 2x1, tile 64x192x192, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitN_x1y1g4_t64x192x64` | 20.30 | 2.69x | 1 | 4 | 41.6 | 9.9 (5.7 / 14.2) | splitN, 4 group(s) of 1x1, tile 64x192x64, padded 64x768x960 |
 | `expert.gemm_50x960x720_zto` | 160 | `splitN_x1y1g4_t64x64x256` | 26.00 | 3.14x | 1 | 4 | 32.4 | 12.3 (12.8 / 11.8) | splitN, 4 group(s) of 1x1, tile 64x64x256, padded 64x1024x768 |
-| `expert.rmsnorm_50x720` | 330 | `default` | 11.82 | 7.42x | row | 4 | - | 1.3 (1.3 / 1.3) | row kernel, default parameters, rows over all 4 clusters |
-| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 8.39 | 7.09x | row | 4 | - | 1.2 (0.8 / 1.5) | row kernel, default parameters, rows over all 4 clusters |
-| `expert.rope_50x960` | 160 | `default` | 12.49 | 7.13x | row | 4 | - | 2.9 (3.9 / 1.9) | row kernel, default parameters, rows over all 4 clusters |
-| `expert.silu_50x720` | 10 | `default` | 6.33 | 5.42x | row | 4 | - | 2.4 (4.7 / 0.0) | row kernel, default parameters, rows over all 4 clusters |
-| `expert.silu_gate_50x2048` | 160 | `default` | 12.12 | 5.06x | row | 4 | - | 4.9 (9.9 / 0.0) | row kernel, default parameters, rows over all 4 clusters |
+| `expert.rmsnorm_50x720` | 330 | `default` | 11.82 | 7.42x | row | - | - | 1.3 (1.3 / 1.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 8.39 | 7.09x | row | - | - | 1.2 (0.8 / 1.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.rope_50x960` | 160 | `default` | 12.49 | 7.13x | row | - | - | 2.9 (3.9 / 1.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_50x720` | 10 | `default` | 6.33 | 5.42x | row | - | - | 2.4 (4.7 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
+| `expert.silu_gate_50x2048` | 160 | `default` | 12.12 | 5.06x | row | - | - | 4.9 (9.9 / 0.0) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 
 ## S5 ranking per region
 

@@ -42,6 +42,9 @@ PICK, SWEEP, SUMMARY, REGRESS = ("region_pick_h1.csv", "region_sweep_h1.csv", "r
 REF = m.REGION_REF
 S5_TOP = 4                  # region_sweep.S7_TOP: the S5 model's top N simulated per key and region
 EDGES = ("west", "south")
+# row kernels: which clusters get rows depends on the kernel's row rank and block size (traces at 8 x 8 show 50 or
+# 64 active clusters for 50-row shapes, per kernel); no trace on a region, so no active count is shown
+ROW_TEXT = "row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region)"
 
 
 def is_region_check(c: dict) -> bool:
@@ -350,8 +353,9 @@ def render_md(ex, d: dict) -> str:
         L.append(f"| `{k['key']}` | {k['calls']} | {_f(k['ai'])} | {_f(k['act'] / 1e6, 3)} | {_f(k['wt'] / 1e6, 3)} | "
                  f"{_f(k['ref']['ns'] / 1e3 if k['ref']['ns'] else None, 2)} | " + " | ".join(cells) + " |")
     L += ["", "## Picks per region", "",
-          "Per key: the setting kept, its time, the clusters it keeps busy, MFU (region peak) and BWU_traffic, % "
-          "total (west / south). Mapping text from the run's generated kernel header.", ""]
+          "Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, attention; row kernels: "
+          "-), MFU (region peak) and BWU_traffic, % total (west / south). Mapping text from the run's generated "
+          "kernel header.", ""]
     for name, rx, ry, get in [("8 x 8 reference (S2 rerun of the h1_psweep picks)", ref["rx"], ref["ry"],
                                lambda k: k["ref"])] + \
             [(f"{r['rx']} x {r['ry']}", r["rx"], r["ry"], (lambda R: lambda k: k["by"].get(R))(r["name"])) for r in regs]:
@@ -371,8 +375,8 @@ def render_md(ex, d: dict) -> str:
                                       f"{p['s5_rank']}" + (" (seed)" if p["via"] == "seed" else ""))
             L.append(f"| `{k['key']}` | {k['calls']} | `{p['cand']}` | {_f(p['ns'] / 1e3, 2)} | "
                      + ("" if is_ref else f"{_x(p['x'])} | {rank} | ")
-                     + f"{s['active'] if s else rx * ry} | {_mfu(p['mfu'])} | {_bwu(p['bwu'])} | "
-                     f"{s['text'] if s else 'row kernel, default parameters, rows over all ' + str(rx * ry) + ' clusters'} |")
+                     + f"{s['active'] if s else '-'} | {_mfu(p['mfu'])} | {_bwu(p['bwu'])} | "
+                     f"{s['text'] if s else ROW_TEXT} |")
         L.append("")
     L += ["## S5 ranking per region", "",
           f"GEMM and attention keys only (row kernels run at default parameters, D7). Per region: where the fastest "
