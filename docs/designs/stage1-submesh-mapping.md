@@ -275,6 +275,25 @@ Methods and works below are from background knowledge, **not yet in the wiki** e
 The prototype and the literature ingest (CoSA, Timeloop, AutoSA, Soter) are optional and wait for the
 owner.
 
+### 5.6 Model structure: per-kernel models or one engine (candidate, not decided)
+
+The S5 model shares its primitives across kernels (DMA load `ld`, multicast `bc`, reduction, RedMulE
+call time, HBM edge rate) but the schedule (which primitive runs in which loop, what overlaps, where
+the barriers are) is hard-coded per kernel in `gemm_ns` and `attn_ns`, and the fitted constants
+(`c_k`, `c_mn`, `c_it`, ...) absorb each kernel's code. Every kernel change (splitK race fix R-C5b
+added `c_mn,red`) and every arch change (H1b) needs a refit, and every new kernel (fused row kernels,
+MLIR-generated kernels, goal 1) needs a new hand-written model.
+
+| Option | What is shared | What each kernel supplies | Cost |
+| --- | --- | --- | --- |
+| (i) keep per-kernel models (today) | primitive costs | a model function plus fitted constants | refit per kernel change and per arch |
+| (ii) one engine plus a schedule description per kernel, as TileSight (arXiv 2607.22432) | primitive costs calibrated by microbenchmarks (barrier cost vs participating clusters, DMA issue, multicast, RedMulE call, Spatz op rates), an overlap rule (per-resource times, dependencies, prologue / steady state / epilogue) | loop structure, primitives per step, sync points, resident buffers | engine work; microbenchmarks per arch; no per-kernel fit |
+| (iii) learned model over program features | nothing hand-written | nothing | many simulator runs per arch; little gain on spaces of a few thousand points (§5.2 (f)) |
+
+The H1b refit under D10 is the first evidence: the closer the calibrated variant's regret is to the
+all-fitted variant's, the more of the model (ii) can carry without fitting. To be discussed with the
+H1b results.
+
 --------------------------------------------------------------------------------
 
 ## 6. Decisions (owner, 2026-12-02)
