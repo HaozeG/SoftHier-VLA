@@ -69,21 +69,26 @@ D = 64
 
 # pilot set (S6): regions 4x4 (wave A) and 2x4 (wave B); per stage a GEMM with a large pool and, where cheap, one
 # with a small pool, and one attention shape. Cut to stay inside the run budget (measured wall time per run: vision
-# attention ~62 s, vision / prefix GEMM 20-28 s, expert 11-14 s): vision attention (async fails on regions, L7, and
-# its synchronous pool costs ~2 h), the second vision and prefix GEMMs, the connector.
+# attention ~62 s, vision / prefix GEMM 20-28 s, expert 11-14 s): vision attention (its pool on 4x4 / 2x4 has no
+# legal async setting, L7, and its synchronous pool costs ~2 h), the second vision and prefix GEMMs, the connector.
 PILOT_KEYS = ["vision.gemm_1024x768x768",
               "prefix.gemm_241x2560x960", "prefix.flatattention_15x241x241x64",
               "expert.gemm_50x720x720", "expert.gemm_50x32x720", "expert.flatattention_15x50x241x64"]
 PILOT_REGIONS = ["4x4", "2x4"]
-# L7 (found in S6): FlatAttention async mode fails the output check on every region below 8 x 8 tried (vision
-# 12x1024x1024x64 on 4x4 and 2x4, 11 settings). Workaround here: async candidates are dropped from the pool on a region
-# below the full chip (ASYNC_ON_REGION = False); the gap set still runs them (allow_async).
+# L7 (found in S6): FlatAttention async mode fails the output check whenever sx < 8 (the chip width), on every region
+# tried (vision 12x1024x1024x64: 11 settings on 4x4, 1 on 2x4, s4x4 on 8x4) and at 8x8 (L6, s4x8); every async run
+# with sx = 8 passes (8x8 pick s8x4; on 8x4 s8x4 and s8x2). So L6 is one case of L7. Inference, not checked in the
+# kernel: flatasync_run's multicasts use chip-wide masks (ARCH_NUM_CLUSTER_X / _Y - 1), unlike the collective mode.
+# Workaround here: on a region below the full chip, async candidates with sx < chip X are dropped from the pool
+# (ASYNC_ON_REGION = False); the gap set still runs them (allow_async). The FULL baseline is not changed.
 ASYNC_ON_REGION = False
 # gap set: (key, region, what: a candidate name, "async" (S5-best async), "nosplit_span" (S5-best Nosplit group
 # spanning R), why)
 GAP = [
     ("vision.flatattention_12x1024x1024x64", "4x4", "async", "async attention on a region (S3 gap)"),
     ("vision.flatattention_12x1024x1024x64", "2x4", "async", "async attention on a region (S3 gap)"),
+    ("vision.flatattention_12x1024x1024x64", "8x4", "attn_s8x4_b1024x1024_async|attn_s8x2_b512x1024_async|attn_s4x4_b1024x512_async",
+     "L7 scope: async with sx = 8 (chip width) and sx = 4 on region 8x4"),
     # spanning Nosplit groups also run in the pilot set: vision.gemm_1024x768x768 Nosplit_x4y4g1 on 4x4 (S5 first
     # choice) and Nosplit_x2y4g1 on 2x4 (upstream seed; the generators build non-square Nosplit groups only from
     # upstream opt()); expert.gemm_50x720x720 has no spanning Nosplit candidate on 4x4 (M = 50 padded to 4 x 32 rows
@@ -151,7 +156,7 @@ def pool(key, rs, vs, pick, allow_async=ASYNC_ON_REGION):
             c["base_key"] = (c["base_ns"], c["cand"])
     else:
         cs = [c for c, _ in P.attn_cands(plan, key, run, 10 ** 6, {}, R)
-              if allow_async or R.is_full or not c.get("async_")]
+              if allow_async or R.is_full or not c.get("async_") or c["sx"] == RG.FULL.rx]
         h, hkv = P.attn_heads(plan, *next(so for so in P.ATTN_OPS if f"{so[0]}." in key and so[1] in run["ops"]))[:2]
         e = attn_edges(run)
         for c in cs:
@@ -261,14 +266,15 @@ def cmd_gen(a):
                 m = [c for c in cs if c["strategy"] == "Nosplit" and c["scale_x"] * c["scale_y"] == R.n_clusters]
             elif what == "async":
                 m = [c for c in cs if c.get("async_")]
-            else:
-                m = [c for c in cs if c["cand"] == what]
+            else:                                   # one or more candidate names, "|"-separated
+                m = [c for c in cs if c["cand"] in what.split("|")]
             if not m:
                 print(f"{key} {rs}: no candidate for gap '{what}' ({why})")
                 rows[(key, rs, f"<{what}>")] = dict(set="gap", key=key, region=rs, kernel=kern, cand=f"<{what}>",
                                                     pool=len(cs), status="no candidate", note=why)
                 continue
-            sel = {m[0]["cand"]: ["gap:" + what]}
+            sel = {c["cand"]: ["gap:" + ("named" if "|" in what else what)] for c in
+                   (m if what not in ("async", "nosplit_span") else m[:1])}
         else:
             sel = select(key, rs, cs, a.mode, a.top, pick)
         byname = {c["cand"]: c for c in cs}
@@ -283,6 +289,10 @@ def cmd_gen(a):
             out.mkdir(parents=True, exist_ok=True)
             cfg = out / f"{kern}_cfg.py"
             P.write_cfg(cfg, key, run, c, logical, R)
+            # workaround (generator bug found in S6): the region kernel branch's config templates end with
+            # `self.region_* = None`, which overrides the fields apply_region_cfg inserts before `self.dtype` when
+            # KREPO points at that branch; drop the template's None lines
+            cfg.write_text(re.sub(r"(?m)^\s*self\.region_(x0|y0|rx|ry)\s*=\s*None\s*\n", "", cfg.read_text()))
             assert ("region_rx" in cfg.read_text()) == (not R.is_full), cfg
             rows[rk] = dict(set=a.set, key=key, region=rs, kernel=kern, cand=name, strategy=c.get("strategy", "attn"),
                             sel="+".join(sorted(set(tags) | set((old or {}).get("sel", "").split("+")) - {""})),
@@ -316,6 +326,19 @@ def status_of(t, bad, n, out, wall, timeout):
     return "ok" if bad == 0 else "wrong"
 
 
+HEADER = {"gemm": "gemm.h", "attn": "attn.h"}
+
+
+def region_ok(d: Path, kernel: str, rs: str) -> bool:
+    """The built kernel header defines REGION_RX / REGION_RY as R (GEMM and attention headers)."""
+    h = d / HEADER.get(kernel, "")
+    if kernel not in HEADER or not h.exists():
+        return True
+    txt = h.read_text()
+    got = (re.search(r"#define REGION_RX (\d+)", txt), re.search(r"#define REGION_RY (\d+)", txt))
+    return bool(got[0] and got[1]) and f"{got[0].group(1)}x{got[1].group(1)}" == rs
+
+
 def cmd_run(a):
     rows = load()
     sel = set(targets(a)) if (a.key or a.region) else None
@@ -347,8 +370,11 @@ def cmd_run(a):
             out = f"exit {p.returncode}\n{p.stdout}"
             (d / "run_kernel.out").write_text(out)
             t, bad, mu, n = parse_log(d)
+        st = status_of(t, bad, n, out, wall, timeout)
+        if st == "ok" and not region_ok(d, r["kernel"], k[1]):
+            st = "region mismatch"
         r.update(measured_ns="" if t is None else t, bad="" if bad is None else bad, max_ulp="" if mu is None else mu,
-                 status=status_of(t, bad, n, out, wall, timeout), wall_s=f"{wall:.0f}" if wall else r.get("wall_s", ""))
+                 status=st, wall_s=f"{wall:.0f}" if wall else r.get("wall_s", ""))
         save(rows)
         el = time.time() - t_all
         print(f"[{i + 1}/{len(todo)}] {k[1]:<4} {k[0]:<42} {k[2]:<34} {r['measured_ns'] or '-':>8} ns "
@@ -559,21 +585,43 @@ def cmd_traces(a):
         if not (d / "perfetto.json").exists():
             continue
         s = TS.summarize(d)
-        act = s["active_clusters"]
+        R = Region.parse(r["region"])
+        inr = [y * RG.FULL.rx + x for x, y in R.cluster_xy()]          # cluster id = y * X + x (flex_runtime get_pos)
+        act = [c for c in s["active_clusters"] if c in inr]
+        # the output check after the kernel can start inside the window [t0, t0 + T] on clusters that finished early:
+        # busy is averaged over the region's clusters only, and HBM loads of the output / golden (Z_E, Z_G, O_E, O_G
+        # read back by the check) are dropped from the DMA groups
+        dma = {g: v for g, v in CI.trace(d, s["t0_us"] * 1000, s["period_ns"]).items()
+               if not re.match(r"load:(Z|O)_[EG]$", g)}
         ent = dict(why=why, dir=str(d), measured_ns=int(r["measured_ns"]), traced_period_ns=s["period_ns"],
-                   model_ns=int(r["model_ns"]), active_clusters=len(act),
-                   busy_mean={u: round(statistics.mean(s["busy_frac"][u][c] for c in act), 4) for u in TS.UNITS})
+                   model_ns=int(r["model_ns"]), active_in_region=len(act),
+                   active_outside_region=len([c for c in s["active_clusters"] if c not in inr]),
+                   busy_mean_in_region={u: round(statistics.mean(s["busy_frac"][u][c] for c in inr), 4)
+                                        for u in TS.UNITS}, dma=dma)
         if r["kernel"] == "gemm":
-            ent["dma"] = CI.trace(d, s["t0_us"] * 1000, s["period_ns"])
             c = PR_cfg(d)
-            R = Region.parse(r["region"])
             run = vs[pick[r["key"]]["vid"]][1]
-            t = CM.gemm_terms(*c, G.ARCH, params(), R, gemm_edges(run))
+            e = gemm_edges(run)
+            Pm = params()
+            t = CM.gemm_terms(*c, G.ARCH, Pm, R, e)
             ent["model_terms"] = {x: (round(v, 1) if isinstance(v, float) else v) for x, v in t.items()
                                   if x != "traffic"}
-            ent["rho"] = CM.reduce_factor(c[6], c[7], c[8], R)
-        else:
-            ent["dma"] = CI.trace(d, s["t0_us"] * 1000, s["period_ns"])
+            Mp, Np, Kp, mt, nt, kt, sx, sy, g, st = c
+            bX, bW, bZ = mt * CM.burst_bytes(2 * kt, Pm), kt * CM.burst_bytes(2 * nt, Pm), mt * CM.burst_bytes(2 * nt, Pm)
+            storers = sx * sy * (1 if st == "splitK" else g)
+            ent["model_dma_ns"] = {"load:X": round(CM.load_ns(bX, g * sy, e[0], Pm, R), 1),
+                                   "load:W": round(CM.load_ns(bW, g * sx, e[1], Pm, R), 1),
+                                   "store:Z_E (last)": round(CM.load_ns(bZ, storers, e[2], Pm, R), 1),
+                                   "red": round(t["t_red"], 1)}
+            ent["rho"] = CM.reduce_factor(sx, sy, g, R)
+            # per-K-step residual: measured time minus every model term except the fitted c_k, per K step (estimate;
+            # the fitted c_k is gemm_kstep)
+            ent["kstep_residual_ns"] = round((int(r["measured_ns"]) - t["t_pipe0"] - Pm.gemm_call
+                                              - Pm.gemm_mnstep * t["n_mnstep"] - Pm.gemm_mnstep_red * t["n_mnstep_red"])
+                                             / t["n_kstep"], 1)
+            ent["fitted_c_k_ns"] = Pm.gemm_kstep
+            ent["redmule_busy_ns_vs_calls"] = [round(ent["busy_mean_in_region"]["redmule"] * s["period_ns"]),
+                                               round(t["n_kstep"] * t["t_call"])]
         out[name] = ent
     TRACE_JSON.write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
     print(f"wrote {TRACE_JSON.relative_to(HERE)} ({len(out)} traces)")
