@@ -303,8 +303,8 @@ entry in the wiki patch log `softhier-kernel-repo` (finding ID, change, upstream
 | L3 | splitK needs a power-of-two group count (asserted in `gemm_config.py`) | GEMM candidates | in force |
 | L4 | FlatAttention async mode handles heads in pairs: each group's head count must be even, the last group's included | attention candidates | in force; filter `region.attn_legal` (S4b) |
 | L5 | FlatAttention `Br / sy` must be a multiple of 4 | attention candidates | in force; filter `region.attn_legal` (S4b) |
-| L6 | `12x1024x1024x64 async_s4x8_b1024x512` fails the output check at 8 x 8 | attention candidates | one case of L7 (same bad count 86894 as a 4 x 4 run) |
-| L7 | FlatAttention async fails the output check whenever `sx < 8`, on every region tried and at 8 x 8 (S6: 11 async settings on 4 x 4, 1 on 2 x 4, s4x4 on 8 x 4 fail; s8x4 and s8x2 on 8 x 4 pass). Likely cause (code reading, unchecked): `flatasync_run` multicasts with chip-wide masks (`ARCH_NUM_CLUSTER_X/Y - 1`) | async attention on regions narrower than 8 (vision W1 pick is async) | open; S6 driver drops async with `sx < 8` on regions (`ASYNC_ON_REGION`); kernel fix S1b (D3) |
+| L6 | `12x1024x1024x64 async_s4x8_b1024x512` failed the output check at 8 x 8 | attention candidates | resolved by S1b (R-L7): now passes, 88314 ns |
+| L7 | FlatAttention async failed the output check on every setting with `Tc = kv / Bc > 1` (set A `O = O*e` called with swapped arguments, `FlatAttention.h:1168`, upstream code) and with `sx = 1` (skipped row reductions also skipped their intra-cluster sync, race on `m`, `l`); first read as `sx < 8` in S6 | async attention | resolved by S1b (R-L7, R-L7b; kernel `bb971f7`, `c731835`): the 13 failing S6 settings and L6 pass; `Tc = 1` async builds byte-identical; no passing stage-1 async run had `Tc > 1` or `sx = 1` |
 | M1 | timing moves with code placement: shifting `main` by 16 B moved RMSNorm 50x720 from 1594 to 1703 ns (+7 %) | comparing runs built from different binaries | measurement noise to account for in S2 and S7 |
 
 --------------------------------------------------------------------------------
