@@ -57,7 +57,25 @@ def _up(x, a):
     return -(-x // a) * a
 
 
-def fit(c, cfg):
+def gemm_edges(run):
+    """HBM edges (X, W, Z) of a plan GEMM run: its HBM_PLACE (workload_modeling.deploy_plan)."""
+    pl = run["place"]
+    return (pl["X_addr"], pl["W_addr"], pl["Z_eaddr"])
+
+
+def gemm_args(c):
+    """model_ns / cost_model.gemm_ns positional arguments of a candidate (scale_x / scale_y form)."""
+    return (int(c["m_size"]), int(c["n_size"]), int(c["k_size"]), int(c["m_tile"]), int(c["n_tile"]),
+            int(c["k_tile"]), int(c["scale_x"]), int(c["scale_y"]), int(c["groups"]), c["strategy"])
+
+
+def est_ns(c, region=RG.FULL, edges=None):
+    """Ranking-model time (estimate) of a fitted candidate on the region with the plan's HBM edges
+    (gemm_sweep.model_ns: kernel_model ignores region and edges, the S5 model uses both)."""
+    return int(model_ns(*gemm_args(c), region=region, edges=edges))
+
+
+def fit(c, cfg, region=RG.FULL, edges=None):
     """Settings derived from opt() setting c that run under the plan's cfg; [] if none can.
 
     Without reshaping: c as opt() gives it. With reshaping (chunk D = 64): M stays the plan's rows per head (the M
@@ -65,11 +83,19 @@ def fit(c, cfg):
     X_FROM) takes a tile of 64 or 32 (whichever are not above opt()'s tile, both kept as candidates: upstream
     simulates its candidates and keeps the faster) and is padded to a multiple of scale (x groups) x tile, i.e. by
     whole zero heads after the real ones, so the real heads keep the layout the attention kernel reads;
-    resha_*_m = M x padded / 64."""
+    resha_*_m = M x padded / 64.
+
+    est_ns of every returned setting is the ranking model on `region` with HBM `edges` (the plan's HBM_PLACE,
+    gemm_edges(run); None = the sweeps' default placement), from the setting's own sizes and tiles: reshaped settings
+    are re-padded here, and seeds (opt(), earlier_pick) carry an est_ns computed without the region and edges. Under
+    kernel_model (the baseline plans) this gives the est_ns of before (region and edges are not model inputs)."""
     M, N, K = cfg["m_size"], cfg["n_size"], cfg["k_size"]
     zto, xfrom = cfg.get("resha_z_to_enable", 0), cfg.get("resha_x_from_enable", 0)
     if not (zto or xfrom):
-        return [dict(c, gap_x=None, gap_z=None, fix="", resha={})]
+        f = dict(c, gap_x=None, gap_z=None, fix="", resha={})
+        if "est_ns" in c:
+            f["est_ns"] = est_ns(f, region, edges)
+        return [f]
     sx, sy, g, st = c["scale_x"], c["scale_y"], c["groups"], c["strategy"]
     mt = _tile(M, sy, c["m_tile"])
     nper, kper = sx * (g if st == "splitN" else 1), (g if st == "splitK" else 1)
@@ -104,7 +130,7 @@ def fit(c, cfg):
                 f["gap_z"] = blk * M * 2
                 fix.append(f"group gap Z = {blk}x{M}x2 B (head-major)")
             f.update(fix="; ".join(fix), resha=resha, m_iter=M // (sy * mt),
-                     est_ns=int(model_ns(M, Np, Kp, mt, nt, kt, sx, sy, g, st)),
+                     est_ns=int(model_ns(M, Np, Kp, mt, nt, kt, sx, sy, g, st, region=region, edges=edges)),
                      cand=f"{st}_x{sx}y{sy}g{g}_t{mt}x{nt}x{kt}")
             out.append(f)
     return out
@@ -115,7 +141,7 @@ def gemm_cands(run, logical):
     cfg = run["cfg"]
     out = []
     for c in opt(cfg["m_size"], cfg["n_size"], cfg["k_size"]):
-        fs = fit(c, cfg)
+        fs = fit(c, cfg, RG.FULL, gemm_edges(run))
         if not fs:
             out.append((dict(c, fix="no runnable tile under the reshaped layout"), "unfit"))
         for f in fs:

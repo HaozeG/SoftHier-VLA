@@ -25,7 +25,8 @@ HBM placement) with a configuration legal on R, run once with the output check:
 GEMM legality filters: the C4, C5, C6 filters of workload_modeling.region are switched off here (filters=frozenset())
 since S1 fixed the three kernel bugs (R-C4, R-C5, R-C6); region.SWITCH is not changed. Region fields are set by
 plan_sweep.write_cfg(..., region) (region.apply_region_cfg); each run checks that its kernel header defines
-REGION_RX / REGION_RY as R (column region_ok).
+REGION_X0 / Y0 / RX / RY as R (region.header_region_ok, S4c; column region_ok), and a run whose header disagrees gets
+status `region mismatch`.
 
 `gen` writes every configuration first (one pass, so the candidates come from one state of the model code) into
 $SHVLA_DATA/stage1-h1/region-s3/<R>/<type>/ and adds a row per (R, type) to results/region_smoke_h1.csv (status
@@ -46,6 +47,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "workload-modeling"))   # workload_modeling.region (header check)
 RES = HERE / "results"
 OUT_CSV = RES / "region_smoke_h1.csv"
 DATA = Path(os.environ.get("SHVLA_DATA", Path.home() / ".cache/softhier-vla")) / "stage1-h1"
@@ -64,8 +66,6 @@ TYPES = {  # type -> (W1 key, how)
     "elt_pipeline": ("expert.eltwise_bias_50x720", "pipeline"),
     "rope": ("expert.rope_50x960", "default"),
 }
-HEADER = {"gemm": "gemm.h", "attn": "attn.h", "elt": "elt.h", "acti": "acti.h", "lnorm": "lnorm.h", "norm": "norm.h",
-          "rope": "rope.h"}
 FIELDS = ["region", "type", "key", "kernel", "setting", "source", "est_ns", "ns", "bad", "max_ulp", "check", "status",
           "region_ok", "wall_s", "run_dir", "note"]
 
@@ -97,6 +97,7 @@ def regions(a):
 def gen(a):
     import plan_sweep as P
     import plan_runs as PR
+    from workload_modeling import region as RG
     from workload_modeling.region import Region
     _, vs = P.variants("W1")
     pick = {r["key"]: r["vid"] for r in csv.DictReader(open(RES / "plan_sweep_pick_w1_h1.csv", newline=""))}
@@ -164,7 +165,7 @@ def gen(a):
                     old.unlink()
             cfg = out / f"{run['kernel']}_cfg.py"
             P.write_cfg(cfg, key, run, c, logical, R)
-            assert ("region_rx" in cfg.read_text()) == (not R.is_full), cfg
+            assert RG.region_cfg_written(cfg.read_text(), R), cfg
             rows[(rs, t)] = dict(row, setting=c["cand"], source=c.get("source", ""), est_ns=c.get("est_ns", ""),
                                  run_dir=str(out), note=note)
             print(f"{rs:<4} {t:<13} {c['cand']:<32} {c.get('source', ''):<18} est {c.get('est_ns', '')}")
@@ -181,13 +182,9 @@ def parse_log(d: Path):
 
 
 def region_ok(d: Path, kernel: str, rs: str) -> str:
-    h = d / HEADER[kernel]
-    if not h.exists():
-        return ""
-    txt = h.read_text()
-    rx, ry = rs.split("x")
-    got = (re.search(r"#define REGION_RX (\d+)", txt), re.search(r"#define REGION_RY (\d+)", txt))
-    return "yes" if got[0] and got[1] and (got[0].group(1), got[1].group(1)) == (rx, ry) else "NO"
+    """Column region_ok: the built header's REGION_X0 / Y0 / RX / RY against R (region.header_region_ok)."""
+    from workload_modeling import region as RG
+    return {True: "yes", False: "NO", None: ""}[RG.header_region_ok(d, kernel, RG.Region.parse(rs))]
 
 
 def run(a):
@@ -219,9 +216,12 @@ def run(a):
             status = "no check"
         else:
             status = "ok" if bad == 0 else "wrong"
+        rok = region_ok(d, r["kernel"], k[0])
+        if rok == "NO":
+            status = "region mismatch"
         r.update(ns="" if t is None else t, bad="" if bad is None else bad, max_ulp="" if mu is None else mu,
                  check="" if bad is None else f"{n} clusters, bad {bad}, max_ulp {mu}", status=status,
-                 region_ok=region_ok(d, r["kernel"], k[0]), wall_s=f"{wall:.0f}")
+                 region_ok=rok, wall_s=f"{wall:.0f}")
         save(rows)
         print(f"[{i + 1}/{len(todo)}] {k[0]:<4} {k[1]:<13} {r['setting']:<32} {r['ns'] or '-':>8} ns  {status:<12} "
               f"region {r['region_ok']}  {wall:.0f} s", flush=True)

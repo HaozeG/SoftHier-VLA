@@ -10,10 +10,13 @@
 Per (W1 run key, region R): the legal candidate pool on R, built from the h1_psweep W1 variant of the key (results/
 plan_sweep_pick_w1_h1.csv; the layout plan's padding and HBM placement stay as on 8 x 8, §1), with the S4 / S4b
 generators and their default filters (plan_sweep.gemm_cands with top = all, plan_sweep.attn_cands with top = all;
-both include their seeds). Every candidate of the pool is ranked here by the S5 cost model on R
-(cost_model.gemm_ns / attn_ns with the region and the run's tensor edges; the generators' own est_ns is not used:
-plan_runs.fit and the seeds compute it without the region and with the sweep edges, see the S6 log row) and, for
-comparison, by the baseline order (kernel_model.gemm_ns for GEMM, padded work per busy cluster for attention).
+both include their seeds). Every candidate of the pool is ranked here by the S5 cost model on R with the run's
+tensor edges (GEMM: the generator's est_ns, which since S4c is cost_model.gemm_ns on R with the run's HBM_PLACE edges,
+plan_runs.fit; attention: cost_model.attn_ns recomputed here with the run's edges, attn_space ranks with the default
+attention edges) and, for comparison, by the baseline order (kernel_model.gemm_ns for GEMM, padded work per busy
+cluster for attention). Before S4c the GEMM est_ns of reshaped candidates and seeds lacked the region and the plan's
+edges (S6 log row), so S6 recomputed cost_model.gemm_ns here; the values are the same (pool model_ns and ranks of
+every pilot and gap target unchanged).
 Model times are `estimate`, measured times `measured`.
 
 Selection modes:
@@ -116,19 +119,13 @@ def w1():
     return vs, pick
 
 
-def gemm_edges(run):
-    pl = run["place"]
-    return (pl["X_addr"], pl["W_addr"], pl["Z_eaddr"])
+gemm_edges = PR.gemm_edges
+gemm_args = PR.gemm_args
 
 
 def attn_edges(run):
     pl = run["place"]
     return (pl["Q_addr"], pl["K_addr"], pl["V_addr"], pl["O_eaddr"])
-
-
-def gemm_args(c):
-    return (int(c["m_size"]), int(c["n_size"]), int(c["k_size"]), int(c["m_tile"]), int(c["n_tile"]),
-            int(c["k_tile"]), int(c["scale_x"]), int(c["scale_y"]), int(c["groups"]), c["strategy"])
 
 
 def small_group(kernel, c):
@@ -148,10 +145,10 @@ def pool(key, rs, vs, pick, allow_async=ASYNC_ON_REGION):
     logical = PR.logical_shape(plan, key)
     A, Pm = G.ARCH, params()
     if run["kernel"] == "gemm":
-        cs = [c for c, _ in P.gemm_cands(run, logical, 10 ** 6, R)]
-        e = gemm_edges(run)
+        assert G.RANK_MODEL == "s5"
+        cs = [c for c, _ in P.gemm_cands(run, logical, 10 ** 6, R)]      # est_ns: S5 on R, run edges (S4c)
         for c in cs:
-            c["model_ns"] = int(CM.gemm_ns(*gemm_args(c), A, Pm, R, e)["est_ns"])
+            c["model_ns"] = c["est_ns"]
             c["base_ns"] = int(KM.gemm_ns(*gemm_args(c), A)["est_ns"])
             c["base_key"] = (c["base_ns"], c["cand"])
     else:
@@ -288,12 +285,10 @@ def cmd_gen(a):
             out = RUNS / rs / key / name
             out.mkdir(parents=True, exist_ok=True)
             cfg = out / f"{kern}_cfg.py"
+            # region fields: apply_region_cfg also drops the region branch template's trailing `self.region_* = None`
+            # (found in S6, region.drop_region_overrides; kernel fix S1b); the header is checked after the build
             P.write_cfg(cfg, key, run, c, logical, R)
-            # workaround (generator bug found in S6): the region kernel branch's config templates end with
-            # `self.region_* = None`, which overrides the fields apply_region_cfg inserts before `self.dtype` when
-            # KREPO points at that branch; drop the template's None lines
-            cfg.write_text(re.sub(r"(?m)^\s*self\.region_(x0|y0|rx|ry)\s*=\s*None\s*\n", "", cfg.read_text()))
-            assert ("region_rx" in cfg.read_text()) == (not R.is_full), cfg
+            assert RG.region_cfg_written(cfg.read_text(), R), cfg
             rows[rk] = dict(set=a.set, key=key, region=rs, kernel=kern, cand=name, strategy=c.get("strategy", "attn"),
                             sel="+".join(sorted(set(tags) | set((old or {}).get("sel", "").split("+")) - {""})),
                             source=c.get("source", ""), pool=len(cs), model_rank=c["model_rank"],
@@ -324,19 +319,6 @@ def status_of(t, bad, n, out, wall, timeout):
     if n == 0:
         return "no check"
     return "ok" if bad == 0 else "wrong"
-
-
-HEADER = {"gemm": "gemm.h", "attn": "attn.h"}
-
-
-def region_ok(d: Path, kernel: str, rs: str) -> bool:
-    """The built kernel header defines REGION_RX / REGION_RY as R (GEMM and attention headers)."""
-    h = d / HEADER.get(kernel, "")
-    if kernel not in HEADER or not h.exists():
-        return True
-    txt = h.read_text()
-    got = (re.search(r"#define REGION_RX (\d+)", txt), re.search(r"#define REGION_RY (\d+)", txt))
-    return bool(got[0] and got[1]) and f"{got[0].group(1)}x{got[1].group(1)}" == rs
 
 
 def cmd_run(a):
@@ -371,7 +353,7 @@ def cmd_run(a):
             (d / "run_kernel.out").write_text(out)
             t, bad, mu, n = parse_log(d)
         st = status_of(t, bad, n, out, wall, timeout)
-        if st == "ok" and not region_ok(d, r["kernel"], k[1]):
+        if RG.header_region_ok(d, r["kernel"], Region.parse(k[1])) is False:   # header REGION_* != R (S4c)
             st = "region mismatch"
         r.update(measured_ns="" if t is None else t, bad="" if bad is None else bad, max_ulp="" if mu is None else mu,
                  status=st, wall_s=f"{wall:.0f}" if wall else r.get("wall_s", ""))

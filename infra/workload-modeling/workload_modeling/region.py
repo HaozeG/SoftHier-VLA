@@ -23,10 +23,17 @@ FlatAttention legality depends on the kernel build (`ATTN_KERNELS`): "stage1" is
 measured with (floor head split, Br / sy a multiple of 64), "region" is the kernel branch after S1 (ceil head split
 R-C9b, row remainder R-C9a: limits L4, L5). The default is "stage1" on the full chip (the baseline plans, and the
 8 x 8 reference h1_psweep, D6) and "region" on every smaller region.
+
+Config writers and drivers (S4c): `apply_region_cfg` inserts the region fields (and drops a template's later
+`self.region_* = None` override, `drop_region_overrides`, until the kernel fix S1b lands); after the build,
+`header_region_ok` checks that the generated kernel header defines REGION_X0 / Y0 / RX / RY as R, and the drivers
+(region_smoke.py, region_sweep.py) mark a run whose header disagrees `region mismatch`.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from . import kernel_model as KM
@@ -129,7 +136,65 @@ def apply_region_cfg(text: str, region: Region) -> str:
     anchor = "        self.dtype"
     assert anchor in text, "kernel config template has no self.dtype line"
     lines = "".join(f"        self.{k} = {v}\n" for k, v in fields.items())
-    return text.replace(anchor, lines + anchor, 1)
+    return drop_region_overrides(text.replace(anchor, lines + anchor, 1))
+
+
+_NONE_LINE = re.compile(r"(?m)^[ \t]*self\.(region_(?:x0|y0|rx|ry))[ \t]*=[ \t]*None[ \t]*\n")
+
+
+def drop_region_overrides(text: str) -> str:
+    """Workaround (S6, plan step S1b pending): the region kernel branch's config templates end with
+    `self.region_* = None`, which overrides the fields apply_region_cfg inserts before `self.dtype` when KREPO points
+    at that branch. Drop such a None line only where it comes after an assignment of the same field (so it would
+    override it); a template without those lines, or with a None default before the inserted fields, is unchanged."""
+    def keep(m):
+        first = re.search(rf"(?m)^[ \t]*self\.{m.group(1)}[ \t]*=", text)
+        return "" if first and first.start() < m.start() else m.group(0)
+    return _NONE_LINE.sub(keep, text)
+
+
+def region_cfg_written(text: str, region: Region) -> bool:
+    """A written kernel config sets region_cfg_fields(region) with no later override; at FULL no region field has a
+    value (a template's `self.region_* = None` default is allowed)."""
+    fields = region_cfg_fields(region)
+    for k in ("region_x0", "region_y0", "region_rx", "region_ry"):
+        vals = re.findall(rf"(?m)^[ \t]*self\.{k}[ \t]*=[ \t]*(\S+)", text)
+        if k in fields and (not vals or vals[-1] != str(fields[k])):
+            return False
+        if k not in fields and any(v != "None" for v in vals):
+            return False
+    return True
+
+
+# ------------------------------------------------------------------------------------------- built kernel header
+KERNEL_HEADER = {"gemm": "gemm.h", "attn": "attn.h", "elt": "elt.h", "acti": "acti.h", "lnorm": "lnorm.h",
+                 "norm": "norm.h", "rope": "rope.h"}     # run_kernel.sh <kernel>: the header the config generates
+
+
+def header_region(text: str) -> Region | None:
+    """The region a generated kernel header was built for: its REGION_X0 / Y0 / RX / RY defines; None if it defines
+    none of them (a stage-1 kernel header: the whole chip). A header with only some of them raises ValueError."""
+    got = {k: re.search(rf"(?m)^#define REGION_{k}\s+(\d+)\b", text) for k in ("X0", "Y0", "RX", "RY")}
+    if not any(got.values()):
+        return None
+    if not all(got.values()):
+        raise ValueError(f"kernel header defines only {sorted(k for k, m in got.items() if m)} of REGION_X0/Y0/RX/RY")
+    x0, y0, rx, ry = (int(got[k].group(1)) for k in ("X0", "Y0", "RX", "RY"))
+    return Region(x0, y0, rx, ry)
+
+
+def header_region_ok(run_dir, kernel: str, region: Region) -> bool | None:
+    """Check after build that the generated kernel header in run_dir was built for `region` (REGION_X0 / Y0 / RX / RY
+    equal to R). None: nothing to check (no header, e.g. the build failed, or an unknown kernel). A header without
+    region defines counts as the whole chip (ok only for R = FULL); a partial or invalid set is a mismatch."""
+    h = Path(run_dir) / KERNEL_HEADER.get(kernel, "")
+    if kernel not in KERNEL_HEADER or not h.is_file():
+        return None
+    try:
+        got = header_region(h.read_text(errors="replace"))
+    except ValueError:
+        return False
+    return (got or FULL) == region
 
 
 def with_region(c: dict, region: Region) -> dict:

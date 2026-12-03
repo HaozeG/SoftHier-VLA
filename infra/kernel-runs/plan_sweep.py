@@ -294,14 +294,17 @@ def earlier_pick(logical):
 def gemm_cands(run, logical, top, region=FULL, filters=RG.DEFAULT_FILTERS):
     """GEMM candidates for one run under the plan: the sweep space on the region (square groups and groups 1 or 2
     tall), fitted to the plan (plan_runs.fit), legal on the region under `filters` (workload_modeling.region), the
-    `top` best by kernel_model, plus seeds fitted the same way: upstream's opt() with the region as mesh, and the
-    earlier full-chip sweep pick if its groups fit the region."""
+    `top` best by the ranking model (gemm_sweep.RANK_MODEL: kernel_model for the baseline plans, S5 for the region
+    sweep), plus seeds fitted the same way: upstream's opt() with the region as mesh, and the earlier full-chip sweep
+    pick if its groups fit the region. est_ns of every candidate, seeds included, is the ranking model on the region
+    with the run's HBM edges (plan_runs.fit, plan_runs.gemm_edges; S4c)."""
     cfg = run["cfg"]
     M, N, K = cfg["m_size"], cfg["n_size"], cfg["k_size"]
+    edges = PR.gemm_edges(run)
     pool = square_all(M, N, K, region) + S.enumerate_all(M, N, K, region)
     fitted = {}
     for c in pool:
-        for f in PR.fit(c, cfg):
+        for f in PR.fit(c, cfg, region, edges):
             f.setdefault("m_iter", f["m_size"] // (f["scale_y"] * f["m_tile"]))
             if not RG.gemm_legal(f, region, filters):
                 continue
@@ -314,7 +317,7 @@ def gemm_cands(run, logical, top, region=FULL, filters=RG.DEFAULT_FILTERS):
     if e:
         extra.append((e, "earlier sweep pick"))
     for c, src in extra:
-        for f in PR.fit(c, cfg):
+        for f in PR.fit(c, cfg, region, edges):
             f.setdefault("m_iter", f["m_size"] // (f["scale_y"] * f["m_tile"]))
             if not RG.gemm_legal(f, region, filters):
                 continue
