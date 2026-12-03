@@ -1,6 +1,6 @@
 # GVSoC patch series
 
-Thirteen patches on top of upstream GVSoC `soft_hier_release` at `d806a84c5785237547f504c2e34a4d9f230cb437`
+Sixteen patches on top of upstream GVSoC `soft_hier_release` at `d806a84c5785237547f504c2e34a4d9f230cb437`
 ([permalink](https://github.com/gvsoc/gvsoc/tree/d806a84c5785237547f504c2e34a4d9f230cb437)). They replace a fork
 (decision "GVSoC fixes shipped as patch series, no fork", owner, 2026-11-11, design D2). The submodule
 `third_party/gvsoc` is pinned at the upstream base; `infra/softhier/setup.sh` applies the series.
@@ -8,7 +8,7 @@ Findings F1..F19 are in the design's findings table (`docs/designs/smolvla-softh
 for each is in `experiments/smolvla-e2e-baseline/LOG.md` and RESULTS.md. F30..F32 (stage 1) are numbered in the wiki patch log
 (`softhier_vla_wiki/memories/patches/gvsoc-soft-hier-release.md`); their evidence is `docs/designs/stage1-spec.md` §4.3.
 
-Files: the thirteen `NNNN-*.patch` files (`git format-patch --no-signature --zero-commit`, the commit messages are the
+Files: the sixteen `NNNN-*.patch` files (`git format-patch --no-signature --zero-commit`, the commit messages are the
 rationale), `series` (apply order), `expected` (base commit, expected tree, SHA-256 of the series).
 
 | patch | finding | what | why | upstream-worthy |
@@ -26,17 +26,21 @@ rationale), `series` (apply order), `expected` (base commit, expected tree, SHA-
 | `0011-shvla-RedMulE-model-zero-initialise-...` (3.2 KB) | F30 (stage 1, 2026-11-19) | `light_redmule.cpp`: X/W/Y/Z/access buffers value-initialised (`new uint8_t[n]()`) | each cluster's first RedMulE job multiplied uninitialised heap in the unfilled part of each buffer row: sparse wrong blocks on 8x8 SUMMA groups, half a GEMM wrong under `MALLOC_PERTURB_`; found with valgrind memcheck | yes |
 | `0012-shvla-FlooNoC-reductions-start-from-the-identity-...` (6.2 KB) | F31 (stage 1, 2026-11-20) | `soft_hier/gvsoc_pulp.patch` (FlooNoC `floonoc_router.cpp`, `floonoc.cpp`): a forking reduction fills the parent buffer with the identity first; fp16 subnormal conversion fixed | every router where a reduction forks added uninitialised heap once: FlatAttention with `flatten_scale_x > 1` off by a constant ((sx - 1) x `0xAAAA` under `MALLOC_PERTURB_`); data only | yes |
 | `0013-shvla-power-trace-VCD-resync-event-only-...` (3.7 KB) | F32 (stage 1, 2026-11-24) | `soft_hier/gvsoc_core.patch` (core `engine/src/power/power_trace.cpp`): `dump_vcd_trace` enqueues its one-cycle resync event only when a power VCD signal is dumped | any `--trace` flag runs the debug build, where every memory access enqueued that event into the clock engine's sorted delayed queue: O(n^2) per cycle, so traces of 4x4 and 8x8 SUMMA groups never finished (was recorded as a livelock). After: 241x2560x960 (4x4) traced in 78 s instead of timing out at 15 min; timers unchanged, traced = untraced | yes |
+| `0014-shvla-RedMulE-model-fp16_to_float-via-a-64-Ki-entry-...` (2.4 KB) | F12 host speed (2026-12-03) | `light_redmule.cpp`: `fp16_to_float` reads a 65536-entry table filled once from the original decoder | callgrind: `fp16_to_float` 16-39 % of host instructions in GEMM runs; bit-identical, measured 1.02x wall on 26 W1 runs | maybe |
+| `0015-shvla-RedMulE-model-matmul_fp16-row-wise-with-AVX2-F...` (4.7 KB) | F12 host speed (2026-12-03) | `light_redmule.cpp`: `matmul_fp16` loop order (i, k, j) with fp32 accumulators per column; AVX2/F16C path on x86-64 (separate mul and add, no FMA), `REDMULE_NO_SIMD=1` forces scalar | column-strided W reads per MAC; bit-identical (1.37M random outputs, 4 rounding modes), 0014+0015 measured 1.29x wall on 26 W1 runs (up to 1.80x on large GEMMs) | yes |
+| `0016-shvla-Snitch-ISS-cached-label-classes-fp_ss-trace-on...` (13.0 KB) | F12 host speed (2026-12-03) | `soft_hier/gvsoc_core.patch` (core ISS `types.hpp`, snitch `decode.cpp`, `snitch.cpp`, `snitch_fp_ss.cpp`): `strstr` label tests cached per decoder entry; FP-subsystem trace save/dump only when the instruction trace is active | `strstr` up to 8 % and trace `sprintf` up to 7 % of host instructions; behaviour-neutral, 0014-0016 measured 1.31x wall on 26 W1 runs | yes |
 
-Patches 0002, 0003, 0005, 0006, 0009, 0012, 0013 edit `soft_hier/gvsoc_core.patch` / `gvsoc_pulp.patch`, ordinary files of the gvsoc
+Patches 0002, 0003, 0005, 0006, 0009, 0012, 0013, 0016 edit `soft_hier/gvsoc_core.patch` / `gvsoc_pulp.patch`, ordinary files of the gvsoc
 repository. GVSoC's own `make softhier_preparation` applies them to the nested `core` and `pulp` repositories, so
 the series must be in place before the preparation (`setup.sh` does this). The nested working trees are never part
 of the series.
 
 ## Expected result
 
-`expected` holds `BASE` (the upstream commit above), `TREE` = `977e08c4b99583f40aed99bd6c2c728ccca19bec` (patches 0001-0010 give
+`expected` holds `BASE` (the upstream commit above), `TREE` = `2646c19ed1bd802cae2820f7cfa8f1ca67074e15` (patches 0001-0010 give
 `def18fe6856947bab3009fa551cc43282c5ddbf1`, the tree of the old local dev commit `f99d5a2`; 0011 was added on
-2026-11-19 and 0012 on 2026-11-20, in the shared tree `$SHVLA_DATA/gvsoc`, giving `058a39b`; 0013 on 2026-11-24) and `SERIES_SHA256`
+2026-11-19 and 0012 on 2026-11-20, in the shared tree `$SHVLA_DATA/gvsoc`, giving `058a39b`; 0013 on 2026-11-24, giving `977e08c`; 0014-0016 on 2026-12-03, host-speed patches developed and
+measured on a separate server, fresh `git am` onto `BASE` verified to give `TREE`) and `SERIES_SHA256`
 (`python3 infra/softhier/stamp.py series-hash`: SHA-256 over `series` and each listed patch in order, each as
 name, NUL, bytes, NUL). Commit ids after `git am` differ from the dev branch's (committer identity and date are fixed
 by `apply_gvsoc_patches.sh`, so they are the same on every clone, but not equal to `f99d5a2`); the trees, and the

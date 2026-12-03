@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Haoze <90812991+HaozeG@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 13:17:58 +0100
+Subject: [PATCH] [shvla] RedMulE model: matmul_fp16 row-wise with AVX2/F16C
+ (host speed)
+
+matmul_fp16 read W column-wise (stride k_size) for every MAC. The loop nest
+is now (i, k, j) with one fp32 accumulator per output column, so W rows are
+read contiguously; each output still computes acc = (x * w) + acc in the same
+k order with the same fp32 multiply and add as fp16_fma. On x86-64 hosts with
+AVX2 and F16C, 8 columns are processed at a time (exact F16C conversion,
+separate multiply and add, no FMA); REDMULE_NO_SIMD=1 forces the scalar loop.
+Standalone check against the original loop: 1.37M outputs over 3000 random
+shapes and all four rounding modes, 0 differ (both paths); with NaN inputs
+only the sign of NaN results can differ, which depends on compiler operand
+order in the original code too.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ soft_hier/flex_cluster/light_redmule.cpp | 72 ++++++++++++++++++++++--
+ 1 file changed, 66 insertions(+), 6 deletions(-)
+
+diff --git a/soft_hier/flex_cluster/light_redmule.cpp b/soft_hier/flex_cluster/light_redmule.cpp
+index 44c8eb7..5eab5a3 100644
+--- a/soft_hier/flex_cluster/light_redmule.cpp
++++ b/soft_hier/flex_cluster/light_redmule.cpp
+@@ -34,6 +34,7 @@
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <math.h>
++#include <stdlib.h>
+ 
+ /****************************************************
+ *                   Type Definition                 *
+@@ -1327,17 +1328,76 @@ float fp16_fma(fp16 a, fp16 b, float c) {
+     return result;
+ }
+ 
++// Host speed: the original loop nest (i, j, k) read W column-wise (stride k_size) for every MAC.
++// The nest is now (i, k, j) with one fp32 accumulator per output column: W rows are read
++// contiguously and each output still computes acc = (x * w) + acc in the same k order, with the
++// same fp32 multiply and add as fp16_fma, so results are bit-identical. n_size is the reduction
++// dimension, k_size the number of output columns.
++static void matmul_fp16_row_scalar(float *acc, fp16 *x_row, fp16 *w, uint16_t n_size, uint16_t k_size)
++{
++    for (int k = 0; k < n_size; ++k)
++    {
++        float xv = fp16_to_float(x_row[k]);
++        fp16 *w_row = &w[k * k_size];
++        for (int j = 0; j < k_size; ++j)
++        {
++            acc[j] = (xv * fp16_to_float(w_row[j])) + acc[j];
++        }
++    }
++}
++
++#if defined(__x86_64__) && defined(__GNUC__)
++#include <immintrin.h>
++// Same arithmetic on 8 columns at a time: F16C converts fp16 to fp32 exactly, then a separate
++// multiply and add (no FMA: the target does not enable it, so nothing can be contracted).
++__attribute__((target("avx2,f16c")))
++static void matmul_fp16_row_avx2(float *acc, fp16 *x_row, fp16 *w, uint16_t n_size, uint16_t k_size)
++{
++    int j8 = k_size & ~7;
++    for (int k = 0; k < n_size; ++k)
++    {
++        float xv = fp16_to_float(x_row[k]);
++        __m256 xb = _mm256_set1_ps(xv);
++        fp16 *w_row = &w[k * k_size];
++        int j = 0;
++        for (; j < j8; j += 8)
++        {
++            __m256 wv = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)&w_row[j]));
++            __m256 av = _mm256_loadu_ps(&acc[j]);
++            _mm256_storeu_ps(&acc[j], _mm256_add_ps(_mm256_mul_ps(xb, wv), av));
++        }
++        for (; j < k_size; ++j)
++        {
++            acc[j] = (xv * fp16_to_float(w_row[j])) + acc[j];
++        }
++    }
++}
++
++static bool matmul_fp16_use_avx2()
++{
++    static const bool use = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("f16c")
++        && getenv("REDMULE_NO_SIMD") == NULL;
++    return use;
++}
++#endif
++
+ void matmul_fp16(fp16 * z, fp16 * y, fp16 * x, fp16 * w, uint16_t m_size, uint16_t n_size, uint16_t k_size){
++    std::vector<float> acc(k_size);
+     for (int i = 0; i < m_size; ++i)
+     {
+         for (int j = 0; j < k_size; ++j)
+         {
+-            float acc = fp16_to_float(y[i * k_size + j]);
+-            for (int k = 0; k < n_size; ++k)
+-            {
+-                acc = fp16_fma(x[i * n_size + k], w[k * k_size + j], acc);
+-            }
+-            z[i * k_size + j] = float_to_fp16(acc);
++            acc[j] = fp16_to_float(y[i * k_size + j]);
++        }
++#if defined(__x86_64__) && defined(__GNUC__)
++        if (matmul_fp16_use_avx2())
++            matmul_fp16_row_avx2(acc.data(), &x[i * n_size], w, n_size, k_size);
++        else
++#endif
++            matmul_fp16_row_scalar(acc.data(), &x[i * n_size], w, n_size, k_size);
++        for (int j = 0; j < k_size; ++j)
++        {
++            z[i * k_size + j] = float_to_fp16(acc[j]);
+         }
+     }
+ }
