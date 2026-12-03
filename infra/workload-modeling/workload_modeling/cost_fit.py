@@ -229,10 +229,11 @@ def _trace_setting(name: str):
     return st, sx, sy, int(g), int(mt), int(nt), int(kt)
 
 
-def fit_dma(P, sweep_only: bool = False) -> dict:
+def fit_dma(P, sweep_only: bool = False, path: Path | None = None) -> dict:
     """Step 2. Latencies from the traced GEMM runs (one entry per distinct run: plan traces repeat sweep runs).
-    sweep_only: leave out the traces of plan runs (names starting `plan:`), for the held-out check."""
-    tr = json.loads((RES / "trace_dma_h1.json").read_text())
+    sweep_only: leave out the traces of plan runs (names starting `plan:`), for the held-out check. path: another
+    trace file of the same format (H1b: results/trace_dma_h1b.json)."""
+    tr = json.loads((path or RES / "trace_dma_h1.json").read_text())
     if sweep_only:
         tr = {k: v for k, v in tr.items() if not k.startswith("plan:")}
     load, bc, red, red_rows, seen = [], [], [], [], set()
