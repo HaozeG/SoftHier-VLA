@@ -375,5 +375,6 @@ def attn_legal(c: dict, hkv: int, region: Region, kernels: str | None = None) ->
 
 # H1b (8 Spatz): collective FlatAttention with a per-cluster score tile Br/sy x Bc/sx of at most 4096 elements (64 x 64,
 # 64 x 32, 128 x 32) failed the output check in 28 of 50 pilot reruns (measured, 2026-12-04, runs_h1b_pilot.csv;
-# larger tiles: 0 of 110); cause not found yet (kernel at 8 rows per Spatz core), so the sweep leaves them out.
+# larger tiles: 0 of 110); cause not found yet (kernel at 8 rows per Spatz core), so the sweep leaves them out, async
+# settings too (not tested at these tiles).
 ATTN_MIN_TILE_H1B = 4096

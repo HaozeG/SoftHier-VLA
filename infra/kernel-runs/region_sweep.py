@@ -258,6 +258,8 @@ def pool(key, rs, vs, pick, allow_async=ASYNC_ON_REGION):
               if allow_async or R.is_full or not c.get("async_") or c["sx"] == RG.FULL.rx]
         h, hkv = P.attn_heads(plan, *next(so for so in P.ATTN_OPS if f"{so[0]}." in key and so[1] in run["ops"]))[:2]
         e = attn_edges(run)
+        if RG.HW == "h1b":         # attn_space does not know the H1b score-tile rule (region.ATTN_MIN_TILE_H1B)
+            cs = [c for c in cs if RG.attn_legal(c, hkv, R)]
         for c in cs:
             assert RG.attn_legal(c, hkv, R), (key, rs, c["cand"])
             c["model_ns"] = int(CM.attn_ns(h, hkv, c["q_pad"], c["kv_pad"], D, c["sx"], c["sy"], c["Br"], c["Bc"],
