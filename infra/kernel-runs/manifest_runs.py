@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "workload-modeling"))      # workload_modeling (header region check)
 FIELDS = ["set", "name", "kernel", "region", "run_dir", "ref_ns", "ref_run_dir", "note", "measured_ns", "bad",
           "max_ulp", "status", "wall_s", "commit"]
 DATA_ROOT = Path(os.environ.get("SHVLA_DATA", Path.home() / ".cache/softhier-vla"))
