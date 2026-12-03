@@ -6,12 +6,12 @@
 Data: the H1 training runs of workload_modeling.cost_fit, rerun unchanged on H1b (results/runs_h1b.csv set `fit`,
 infra/kernel-runs/h1b_manifest.py; matched by the H1 run folder, ref_run_dir): GEMM sweep sources, attn_sweep, region
 runs src s3 / s1; only runs that pass the output check on H1b. Traces: results/trace_summary_h1b.json and
-trace_dma_h1b.json (infra/kernel-runs/trace_h1b.py; 6 GEMM, 4 FlatAttention traced runs on H1b).
+trace_dma_h1b.json (infra/kernel-runs/trace_h1b.py; GEMM and FlatAttention runs traced on H1 and rerun traced on H1b).
 
 Two variants (all values estimate):
   calibrated (used for ranking): measured terms are set from the H1b traces, not fitted:
-    * DMA / multicast / reduction latencies: cost_fit.fit_dma (medians of transfer time minus bandwidth time) on the
-      H1b traces;
+    * DMA / multicast / reduction latencies: cost_fit.fit_dma (medians of transfer time minus bandwidth time), H1's
+      value plus the H1b - H1 difference on the same traced runs (paired_latencies);
     * RedMulE call overhead: median over the GEMM traces of RedMulE busy time per call minus the array time (as H1's
       redmule_call_overhead, cost_model_doc.overhead_fit);
     * Spatz time per score element sigma: median over the attention traces of Spatz busy time / score elements (as
@@ -72,9 +72,37 @@ def _busy(v: dict, unit: str) -> float:
     return statistics.mean(v["busy_frac"][unit][i] for i in act) * v["period_ns"]
 
 
+def h1_name(name: str) -> str:
+    """H1 trace name (results/traces_h1.csv) of an H1b trace folder name (plan runs: `plan__a__b` = `plan:plan/a/b`)."""
+    return name.replace("plan__", "plan:plan/", 1).replace("__", "/") if name.startswith("plan__") else name
+
+
+def paired_latencies(P) -> dict:
+    """DMA / multicast / reduction latencies: H1's values (all H1 GEMM traces) plus the H1b - H1 difference of
+    cost_fit.fit_dma over the same traced runs. The H1b trace set is small (12 GEMM traces, a few splitK reductions),
+    and fit_dma on a small subset is biased by which settings it holds (on the same runs H1 itself gives a reduction
+    latency of -43 ns instead of 16 ns); the paired difference cancels that and keeps only the hardware change."""
+    import tempfile
+    from pathlib import Path
+    tb = json.loads(TRACE_DMA.read_text())
+    t1 = json.loads((CF.RES / "trace_dma_h1.json").read_text())
+    sub = {n: t1[h1_name(n)] for n in tb if h1_name(n) in t1}
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(sub, f)
+    d_b, d_1s, d_1 = CF.fit_dma(P, path=TRACE_DMA), CF.fit_dma(P, path=Path(f.name)), CF.fit_dma(P)
+    Path(f.name).unlink()
+    out = dict(n_paired=len(sub))
+    for k, n in (("dma_lat", "n_load"), ("bcast_lat", "n_bcast"), ("red_lat", "n_red")):
+        out[k] = d_1[k] + d_b[k] - d_1s[k]
+        out[f"{k}_h1b_direct"], out[f"{k}_h1_paired"], out[f"{k}_h1_all"] = d_b[k], d_1s[k], d_1[k]
+        out[n], out[f"{n}_h1_all"] = d_b[n], d_1[n]
+    return out
+
+
 def calibrate(A, P) -> dict:
-    """Measured terms from the H1b traces: latencies (cost_fit.fit_dma), RedMulE call overhead (cycles), sigma."""
-    dma = CF.fit_dma(P, path=TRACE_DMA)
+    """Measured terms from the H1b traces: latencies (paired with H1, see paired_latencies), RedMulE call overhead
+    (cycles), sigma."""
+    dma = paired_latencies(P)
     summ = json.loads(TRACE_SUMMARY.read_text())
     ovh, sig = [], []
     for name, v in sorted(summ.items()):
@@ -93,8 +121,7 @@ def calibrate(A, P) -> dict:
             t = CM.attn_terms(*a, A, P)
             sig.append(dict(run=name, spatz_busy_ns=round(_busy(v, "spatz")), n_spatz=t["n_spatz"],
                             sigma=_busy(v, "spatz") / t["n_spatz"]))
-    return dict(dma_lat=dma["dma_lat"], bcast_lat=dma["bcast_lat"], red_lat=dma["red_lat"],
-                n_load=dma["n_load"], n_bcast=dma["n_bcast"], n_red=dma["n_red"],
+    return dict(**dma,
                 call_overhead_cyc=statistics.median(x["overhead_cyc"] for x in ovh),
                 spatz_elem=statistics.median(x["sigma"] for x in sig), overhead_runs=ovh, sigma_runs=sig)
 
@@ -219,7 +246,11 @@ def main():
               f"overhead {x['overhead_cyc']:.1f} cycles")
     for x in cal["sigma_runs"]:
         print(f"  attn {x['run']}: Spatz busy {x['spatz_busy_ns']} ns / {x['n_spatz']} elements = {x['sigma']:.4f} ns")
-    print(f"  latencies from {cal['n_load']} loads, {cal['n_bcast']} multicasts, {cal['n_red']} reductions")
+    print(f"  latencies (ns), {cal['n_paired']} traced runs paired with H1 ({cal['n_load']} loads, "
+          f"{cal['n_bcast']} multicasts, {cal['n_red']} reductions):")
+    for k in ("dma_lat", "bcast_lat", "red_lat"):
+        print(f"    {k}: H1 all traces {cal[k + '_h1_all']:.2f}, H1 same runs {cal[k + '_h1_paired']:.2f}, "
+              f"H1b {cal[k + '_h1b_direct']:.2f} -> calibrated {cal[k]:.2f}")
     print("\n| fit quality (same runs) | H1 (H1 times) | H1 params on H1b | H1b all-fitted | H1b calibrated |\n"
           "|---|---|---|---|---|")
     f = (lambda v: f"{v:.3f}" if isinstance(v, float) else
