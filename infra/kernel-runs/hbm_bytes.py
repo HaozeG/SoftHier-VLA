@@ -133,7 +133,7 @@ def check_bytes(d: Path, kern: str) -> int:
 
 
 def parse(run_dir: str) -> dict:
-    d = Path(run_dir)
+    d = Path(os.path.expandvars(run_dir))       # run_dir may be "$SHVLA_DATA/..." (region_sweep sets s7b, h1b)
     row = dict(run_dir=run_dir, kernel="", status="", note="")
     log = d / "run.log"
     if not log.exists():
@@ -217,7 +217,7 @@ def main() -> int:
             if d in old:
                 rows[d] = old[d]
             continue
-        log = Path(d) / "run.log"
+        log = Path(os.path.expandvars(d)) / "run.log"
         o = old.get(d)
         if o and log.exists() and o.get("log_size") == str(log.stat().st_size) \
                 and o.get("log_mtime") == str(int(log.stat().st_mtime)):

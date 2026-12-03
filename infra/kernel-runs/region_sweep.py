@@ -101,7 +101,10 @@ S7_TOP = 4
 # no host path. `run --set s7b` can run in several processes at once: each claims a pending row under a lock
 # (region-s7b/.lock, claim file <run_dir>/.claim with the pid) and merges its result into the CSV under the same lock;
 # a process gets its own simulator tree and kernel checkout through SOFTHIER_HOME and KREPO.
-S7B_REGIONS = ["2x4", "8x1", "1x8", "4x1", "1x4", "2x1", "1x2", "1x1"]
+# Queued: 2x4, 8x1, 1x8, 4x1, 1x4, 2x1, 1x2, 1x1. Stopped by the owner on 2026-12-03 after the first four regions
+# completed; the incomplete ones (1x4 18 of 180 runs, 1x1 4 probes, 2x1 and 1x2 none) were dropped, so the set
+# covers the four completed regions only.
+S7B_REGIONS = ["2x4", "8x1", "1x8", "4x1"]
 SWEEPS = {"s7": S7_REGIONS, "s7b": S7B_REGIONS}
 # S6 runs reused in S7: same (key, region, cand) with an identical config file, status ok, not async (S1b changed only
 # async attention builds with Tc > 1 or sx = 1, and the templates; GEMM and synchronous attention binaries unchanged)
