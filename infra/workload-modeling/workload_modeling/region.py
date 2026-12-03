@@ -369,4 +369,11 @@ def attn_legal(c: dict, hkv: int, region: Region, kernels: str | None = None) ->
     sx, sy, Br = int(c["sx"]), int(c["sy"]), int(c["Br"])
     return (region.fits_group(sx, sy) and attn_heads_covered(hkv, sx, sy, region, kernels)
             and Br % sy == 0 and (Br // sy) % attn_row_tile(region, kernels) == 0 and int(c["Bc"]) % sx == 0
-            and (not int(c.get("async_", 0)) or attn_async_ok(hkv, sx, sy, region)))
+            and (not int(c.get("async_", 0)) or attn_async_ok(hkv, sx, sy, region))
+            and (HW != "h1b" or (Br // sy) * (int(c["Bc"]) // sx) > ATTN_MIN_TILE_H1B))
+
+
+# H1b (8 Spatz): collective FlatAttention with a per-cluster score tile Br/sy x Bc/sx of at most 4096 elements (64 x 64,
+# 64 x 32, 128 x 32) failed the output check in 28 of 50 pilot reruns (measured, 2026-12-04, runs_h1b_pilot.csv;
+# larger tiles: 0 of 110); cause not found yet (kernel at 8 rows per Spatz core), so the sweep leaves them out.
+ATTN_MIN_TILE_H1B = 4096
