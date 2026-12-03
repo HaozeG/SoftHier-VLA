@@ -148,9 +148,10 @@ def test_w1_page_is_the_upstream_plan():
     # the action output projection: upstream's only setting failed, the fallback is labelled as such
     g = ex.kernels["expert.gemm_50x32x720"]
     assert g["selected"]["origin"].startswith("fallback")
-    # the page's composed time is plan_runs.py pick's sum
-    pick = list(csv.DictReader(open(kx.RES / "plan_pick_h1.csv")))
-    assert abs(float(w1["sums"]["total_ms"]) - sum(int(r["total_ns"]) for r in pick) / 1e6) < 0.006
+    # the page's composed time is plan_runs.py pick's sum, revised for the splitK race fix (S2b overlay)
+    pick = [r for r in csv.DictReader(open(kx.RES / "baseline_s2b_h1.csv")) if r["group"] == "h1_plan"]
+    assert len(pick) == len(list(csv.DictReader(open(kx.RES / "plan_pick_h1.csv"))))
+    assert abs(float(w1["sums"]["total_ms"]) - sum(int(r["count"]) * int(r["ns"]) for r in pick) / 1e6) < 0.006
     assert all(c["ok"] for c in ex.checks)
 
 

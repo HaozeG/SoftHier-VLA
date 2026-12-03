@@ -9,7 +9,7 @@ Results of the region sweep of [stage1-submesh-mapping.md](../designs/stage1-sub
 ## How to read
 
 * **Region** `Rx x Ry`: the operator runs on the clusters 0 <= x < Rx, 0 <= y < Ry; the other clusters idle (D1 (a)). Every key keeps the W1 deployment plan's HBM layout and h1_psweep's padding on every region, so the composed call needs no layout change.
-* **8 x 8 reference**: the S2 rerun of each h1_psweep W1 pick on the region kernels (kernel `aef360b`, default region): 33.139 ms, +1.3 % against h1_psweep's 32.71 ms, mostly the splitK race fix R-C5b (S2 attribution per pick in `region_regress_h1.csv`); h1_psweep and h1_plan in `constants.yaml` are unchanged.
+* **8 x 8 reference**: each h1_psweep W1 pick on the region kernels at the default region (kernels `aef360b` / `d457724`, S2 and S2b reruns): 33.113 ms, the revised h1_psweep (33.11 ms on the op-graph page, `constants.yaml`). **Revised baseline (S2b):** the stage-1 splitK times were revised for the SummaGEMM splitK race fix (R-C5b, kernel `c4f8bcc`): the picks rerun on the fixed kernels (S2), splitK keys reselected (`infra/kernel-runs/results/baseline_s2b_h1.csv`). Stage-1 composed values: `h1_psweep` 32.713 ms.
 * **Times** per call are *measured* (one run per setting, output check passed). **Composed** stage and W1 times are sums of count x time over the run keys (*estimate*: one operator at a time, no overlap, D1 (a)). **x 8x8** = region time / 8 x 8 reference time; latency is the objective.
 * **AI, activation, weight** (op model, logical shapes, each tensor once, 2 B per element) say what the operator needs; they do not change with the region. **MFU** = FLOP / (time x the region's RedMulE peak, Rx x Ry clusters), so it can rise on a smaller region while latency grows. **BWU_traffic** = measured kernel HBM bytes / (time x edge peak), total (west / south); the edge peak stays the chip's (8 channels per edge), since the plan's arrays span every channel whatever the region. Utilizations diagnose; they never rank settings. Row kernels run on the vector cores: no MFU.
 * **S5 rank** of the pick: its place in the S5 model's order of the key's candidates on that region; *seed* = simulated only as a seed (upstream's rule clamped to R, the 8 x 8 pick, the base model's #1), outside the model's top 4.
@@ -20,12 +20,12 @@ Per policy call, ms (x 8x8 reference). MFU of the call against the region's peak
 
 | region | clusters | vision, ms | connector, ms | prefix, ms | expert, ms | W1, ms | x 8x8 | MFU, % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 8 x 8 (reference, S2) | 64 | 16.984 | 0.097 | 2.830 | 13.228 | **33.139** | 1.00x | 19.3 |
+| 8 x 8 (reference, h1_psweep) | 64 | 16.984 | 0.097 | 2.830 | 13.203 | **33.113** | 1.00x | 19.3 |
 | 8 x 4 | 32 | 27.126 (1.60x) | 0.143 (1.48x) | 3.922 (1.39x) | 13.890 (1.05x) | **45.082** | **1.36x** | 28.3 |
 | 4 x 8 | 32 | 26.817 (1.58x) | 0.157 (1.62x) | 4.086 (1.44x) | 13.980 (1.06x) | **45.040** | **1.36x** | 28.4 |
 | 4 x 4 | 16 | 43.377 (2.55x) | 0.202 (2.09x) | 6.250 (2.21x) | 17.359 (1.31x) | **67.189** | **2.03x** | 38.0 |
-| 4 x 2 | 8 | 83.853 (4.94x) | 0.359 (3.71x) | 10.881 (3.84x) | 25.818 (1.95x) | **120.911** | **3.65x** | 42.2 |
-| 2 x 2 | 4 | 155.393 (9.15x) | 0.685 (7.07x) | 19.900 (7.03x) | 44.828 (3.39x) | **220.806** | **6.66x** | 46.3 |
+| 4 x 2 | 8 | 83.853 (4.94x) | 0.359 (3.71x) | 10.881 (3.84x) | 25.818 (1.96x) | **120.911** | **3.65x** | 42.2 |
+| 2 x 2 | 4 | 155.393 (9.15x) | 0.685 (7.07x) | 19.900 (7.03x) | 44.828 (3.40x) | **220.806** | **6.67x** | 46.3 |
 
 Per-stage MFU, % (against the region's peak):
 
@@ -90,7 +90,7 @@ Pick time / 8 x 8 reference time per key and region. Operator properties per cal
 | `expert.gemm_50x720x32_pXs` | 10 | 19.0 | 0.075 | 0.046 | 2.98 | 1.03x (seed r6) | 0.98x | 1.05x | 1.09x | 1.22x |
 | `expert.gemm_50x720x720` | 10 | 43.9 | 0.144 | 1.037 | 6.46 | 1.09x | 1.10x | 1.20x | 1.45x | 2.10x |
 | `expert.gemm_50x720x960_xfrom` | 160 | 44.6 | 0.168 | 1.382 | 7.55 | 1.08x | 1.08x | 1.18x | 1.81x | 2.69x |
-| `expert.gemm_50x960x720_zto` | 160 | 44.6 | 0.168 | 1.382 | 8.29 | 0.99x | 1.02x | 1.02x | 1.84x (seed r5) | 3.14x |
+| `expert.gemm_50x960x720_zto` | 160 | 44.6 | 0.168 | 1.382 | 8.13 | 1.01x | 1.04x | 1.04x | 1.88x (seed r5) | 3.20x |
 | `expert.rmsnorm_50x720` | 330 | 1.0 | 0.144 | 0.001 | 1.59 | 1.57x | 1.51x | 2.64x | 4.12x | 7.42x |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | 0.8 | 0.064 | 0.000 | 1.18 | 1.55x | 1.50x | 2.56x | 4.00x | 7.09x |
 | `expert.rope_50x960` | 160 | 0.8 | 0.192 | 0.000 | 1.75 | 1.32x | 1.34x | 2.05x | 3.77x | 7.13x |
@@ -101,7 +101,7 @@ Pick time / 8 x 8 reference time per key and region. Operator properties per cal
 
 Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, attention; row kernels: -), MFU (region peak) and BWU_traffic, % total (west / south). Mapping text from the run's generated kernel header.
 
-### 8 x 8 reference (S2 rerun of the h1_psweep picks)
+### 8 x 8 reference (the h1_psweep picks on the region kernels)
 
 | run key | calls | pick | µs | active | MFU, % | BWU_traffic, % (W / S) | mapping |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
@@ -151,7 +151,7 @@ Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, at
 | `expert.gemm_50x720x32_pXs` | 10 | `splitN_x4y2g8_t32x32x32` | 2.98 | 64 | 0.6 | 7.6 (8.7 / 6.6) | splitN, 8 group(s) of 4x2, tile 32x32x32, padded 64x1024x32 |
 | `expert.gemm_50x720x720` | 10 | `splitK_x4y2g8_t32x192x96` | 6.46 | 64 | 6.1 | 20.8 (6.0 / 35.7) | splitK, 8 group(s) of 4x2, tile 32x192x96, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y2g8_t32x192x64` | 7.55 | 64 | 7.0 | 23.3 (6.0 / 40.7) | splitK, 8 group(s) of 4x2, tile 32x192x64, padded 64x768x1024 |
-| `expert.gemm_50x960x720_zto` | 160 | `splitK_x8y1g8_t64x64x90` | 8.29 | 64 | 6.4 | 21.8 (8.9 / 34.7) | splitK, 8 group(s) of 8x1, tile 64x64x90, padded 64x1024x720 |
+| `expert.gemm_50x960x720_zto` | 160 | `splitN_x8y2g2_t32x64x256` | 8.13 | 32 | 6.5 | 22.8 (7.9 / 37.8) | splitN, 2 group(s) of 8x2, tile 32x64x256, padded 64x1024x768 |
 | `expert.rmsnorm_50x720` | 330 | `default` | 1.59 | - | - | 9.4 (9.7 / 9.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.18 | - | - | 8.2 (5.8 / 10.6) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x960` | 160 | `default` | 1.75 | - | - | 20.8 (27.8 / 13.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
@@ -208,7 +208,7 @@ Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, at
 | `expert.gemm_50x720x32_pXs` | 10 | `splitN_x2y2g8_t32x64x32` | 3.08 | 1.03x | 6 (seed) | 32 | 1.1 | 7.4 (8.4 / 6.4) | splitN, 8 group(s) of 2x2, tile 32x64x32, padded 64x1024x32 |
 | `expert.gemm_50x720x720` | 10 | `splitK_x8y1g4_t50x96x96` | 7.05 | 1.09x | 1 | 32 | 11.2 | 18.5 (4.3 / 32.7) | splitK, 4 group(s) of 8x1, tile 50x96x96, padded 50x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y1g8_t64x192x64` | 8.17 | 1.08x | 1 | 32 | 12.9 | 21.6 (5.5 / 37.6) | splitK, 8 group(s) of 4x1, tile 64x192x64, padded 64x768x1024 |
-| `expert.gemm_50x960x720_zto` | 160 | `splitN_x8y2g2_t32x64x256` | 8.18 | 0.99x | 1 | 32 | 12.9 | 22.7 (7.9 / 37.6) | splitN, 2 group(s) of 8x2, tile 32x64x256, padded 64x1024x768 |
+| `expert.gemm_50x960x720_zto` | 160 | `splitN_x8y2g2_t32x64x256` | 8.18 | 1.01x | 1 | 32 | 12.9 | 22.7 (7.9 / 37.6) | splitN, 2 group(s) of 8x2, tile 32x64x256, padded 64x1024x768 |
 | `expert.rmsnorm_50x720` | 330 | `default` | 2.50 | 1.57x | row | - | - | 6.0 (6.1 / 5.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.84 | 1.55x | row | - | - | 5.3 (3.7 / 6.8) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x960` | 160 | `default` | 2.31 | 1.32x | row | - | - | 15.8 (21.1 / 10.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
@@ -265,7 +265,7 @@ Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, at
 | `expert.gemm_50x720x32_pXs` | 10 | `splitN_x4y2g4_t32x64x32` | 2.93 | 0.98x | 4 | 32 | 1.2 | 7.2 (8.8 / 5.5) | splitN, 4 group(s) of 4x2, tile 32x64x32, padded 64x1024x32 |
 | `expert.gemm_50x720x720` | 10 | `splitK_x4y1g8_t64x192x96` | 7.10 | 1.10x | 1 | 32 | 11.1 | 19.0 (5.4 / 32.5) | splitK, 8 group(s) of 4x1, tile 64x192x96, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y1g8_t64x192x64` | 8.15 | 1.08x | 1 | 32 | 12.9 | 21.6 (5.5 / 37.7) | splitK, 8 group(s) of 4x1, tile 64x192x64, padded 64x768x1024 |
-| `expert.gemm_50x960x720_zto` | 160 | `splitN_x4y1g4_t64x64x256` | 8.48 | 1.02x | 2 | 16 | 12.4 | 24.2 (12.1 / 36.2) | splitN, 4 group(s) of 4x1, tile 64x64x256, padded 64x1024x768 |
+| `expert.gemm_50x960x720_zto` | 160 | `splitN_x4y1g4_t64x64x256` | 8.48 | 1.04x | 2 | 16 | 12.4 | 24.2 (12.1 / 36.2) | splitN, 4 group(s) of 4x1, tile 64x64x256, padded 64x1024x768 |
 | `expert.rmsnorm_50x720` | 330 | `default` | 2.41 | 1.51x | row | - | - | 6.2 (6.3 / 6.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.78 | 1.50x | row | - | - | 5.4 (3.9 / 6.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x960` | 160 | `default` | 2.35 | 1.34x | row | - | - | 15.4 (20.8 / 10.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
@@ -322,7 +322,7 @@ Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, at
 | `expert.gemm_50x720x32_pXs` | 10 | `splitN_x2y2g4_t32x96x32` | 3.12 | 1.05x | 2 | 16 | 2.3 | 5.2 (6.2 / 4.2) | splitN, 4 group(s) of 2x2, tile 32x96x32, padded 64x768x32 |
 | `expert.gemm_50x720x720` | 10 | `splitK_x4y1g4_t64x192x96` | 7.76 | 1.20x | 1 | 16 | 20.4 | 17.4 (5.0 / 29.7) | splitK, 4 group(s) of 4x1, tile 64x192x96, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y1g4_t64x192x64` | 8.94 | 1.18x | 1 | 16 | 23.6 | 19.7 (5.0 / 34.4) | splitK, 4 group(s) of 4x1, tile 64x192x64, padded 64x768x1024 |
-| `expert.gemm_50x960x720_zto` | 160 | `splitN_x4y1g4_t64x64x256` | 8.42 | 1.02x | 1 | 16 | 25.0 | 24.3 (12.1 / 36.5) | splitN, 4 group(s) of 4x1, tile 64x64x256, padded 64x1024x768 |
+| `expert.gemm_50x960x720_zto` | 160 | `splitN_x4y1g4_t64x64x256` | 8.42 | 1.04x | 1 | 16 | 25.0 | 24.3 (12.1 / 36.5) | splitN, 4 group(s) of 4x1, tile 64x64x256, padded 64x1024x768 |
 | `expert.rmsnorm_50x720` | 330 | `default` | 4.21 | 2.64x | row | - | - | 3.5 (3.6 / 3.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 3.03 | 2.56x | row | - | - | 3.2 (2.3 / 4.1) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x960` | 160 | `default` | 3.60 | 2.05x | row | - | - | 10.1 (13.5 / 6.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
@@ -379,7 +379,7 @@ Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, at
 | `expert.gemm_50x720x32_pXs` | 10 | `splitN_x4y1g2_t50x96x32` | 3.25 | 1.09x | 1 | 8 | 4.3 | 4.1 (4.7 / 3.4) | splitN, 2 group(s) of 4x1, tile 50x96x32, padded 50x768x32 |
 | `expert.gemm_50x720x720` | 10 | `splitK_x4y1g2_t64x192x128` | 9.35 | 1.45x | 2 | 8 | 33.9 | 14.4 (4.1 / 24.7) | splitK, 2 group(s) of 4x1, tile 64x192x128, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y1g2_t64x192x64` | 13.69 | 1.81x | 1 | 8 | 30.8 | 12.9 (3.3 / 22.5) | splitK, 2 group(s) of 4x1, tile 64x192x64, padded 64x768x1024 |
-| `expert.gemm_50x960x720_zto` | 160 | `splitN_x1y1g8_t64x64x256` | 15.25 | 1.84x | 5 (seed) | 8 | 27.7 | 21.0 (21.8 / 20.1) | splitN, 8 group(s) of 1x1, tile 64x64x256, padded 64x1024x768 |
+| `expert.gemm_50x960x720_zto` | 160 | `splitN_x1y1g8_t64x64x256` | 15.25 | 1.88x | 5 (seed) | 8 | 27.7 | 21.0 (21.8 / 20.1) | splitN, 8 group(s) of 1x1, tile 64x64x256, padded 64x1024x768 |
 | `expert.rmsnorm_50x720` | 330 | `default` | 6.56 | 4.12x | row | - | - | 2.3 (2.4 / 2.2) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 4.73 | 4.00x | row | - | - | 2.1 (1.5 / 2.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x960` | 160 | `default` | 6.61 | 3.77x | row | - | - | 5.5 (7.4 / 3.7) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
@@ -436,7 +436,7 @@ Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, at
 | `expert.gemm_50x720x32_pXs` | 10 | `splitN_x2y1g2_t64x192x32` | 3.64 | 1.22x | 2 | 4 | 7.7 | 4.3 (5.3 / 3.2) | splitN, 2 group(s) of 2x1, tile 64x192x32, padded 64x768x32 |
 | `expert.gemm_50x720x720` | 10 | `splitN_x2y1g2_t64x192x192` | 13.57 | 2.10x | 4 | 4 | 46.6 | 10.6 (4.3 / 17.0) | splitN, 2 group(s) of 2x1, tile 64x192x192, padded 64x768x768 |
 | `expert.gemm_50x720x960_xfrom` | 160 | `splitN_x1y1g4_t64x192x64` | 20.30 | 2.69x | 1 | 4 | 41.6 | 9.9 (5.7 / 14.2) | splitN, 4 group(s) of 1x1, tile 64x192x64, padded 64x768x960 |
-| `expert.gemm_50x960x720_zto` | 160 | `splitN_x1y1g4_t64x64x256` | 26.00 | 3.14x | 1 | 4 | 32.4 | 12.3 (12.8 / 11.8) | splitN, 4 group(s) of 1x1, tile 64x64x256, padded 64x1024x768 |
+| `expert.gemm_50x960x720_zto` | 160 | `splitN_x1y1g4_t64x64x256` | 26.00 | 3.20x | 1 | 4 | 32.4 | 12.3 (12.8 / 11.8) | splitN, 4 group(s) of 1x1, tile 64x64x256, padded 64x1024x768 |
 | `expert.rmsnorm_50x720` | 330 | `default` | 11.82 | 7.42x | row | - | - | 1.3 (1.3 / 1.3) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 8.39 | 7.09x | row | - | - | 1.2 (0.8 / 1.5) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
 | `expert.rope_50x960` | 160 | `default` | 12.49 | 7.13x | row | - | - | 2.9 (3.9 / 1.9) | row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region) |
@@ -465,7 +465,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 
 | check | what | result | detail |
 | --- | --- | --- | --- |
-| region ref | `vision.addi_1024x768` | pass | S2 rerun of the h1_psweep pick default: ok, 12,916 ns (stage-1 kernels 12,916 ns); constants 12916 |
+| region ref | `vision.addi_1024x768` | pass | S2 rerun of the h1_psweep pick default: ok, 12,916 ns (stage-1 kernels 12,916 ns); constants 12916, h1_psweep 12916 |
 | hbm >= 0 | `vision.addi_1024x768 (region plan 8x8 reference) plan_sweep__vision.addi_1024x768@1024x768__default` | pass | kernel bytes west 3,144,662, south 1,572,011 (counter resolution +-4,074 B per edge) |
 | region pick | `8x4 vision.addi_1024x768` | pass | 1 passing run(s) of 1; fastest 18,180 ns; constants 18,180 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `vision.addi_1024x768 (region plan 8x4) default` | pass | kernel bytes west 3,148,142, south 1,573,015 (counter resolution +-4,450 B per edge) |
@@ -477,7 +477,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.addi_1024x768 (region plan 4x2) default` | pass | kernel bytes west 3,144,490, south 1,577,470 (counter resolution +-4,664 B per edge) |
 | region pick | `2x2 vision.addi_1024x768` | pass | 1 passing run(s) of 1; fastest 115,651 ns; constants 115,651 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.addi_1024x768 (region plan 2x2) default` | pass | kernel bytes west 3,144,739, south 1,570,092 (counter resolution +-4,952 B per edge) |
-| region ref | `vision.addi_1024x768_pBwIsOs` | pass | S2 rerun of the h1_psweep pick default: ok, 12,304 ns (stage-1 kernels 12,304 ns); constants 12304 |
+| region ref | `vision.addi_1024x768_pBwIsOs` | pass | S2 rerun of the h1_psweep pick default: ok, 12,304 ns (stage-1 kernels 12,304 ns); constants 12304, h1_psweep 12304 |
 | hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan 8x8 reference) plan_sweep__vision.addi_1024x768_pBwIsOs@1024x768__default` | pass | kernel bytes west 1,575,205, south 3,146,619 (counter resolution +-4,071 B per edge) |
 | region pick | `8x4 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 18,635 ns; constants 18,635 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan 8x4) default` | pass | kernel bytes west 1,575,716, south 3,142,616 (counter resolution +-4,451 B per edge) |
@@ -489,7 +489,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan 4x2) default` | pass | kernel bytes west 1,568,251, south 3,144,625 (counter resolution +-4,664 B per edge) |
 | region pick | `2x2 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 115,671 ns; constants 115,671 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan 2x2) default` | pass | kernel bytes west 1,569,927, south 3,144,533 (counter resolution +-4,952 B per edge) |
-| region ref | `vision.addi_1024x768_pIsOs` | pass | S2 rerun of the h1_psweep pick default: ok, 13,020 ns (stage-1 kernels 13,020 ns); constants 13020 |
+| region ref | `vision.addi_1024x768_pIsOs` | pass | S2 rerun of the h1_psweep pick default: ok, 13,020 ns (stage-1 kernels 13,020 ns); constants 13020, h1_psweep 13020 |
 | hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan 8x8 reference) plan_sweep__vision.addi_1024x768_pIsOs@1024x768__default` | pass | kernel bytes west 199, south 4,719,289 (counter resolution +-4,075 B per edge) |
 | region pick | `8x4 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 18,582 ns; constants 18,582 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan 8x4) default` | pass | kernel bytes west -3,138, south 4,720,961 (counter resolution +-4,451 B per edge) |
@@ -501,7 +501,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan 4x2) default` | pass | kernel bytes west 4,601, south 4,716,054 (counter resolution +-4,660 B per edge) |
 | region pick | `2x2 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 126,753 ns; constants 126,753 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan 2x2) default` | pass | kernel bytes west -1,241, south 4,714,249 (counter resolution +-5,007 B per edge) |
-| region ref | `vision.eltwise_add_1024x768_pIsOs` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 11,792 ns (stage-1 kernels 11,792 ns); constants 11792 |
+| region ref | `vision.eltwise_add_1024x768_pIsOs` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 11,792 ns (stage-1 kernels 11,792 ns); constants 11792, h1_psweep 11792 |
 | hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan 8x8 reference) plan_sweep__vision.eltwise_add_1024x768_pIsOs@1024x768__pipeline` | pass | kernel bytes west 888, south 4,721,701 (counter resolution +-4,419 B per edge) |
 | region pick | `8x4 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 14,498 ns; constants 14,498 ns; pick pipeline, header region = 8x4 |
 | hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan 8x4) pipeline` | pass | kernel bytes west -2,183, south 4,719,831 (counter resolution +-4,440 B per edge) |
@@ -513,7 +513,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan 4x2) pipeline` | pass | kernel bytes west 3,660, south 4,717,630 (counter resolution +-4,591 B per edge) |
 | region pick | `2x2 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 96,751 ns; constants 96,751 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan 2x2) pipeline` | pass | kernel bytes west -3,181, south 4,717,159 (counter resolution +-4,850 B per edge) |
-| region ref | `vision.eltwise_bias_1024x3072` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 28,940 ns (stage-1 kernels 28,940 ns); constants 28940 |
+| region ref | `vision.eltwise_bias_1024x3072` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 28,940 ns (stage-1 kernels 28,940 ns); constants 28940, h1_psweep 28940 |
 | hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan 8x8 reference) plan_sweep__vision.eltwise_bias_1024x3072@1024x3072__pipeline` | pass | kernel bytes west 12,590,321, south 385,020 (counter resolution +-12,770 B per edge) |
 | region pick | `8x4 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 35,138 ns; constants 35,138 ns; pick pipeline, header region = 8x4 |
 | hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan 8x4) pipeline` | pass | kernel bytes west 12,570,448, south 186,988 (counter resolution +-12,700 B per edge) |
@@ -525,7 +525,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan 4x2) pipeline` | pass | kernel bytes west 12,583,541, south 56,298 (counter resolution +-12,956 B per edge) |
 | region pick | `2x2 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 130,549 ns; constants 130,549 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan 2x2) pipeline` | pass | kernel bytes west 12,573,785, south 27,390 (counter resolution +-13,280 B per edge) |
-| region ref | `vision.eltwise_bias_1024x768` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 7,842 ns (stage-1 kernels 7,842 ns); constants 7842 |
+| region ref | `vision.eltwise_bias_1024x768` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 7,842 ns (stage-1 kernels 7,842 ns); constants 7842, h1_psweep 7842 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan 8x8 reference) plan_sweep__vision.eltwise_bias_1024x768@1024x768__pipeline` | pass | kernel bytes west 3,149,547, south 100,732 (counter resolution +-4,342 B per edge) |
 | region pick | `8x4 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 13,864 ns; constants 13,864 ns; pick pipeline, header region = 8x4 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan 8x4) pipeline` | pass | kernel bytes west 3,144,238, south 49,997 (counter resolution +-4,344 B per edge) |
@@ -537,7 +537,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan 4x2) pipeline` | pass | kernel bytes west 3,149,932, south 13,791 (counter resolution +-4,548 B per edge) |
 | region pick | `2x2 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 96,567 ns; constants 96,567 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan 2x2) pipeline` | pass | kernel bytes west 3,146,022, south 4,329 (counter resolution +-4,790 B per edge) |
-| region ref | `vision.eltwise_bias_1024x768_pOs` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 7,004 ns (stage-1 kernels 7,004 ns); constants 7004 |
+| region ref | `vision.eltwise_bias_1024x768_pOs` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 7,004 ns (stage-1 kernels 7,004 ns); constants 7004, h1_psweep 7004 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan 8x8 reference) plan_sweep__vision.eltwise_bias_1024x768_pOs@1024x768__pipeline` | pass | kernel bytes west 1,572,008, south 1,668,299 (counter resolution +-4,338 B per edge) |
 | region pick | `8x4 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 12,714 ns; constants 12,714 ns; pick pipeline, header region = 8x4 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan 8x4) pipeline` | pass | kernel bytes west 1,570,964, south 1,624,124 (counter resolution +-4,338 B per edge) |
@@ -549,7 +549,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan 4x2) pipeline` | pass | kernel bytes west 1,575,978, south 1,587,308 (counter resolution +-4,548 B per edge) |
 | region pick | `2x2 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 96,676 ns; constants 96,676 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan 2x2) pipeline` | pass | kernel bytes west 1,575,218, south 1,580,278 (counter resolution +-4,790 B per edge) |
-| region ref | `vision.flatattention_12x1024x1024x64` | pass | S2 rerun of the h1_psweep pick attn_s8x4_b1024x1024_async: ok, 74,252 ns (stage-1 kernels 74,252 ns); constants 74252 |
+| region ref | `vision.flatattention_12x1024x1024x64` | pass | S2 rerun of the h1_psweep pick attn_s8x4_b1024x1024_async: ok, 74,252 ns (stage-1 kernels 74,252 ns); constants 74252, h1_psweep 74252 |
 | hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan 8x8 reference) plan_sweep__vision.flatattention_12x1024x1024x64@1024x1024__attn_s8x4_b1024x1024_async` | pass | kernel bytes west 3,147,648, south 3,145,252 (counter resolution +-6,949 B per edge) |
 | region pick | `8x4 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 133,758 ns; constants 133,758 ns; pick attn_s8x2_b512x1024_async, header region = 8x4 |
 | hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan 8x4) attn_s8x2_b512x1024_async` | pass | kernel bytes west 3,150,087, south 6,295,654 (counter resolution +-6,939 B per edge) |
@@ -561,7 +561,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan 4x2) attn_s2x2_b512x256_async` | pass | kernel bytes west 3,138,552, south 6,298,037 (counter resolution +-9,031 B per edge) |
 | region pick | `2x2 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 836,610 ns; constants 836,610 ns; pick attn_s1x2_b512x128_async, header region = 2x2 |
 | hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan 2x2) attn_s1x2_b512x128_async` | pass | kernel bytes west 3,152,014, south 6,284,857 (counter resolution +-10,411 B per edge) |
-| region ref | `vision.gelu_1024x3072` | pass | S2 rerun of the h1_psweep pick default: ok, 37,514 ns (stage-1 kernels 37,514 ns); constants 37514 |
+| region ref | `vision.gelu_1024x3072` | pass | S2 rerun of the h1_psweep pick default: ok, 37,514 ns (stage-1 kernels 37,514 ns); constants 37514, h1_psweep 37514 |
 | hbm >= 0 | `vision.gelu_1024x3072 (region plan 8x8 reference) plan_sweep__vision.gelu_1024x3072@1024x3072__default` | pass | kernel bytes west 12,571,503, south 12,730 (counter resolution +-14,411 B per edge) |
 | region pick | `8x4 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 47,809 ns; constants 47,809 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `vision.gelu_1024x3072 (region plan 8x4) default` | pass | kernel bytes west 12,591,032, south 8,398 (counter resolution +-12,875 B per edge) |
@@ -573,7 +573,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.gelu_1024x3072 (region plan 4x2) default` | pass | kernel bytes west 12,579,132, south -6,807 (counter resolution +-13,238 B per edge) |
 | region pick | `2x2 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 219,898 ns; constants 219,898 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.gelu_1024x3072 (region plan 2x2) default` | pass | kernel bytes west 12,592,168, south -7,281 (counter resolution +-13,729 B per edge) |
-| region ref | `vision.gemm_1024x3072x768` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x192x192: ok, 56,436 ns (stage-1 kernels 56,436 ns); constants 56436 |
+| region ref | `vision.gemm_1024x3072x768` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x192x192: ok, 56,436 ns (stage-1 kernels 56,436 ns); constants 56436, h1_psweep 56436 |
 | hbm >= 0 | `vision.gemm_1024x3072x768 (region plan 8x8 reference) plan_sweep__vision.gemm_1024x3072x768@1024x3072x768__Nosplit_x8y8g1_t128x192x192` | pass | kernel bytes west 9,427,933, south 4,730,645 (counter resolution +-12,930 B per edge) |
 | region pick | `8x4 vision.gemm_1024x3072x768` | pass | 6 passing run(s) of 6; fastest 96,023 ns; constants 96,023 ns; pick splitN_x4y4g2_t256x128x128, header region = 8x4 |
 | hbm >= 0 | `vision.gemm_1024x3072x768 (region plan 8x4) splitN_x4y4g2_t256x128x128` | pass | kernel bytes west 15,726,750, south 4,729,638 (counter resolution +-13,129 B per edge) |
@@ -585,7 +585,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.gemm_1024x3072x768 (region plan 4x2) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 44,035,178, south 18,870,475 (counter resolution +-14,354 B per edge) |
 | region pick | `2x2 vision.gemm_1024x3072x768` | pass | 5 passing run(s) of 5; fastest 666,441 ns; constants 666,441 ns; pick splitN_x1y1g4_t256x128x128, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x3072x768 (region plan 2x2) splitN_x1y1g4_t256x128x128` | pass | kernel bytes west 44,033,490, south 18,860,780 (counter resolution +-15,847 B per edge) |
-| region ref | `vision.gemm_1024x768x3072` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x96x256: ok, 59,843 ns (stage-1 kernels 59,843 ns); constants 59843 |
+| region ref | `vision.gemm_1024x768x3072` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x96x256: ok, 59,843 ns (stage-1 kernels 59,843 ns); constants 59843, h1_psweep 59843 |
 | hbm >= 0 | `vision.gemm_1024x768x3072 (region plan 8x8 reference) plan_sweep__vision.gemm_1024x768x3072@1024x768x3072__Nosplit_x8y8g1_t128x96x256` | pass | kernel bytes west 7,862,644, south 4,713,743 (counter resolution +-4,991 B per edge) |
 | region pick | `8x4 vision.gemm_1024x768x3072` | pass | 6 passing run(s) of 6; fastest 112,354 ns; constants 112,354 ns; pick splitN_x4y4g2_t256x96x128, header region = 8x4 |
 | hbm >= 0 | `vision.gemm_1024x768x3072 (region plan 8x4) splitN_x4y4g2_t256x96x128` | pass | kernel bytes west 14,159,360, south 4,717,000 (counter resolution +-5,255 B per edge) |
@@ -597,7 +597,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.gemm_1024x768x3072 (region plan 4x2) splitN_x2y2g2_t128x192x192` | pass | kernel bytes west 14,160,249, south 18,876,913 (counter resolution +-6,313 B per edge) |
 | region pick | `2x2 vision.gemm_1024x768x3072` | pass | 4 passing run(s) of 4; fastest 638,058 ns; constants 638,058 ns; pick splitN_x1y1g4_t128x192x192, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x3072 (region plan 2x2) splitN_x1y1g4_t128x192x192` | pass | kernel bytes west 26,744,002, south 37,746,568 (counter resolution +-7,845 B per edge) |
-| region ref | `vision.gemm_1024x768x768` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x96x128: ok, 20,479 ns (stage-1 kernels 20,479 ns); constants 20479 |
+| region ref | `vision.gemm_1024x768x768` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x96x128: ok, 20,479 ns (stage-1 kernels 20,479 ns); constants 20479, h1_psweep 20479 |
 | hbm >= 0 | `vision.gemm_1024x768x768 (region plan 8x8 reference) plan_sweep__vision.gemm_1024x768x768@1024x768x768__Nosplit_x8y8g1_t128x96x128` | pass | kernel bytes west 3,150,183, south 1,182,767 (counter resolution +-4,471 B per edge) |
 | region pick | `8x4 vision.gemm_1024x768x768` | pass | 6 passing run(s) of 6; fastest 35,255 ns; constants 35,255 ns; pick splitN_x4y4g2_t256x96x128, header region = 8x4 |
 | hbm >= 0 | `vision.gemm_1024x768x768 (region plan 8x4) splitN_x4y4g2_t256x96x128` | pass | kernel bytes west 4,718,354, south 1,184,055 (counter resolution +-4,546 B per edge) |
@@ -609,7 +609,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.gemm_1024x768x768 (region plan 4x2) splitN_x2y2g2_t128x192x128` | pass | kernel bytes west 4,719,673, south 4,717,619 (counter resolution +-4,820 B per edge) |
 | region pick | `2x2 vision.gemm_1024x768x768` | pass | 5 passing run(s) of 5; fastest 171,562 ns; constants 171,562 ns; pick splitN_x1y1g4_t128x192x192, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x768 (region plan 2x2) splitN_x1y1g4_t128x192x192` | pass | kernel bytes west 7,860,295, south 9,436,674 (counter resolution +-5,189 B per edge) |
-| region ref | `vision.gemm_1024x768x768_xfrom` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x96x64: ok, 24,983 ns (stage-1 kernels 24,983 ns); constants 24983 |
+| region ref | `vision.gemm_1024x768x768_xfrom` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x96x64: ok, 24,983 ns (stage-1 kernels 24,983 ns); constants 24983, h1_psweep 24983 |
 | hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan 8x8 reference) plan_sweep__vision.gemm_1024x768x768_xfrom@1024x768x768__Nosplit_x8y8g1_t128x96x64` | pass | kernel bytes west 3,150,436, south 1,178,056 (counter resolution +-4,888 B per edge) |
 | region pick | `8x4 vision.gemm_1024x768x768_xfrom` | pass | 5 passing run(s) of 5; fastest 41,041 ns; constants 41,041 ns; pick splitN_x4y4g2_t256x96x64, header region = 8x4 |
 | hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan 8x4) splitN_x4y4g2_t256x96x64` | pass | kernel bytes west 4,714,895, south 1,181,633 (counter resolution +-4,970 B per edge) |
@@ -621,7 +621,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan 4x2) splitN_x2y2g2_t256x192x64` | pass | kernel bytes west 4,723,084, south 2,357,178 (counter resolution +-4,892 B per edge) |
 | region pick | `2x2 vision.gemm_1024x768x768_xfrom` | pass | 4 passing run(s) of 4; fastest 203,874 ns; constants 203,874 ns; pick splitN_x1y1g4_t256x192x64, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan 2x2) splitN_x1y1g4_t256x192x64` | pass | kernel bytes west 7,864,723, south 4,716,527 (counter resolution +-5,382 B per edge) |
-| region ref | `vision.gemm_1024x768x768_zto` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x64x256: ok, 29,130 ns (stage-1 kernels 29,130 ns); constants 29130 |
+| region ref | `vision.gemm_1024x768x768_zto` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x64x256: ok, 29,130 ns (stage-1 kernels 29,130 ns); constants 29130, h1_psweep 29130 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan 8x8 reference) plan_sweep__vision.gemm_1024x768x768_zto@1024x768x768__Nosplit_x8y8g1_t128x64x256` | pass | kernel bytes west 5,238,692, south 1,573,655 (counter resolution +-5,374 B per edge) |
 | region pick | `8x4 vision.gemm_1024x768x768_zto` | pass | 7 passing run(s) of 7; fastest 43,908 ns; constants 43,908 ns; pick splitN_x4y4g2_t256x64x192, header region = 8x4 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan 8x4) splitN_x4y4g2_t256x64x192` | pass | kernel bytes west 8,388,661, south 1,569,225 (counter resolution +-5,500 B per edge) |
@@ -633,7 +633,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan 4x2) splitN_x2y2g2_t256x64x192` | pass | kernel bytes west 11,007,938, south 2,361,074 (counter resolution +-5,349 B per edge) |
 | region pick | `2x2 vision.gemm_1024x768x768_zto` | pass | 4 passing run(s) of 4; fastest 185,362 ns; constants 185,362 ns; pick splitN_x1y1g4_t256x64x192, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan 2x2) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 20,446,705, south 4,721,253 (counter resolution +-5,366 B per edge) |
-| region ref | `vision.gemm_1024x768x768_zto_pZs` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x64x256: ok, 27,332 ns (stage-1 kernels 27,332 ns); constants 27332 |
+| region ref | `vision.gemm_1024x768x768_zto_pZs` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t128x64x256: ok, 27,332 ns (stage-1 kernels 27,332 ns); constants 27332, h1_psweep 27332 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan 8x8 reference) plan_sweep__vision.gemm_1024x768x768_zto_pZs@1024x768x768__Nosplit_x8y8g1_t128x64x256` | pass | kernel bytes west 3,146,662, south 3,672,266 (counter resolution +-5,363 B per edge) |
 | region pick | `8x4 vision.gemm_1024x768x768_zto_pZs` | pass | 7 passing run(s) of 7; fastest 41,118 ns; constants 41,118 ns; pick splitN_x4y4g2_t256x64x192, header region = 8x4 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan 8x4) splitN_x4y4g2_t256x64x192` | pass | kernel bytes west 6,290,785, south 3,668,537 (counter resolution +-5,486 B per edge) |
@@ -645,7 +645,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan 4x2) splitN_x2y2g2_t256x64x192` | pass | kernel bytes west 9,437,386, south 3,926,940 (counter resolution +-5,338 B per edge) |
 | region pick | `2x2 vision.gemm_1024x768x768_zto_pZs` | pass | 4 passing run(s) of 4; fastest 185,342 ns; constants 185,342 ns; pick splitN_x1y1g4_t256x64x192, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan 2x2) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 18,869,531, south 6,288,206 (counter resolution +-5,366 B per edge) |
-| region ref | `vision.layernorm_1024x768` | pass | S2 rerun of the h1_psweep pick default: ok, 11,274 ns (stage-1 kernels 11,274 ns); constants 11274 |
+| region ref | `vision.layernorm_1024x768` | pass | S2 rerun of the h1_psweep pick default: ok, 11,274 ns (stage-1 kernels 11,274 ns); constants 11274, h1_psweep 11274 |
 | hbm >= 0 | `vision.layernorm_1024x768 (region plan 8x8 reference) plan_sweep__vision.layernorm_1024x768@1024x768__default` | pass | kernel bytes west 1,572,577, south 1,767,087 (counter resolution +-4,329 B per edge) |
 | region pick | `8x4 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 17,131 ns; constants 17,131 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `vision.layernorm_1024x768 (region plan 8x4) default` | pass | kernel bytes west 1,570,748, south 1,768,939 (counter resolution +-4,359 B per edge) |
@@ -657,7 +657,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `vision.layernorm_1024x768 (region plan 4x2) default` | pass | kernel bytes west 1,572,179, south 1,770,029 (counter resolution +-4,572 B per edge) |
 | region pick | `2x2 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 115,658 ns; constants 115,658 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.layernorm_1024x768 (region plan 2x2) default` | pass | kernel bytes west 1,569,279, south 1,768,747 (counter resolution +-4,851 B per edge) |
-| region ref | `connector.eltwise_pixel_shuffle_3072x768` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 19,948 ns (stage-1 kernels 19,948 ns); constants 19948 |
+| region ref | `connector.eltwise_pixel_shuffle_3072x768` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 19,948 ns (stage-1 kernels 19,948 ns); constants 19948, h1_psweep 19948 |
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan 8x8 reference) plan_sweep__connector.eltwise_pixel_shuffle_3072x768@192x12288__pipeline` | pass | kernel bytes west 9,427,490, south 8,053 (counter resolution +-9,942 B per edge) |
 | region pick | `8x4 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 21,858 ns; constants 21,858 ns; pick pipeline, header region = 8x4 |
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan 8x4) pipeline` | pass | kernel bytes west 9,436,199, south -394 (counter resolution +-9,954 B per edge) |
@@ -669,7 +669,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan 4x2) pipeline` | pass | kernel bytes west 9,434,522, south -5,070 (counter resolution +-10,013 B per edge) |
 | region pick | `2x2 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 36,328 ns; constants 36,328 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan 2x2) pipeline` | pass | kernel bytes west 9,428,822, south 8,688 (counter resolution +-10,027 B per edge) |
-| region ref | `connector.eltwise_scale_192x960_pOs` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 2,222 ns (stage-1 kernels 2,222 ns); constants 2222 |
+| region ref | `connector.eltwise_scale_192x960_pOs` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 2,222 ns (stage-1 kernels 2,222 ns); constants 2222, h1_psweep 2222 |
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan 8x8 reference) plan_sweep__connector.eltwise_scale_192x960_pOs@192x960__pipeline` | pass | kernel bytes west 368,422, south 367,376 (counter resolution +-2,201 B per edge) |
 | region pick | `8x4 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 3,246 ns; constants 3,246 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan 8x4) default` | pass | kernel bytes west 368,595, south 368,607 (counter resolution +-2,168 B per edge) |
@@ -681,7 +681,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan 4x2) pipeline` | pass | kernel bytes west 370,170, south 367,551 (counter resolution +-2,236 B per edge) |
 | region pick | `2x2 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 21,476 ns; constants 21,476 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan 2x2) default` | pass | kernel bytes west 367,675, south 370,176 (counter resolution +-2,260 B per edge) |
-| region ref | `connector.gemm_192x960x12288` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t128x128x128: ok, 74,792 ns (stage-1 kernels 73,486 ns); constants 74792 |
+| region ref | `connector.gemm_192x960x12288` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t128x128x128: ok, 74,792 ns (stage-1 kernels 73,486 ns); constants 74792, h1_psweep 74792 |
 | hbm >= 0 | `connector.gemm_192x960x12288 (region plan 8x8 reference) plan_sweep__connector.gemm_192x960x12288@192x960x12288__splitK_x8y2g4_t128x128x128` | pass | kernel bytes west 6,816,941, south 25,164,557 (counter resolution +-4,308 B per edge) |
 | region pick | `8x4 connector.gemm_192x960x12288` | pass | 5 passing run(s) of 5; fastest 118,264 ns; constants 118,264 ns; pick splitK_x8y2g2_t128x128x128, header region = 8x4 |
 | hbm >= 0 | `connector.gemm_192x960x12288 (region plan 8x4) splitK_x8y2g2_t128x128x128` | pass | kernel bytes west 6,818,442, south 25,164,723 (counter resolution +-4,508 B per edge) |
@@ -693,7 +693,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `connector.gemm_192x960x12288 (region plan 4x2) splitN_x1y1g8_t192x128x192` | pass | kernel bytes west 38,137,151, south 25,163,859 (counter resolution +-4,904 B per edge) |
 | region pick | `2x2 connector.gemm_192x960x12288` | pass | 5 passing run(s) of 5; fastest 627,526 ns; constants 627,526 ns; pick splitN_x1y1g4_t192x128x192, header region = 2x2 |
 | hbm >= 0 | `connector.gemm_192x960x12288 (region plan 2x2) splitN_x1y1g4_t192x128x192` | pass | kernel bytes west 38,140,584, south 25,167,923 (counter resolution +-6,455 B per edge) |
-| region ref | `prefix.addi_241x960_pBwIsOs` | pass | S2 rerun of the h1_psweep pick default: ok, 4,593 ns (stage-1 kernels 4,593 ns); constants 4593 |
+| region ref | `prefix.addi_241x960_pBwIsOs` | pass | S2 rerun of the h1_psweep pick default: ok, 4,593 ns (stage-1 kernels 4,593 ns); constants 4593, h1_psweep 4593 |
 | hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan 8x8 reference) plan_sweep__prefix.addi_241x960_pBwIsOs@241x960__default` | pass | kernel bytes west 463,285, south 924,992 (counter resolution +-2,309 B per edge) |
 | region pick | `8x4 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 5,686 ns; constants 5,686 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan 8x4) default` | pass | kernel bytes west 461,629, south 924,077 (counter resolution +-2,409 B per edge) |
@@ -705,7 +705,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan 4x2) default` | pass | kernel bytes west 463,226, south 927,310 (counter resolution +-2,475 B per edge) |
 | region pick | `2x2 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 31,106 ns; constants 31,106 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan 2x2) default` | pass | kernel bytes west 463,616, south 926,559 (counter resolution +-2,551 B per edge) |
-| region ref | `prefix.flatattention_15x241x241x64` | pass | S2 rerun of the h1_psweep pick attn_s2x4_b768x256: ok, 17,132 ns (stage-1 kernels 17,132 ns); constants 17132 |
+| region ref | `prefix.flatattention_15x241x241x64` | pass | S2 rerun of the h1_psweep pick attn_s2x4_b768x256: ok, 17,132 ns (stage-1 kernels 17,132 ns); constants 17132, h1_psweep 17132 |
 | hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan 8x8 reference) plan_sweep__prefix.flatattention_15x241x241x64@256x256__attn_s2x4_b768x256` | pass | kernel bytes west 983,871, south 326,094 (counter resolution +-3,209 B per edge) |
 | region pick | `8x4 prefix.flatattention_15x241x241x64` | pass | 4 passing run(s) of 4; fastest 25,589 ns; constants 25,589 ns; pick attn_s1x4_b768x128, header region = 8x4 |
 | hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan 8x4) attn_s1x4_b768x128` | pass | kernel bytes west 981,438, south 324,423 (counter resolution +-3,283 B per edge) |
@@ -717,7 +717,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan 4x2) attn_s1x1_b256x128` | pass | kernel bytes west 979,636, south 981,738 (counter resolution +-3,516 B per edge) |
 | region pick | `2x2 prefix.flatattention_15x241x241x64` | pass | 5 passing run(s) of 5; fastest 136,712 ns; constants 136,712 ns; pick attn_s1x2_b384x128, header region = 2x2 |
 | hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan 2x2) attn_s1x2_b384x128` | pass | kernel bytes west 986,242, south 657,922 (counter resolution +-3,786 B per edge) |
-| region ref | `prefix.gemm_241x2560x960` | pass | S2 rerun of the h1_psweep pick splitN_x8y2g4_t128x80x128: ok, 25,520 ns (stage-1 kernels 25,296 ns); constants 25520 |
+| region ref | `prefix.gemm_241x2560x960` | pass | S2 rerun of the h1_psweep pick splitN_x8y2g4_t128x80x128: ok, 25,520 ns (stage-1 kernels 25,296 ns); constants 25520, h1_psweep 25520 |
 | hbm >= 0 | `prefix.gemm_241x2560x960 (region plan 8x8 reference) plan_sweep__prefix.gemm_241x2560x960@241x2560x960__splitN_x8y2g4_t128x80x128` | pass | kernel bytes west 3,734,228, south 6,292,207 (counter resolution +-4,126 B per edge) |
 | region pick | `8x4 prefix.gemm_241x2560x960` | pass | 7 passing run(s) of 7; fastest 34,108 ns; constants 34,108 ns; pick splitN_x2y2g8_t128x160x160, header region = 8x4 |
 | hbm >= 0 | `prefix.gemm_241x2560x960 (region plan 8x4) splitN_x2y2g8_t128x160x160` | pass | kernel bytes west 5,241,346, south 4,918,832 (counter resolution +-4,176 B per edge) |
@@ -729,7 +729,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.gemm_241x2560x960 (region plan 4x2) splitN_x2y2g2_t128x128x192` | pass | kernel bytes west 6,224,100, south 4,914,092 (counter resolution +-4,487 B per edge) |
 | region pick | `2x2 prefix.gemm_241x2560x960` | pass | 6 passing run(s) of 6; fastest 177,581 ns; constants 177,581 ns; pick splitN_x1y1g4_t256x128x96, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x2560x960 (region plan 2x2) splitN_x1y1g4_t256x128x96` | pass | kernel bytes west 11,137,485, south 4,916,599 (counter resolution +-4,857 B per edge) |
-| region ref | `prefix.gemm_241x320x960_zto_pZs` | pass | S2 rerun of the h1_psweep pick splitK_x4y2g8_t128x64x120: ok, 11,070 ns (stage-1 kernels 10,345 ns); constants 11070 |
+| region ref | `prefix.gemm_241x320x960_zto_pZs` | pass | S2 rerun of the h1_psweep pick splitK_x4y2g8_t128x64x120: ok, 11,070 ns (stage-1 kernels 10,345 ns); constants 11070, h1_psweep 11070 |
 | hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan 8x8 reference) plan_sweep__prefix.gemm_241x320x960_zto_pZs@256x320x960__splitK_x4y2g8_t128x64x120` | pass | kernel bytes west 1,180,280, south 1,246,047 (counter resolution +-2,361 B per edge) |
 | region pick | `8x4 prefix.gemm_241x320x960_zto_pZs` | pass | 6 passing run(s) of 6; fastest 13,121 ns; constants 13,121 ns; pick splitN_x4y4g2_t64x64x192, header region = 8x4 |
 | hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan 8x4) splitN_x4y4g2_t64x64x192` | pass | kernel bytes west 984,909, south 1,246,797 (counter resolution +-2,093 B per edge) |
@@ -741,7 +741,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan 4x2) splitN_x1y1g8_t256x64x192` | pass | kernel bytes west 3,932,002, south 1,246,273 (counter resolution +-2,168 B per edge) |
 | region pick | `2x2 prefix.gemm_241x320x960_zto_pZs` | pass | 4 passing run(s) of 4; fastest 39,021 ns; constants 39,021 ns; pick splitN_x1y1g4_t256x64x192, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan 2x2) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 3,932,629, south 1,244,269 (counter resolution +-2,219 B per edge) |
-| region ref | `prefix.gemm_241x960x2560` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t128x128x128: ok, 21,319 ns (stage-1 kernels 20,728 ns); constants 21319 |
+| region ref | `prefix.gemm_241x960x2560` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t128x128x128: ok, 21,319 ns (stage-1 kernels 20,728 ns); constants 21319, h1_psweep 21319 |
 | hbm >= 0 | `prefix.gemm_241x960x2560 (region plan 8x8 reference) plan_sweep__prefix.gemm_241x960x2560@241x960x2560__splitK_x8y2g4_t128x128x128` | pass | kernel bytes west 1,833,021, south 5,241,406 (counter resolution +-3,386 B per edge) |
 | region pick | `8x4 prefix.gemm_241x960x2560` | pass | 5 passing run(s) of 5; fastest 29,743 ns; constants 29,743 ns; pick splitK_x8y2g2_t128x128x128, header region = 8x4 |
 | hbm >= 0 | `prefix.gemm_241x960x2560 (region plan 8x4) splitK_x8y2g2_t128x128x128` | pass | kernel bytes west 1,834,050, south 5,243,534 (counter resolution +-3,365 B per edge) |
@@ -753,7 +753,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.gemm_241x960x2560 (region plan 4x2) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 11,008,802, south 5,243,600 (counter resolution +-3,086 B per edge) |
 | region pick | `2x2 prefix.gemm_241x960x2560` | pass | 5 passing run(s) of 5; fastest 179,388 ns; constants 179,388 ns; pick splitN_x1y1g4_t256x128x128, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x960x2560 (region plan 2x2) splitN_x1y1g4_t256x128x128` | pass | kernel bytes west 11,007,882, south 5,243,129 (counter resolution +-3,511 B per edge) |
-| region ref | `prefix.gemm_241x960x960_xfrom` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t128x128x64: ok, 12,720 ns (stage-1 kernels 12,717 ns); constants 12720 |
+| region ref | `prefix.gemm_241x960x960_xfrom` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t128x128x64: ok, 12,720 ns (stage-1 kernels 12,717 ns); constants 12720, h1_psweep 12720 |
 | hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan 8x8 reference) plan_sweep__prefix.gemm_241x960x960_xfrom@256x960x960__splitK_x8y2g4_t128x128x64` | pass | kernel bytes west 1,050,161, south 2,095,118 (counter resolution +-3,131 B per edge) |
 | region pick | `8x4 prefix.gemm_241x960x960_xfrom` | pass | 4 passing run(s) of 4; fastest 18,831 ns; constants 18,831 ns; pick splitK_x8y2g2_t128x128x64, header region = 8x4 |
 | hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan 8x4) splitK_x8y2g2_t128x128x64` | pass | kernel bytes west 1,047,759, south 2,095,170 (counter resolution +-3,061 B per edge) |
@@ -765,7 +765,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan 4x2) splitN_x1y1g8_t256x128x64` | pass | kernel bytes west 4,457,086, south 1,964,531 (counter resolution +-2,693 B per edge) |
 | region pick | `2x2 prefix.gemm_241x960x960_xfrom` | pass | 4 passing run(s) of 4; fastest 88,200 ns; constants 88,200 ns; pick splitN_x1y1g4_t256x128x64, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan 2x2) splitN_x1y1g4_t256x128x64` | pass | kernel bytes west 4,455,092, south 1,964,501 (counter resolution +-2,903 B per edge) |
-| region ref | `prefix.gemm_241x960x960_zto` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t128x64x120: ok, 14,506 ns (stage-1 kernels 13,843 ns); constants 14506 |
+| region ref | `prefix.gemm_241x960x960_zto` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t128x64x120: ok, 14,506 ns (stage-1 kernels 13,843 ns); constants 14506, h1_psweep 14506 |
 | hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan 8x8 reference) plan_sweep__prefix.gemm_241x960x960_zto@256x960x960__splitK_x8y2g4_t128x64x120` | pass | kernel bytes west 1,703,032, south 1,964,950 (counter resolution +-3,192 B per edge) |
 | region pick | `8x4 prefix.gemm_241x960x960_zto` | pass | 5 passing run(s) of 5; fastest 21,240 ns; constants 21,240 ns; pick splitK_x8y2g2_t128x64x120, header region = 8x4 |
 | hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan 8x4) splitK_x8y2g2_t128x64x120` | pass | kernel bytes west 1,702,782, south 1,963,295 (counter resolution +-3,135 B per edge) |
@@ -777,7 +777,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan 4x2) splitN_x1y1g8_t256x64x192` | pass | kernel bytes west 8,388,939, south 1,963,721 (counter resolution +-2,772 B per edge) |
 | region pick | `2x2 prefix.gemm_241x960x960_zto` | pass | 4 passing run(s) of 4; fastest 75,412 ns; constants 75,412 ns; pick splitN_x1y1g4_t256x64x192, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan 2x2) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 8,391,095, south 1,968,282 (counter resolution +-2,890 B per edge) |
-| region ref | `prefix.rmsnorm_241x960` | pass | S2 rerun of the h1_psweep pick default: ok, 4,638 ns (stage-1 kernels 4,638 ns); constants 4638 |
+| region ref | `prefix.rmsnorm_241x960` | pass | S2 rerun of the h1_psweep pick default: ok, 4,638 ns (stage-1 kernels 4,638 ns); constants 4638, h1_psweep 4638 |
 | hbm >= 0 | `prefix.rmsnorm_241x960 (region plan 8x8 reference) plan_sweep__prefix.rmsnorm_241x960@241x960__default` | pass | kernel bytes west 464,515, south 462,691 (counter resolution +-2,423 B per edge) |
 | region pick | `8x4 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 8,485 ns; constants 8,485 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `prefix.rmsnorm_241x960 (region plan 8x4) default` | pass | kernel bytes west 461,267, south 462,410 (counter resolution +-2,441 B per edge) |
@@ -789,7 +789,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.rmsnorm_241x960 (region plan 4x2) default` | pass | kernel bytes west 460,805, south 461,866 (counter resolution +-2,548 B per edge) |
 | region pick | `2x2 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 57,586 ns; constants 57,586 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.rmsnorm_241x960 (region plan 2x2) default` | pass | kernel bytes west 461,362, south 460,909 (counter resolution +-2,688 B per edge) |
-| region ref | `prefix.rope_241x320_pCwIsOsSw` | pass | S2 rerun of the h1_psweep pick default: ok, 3,385 ns (stage-1 kernels 3,385 ns); constants 3385 |
+| region ref | `prefix.rope_241x320_pCwIsOsSw` | pass | S2 rerun of the h1_psweep pick default: ok, 3,385 ns (stage-1 kernels 3,385 ns); constants 3385, h1_psweep 3385 |
 | hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan 8x8 reference) plan_sweep__prefix.rope_241x320_pCwIsOsSw@256x320__default` | pass | kernel bytes west 180,527, south 327,080 (counter resolution +-1,819 B per edge) |
 | region pick | `8x4 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 6,296 ns; constants 6,296 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan 8x4) default` | pass | kernel bytes west 178,682, south 326,422 (counter resolution +-1,834 B per edge) |
@@ -801,7 +801,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan 4x2) default` | pass | kernel bytes west 179,310, south 327,061 (counter resolution +-1,931 B per edge) |
 | region pick | `2x2 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 41,989 ns; constants 41,989 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan 2x2) default` | pass | kernel bytes west 180,239, south 328,051 (counter resolution +-2,039 B per edge) |
-| region ref | `prefix.rope_241x960` | pass | S2 rerun of the h1_psweep pick default: ok, 5,420 ns (stage-1 kernels 5,420 ns); constants 5420 |
+| region ref | `prefix.rope_241x960` | pass | S2 rerun of the h1_psweep pick default: ok, 5,420 ns (stage-1 kernels 5,420 ns); constants 5420, h1_psweep 5420 |
 | hbm >= 0 | `prefix.rope_241x960 (region plan 8x8 reference) plan_sweep__prefix.rope_241x960@256x960__default` | pass | kernel bytes west 1,000,637, south 493,843 (counter resolution +-2,418 B per edge) |
 | region pick | `8x4 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 6,987 ns; constants 6,987 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `prefix.rope_241x960 (region plan 8x4) default` | pass | kernel bytes west 998,365, south 490,046 (counter resolution +-2,425 B per edge) |
@@ -813,7 +813,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.rope_241x960 (region plan 4x2) default` | pass | kernel bytes west 997,375, south 492,567 (counter resolution +-2,555 B per edge) |
 | region pick | `2x2 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 48,698 ns; constants 48,698 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.rope_241x960 (region plan 2x2) default` | pass | kernel bytes west 1,000,512, south 493,482 (counter resolution +-2,674 B per edge) |
-| region ref | `prefix.silu_gate_241x2560` | pass | S2 rerun of the h1_psweep pick default: ok, 10,472 ns (stage-1 kernels 10,472 ns); constants 10472 |
+| region ref | `prefix.silu_gate_241x2560` | pass | S2 rerun of the h1_psweep pick default: ok, 10,472 ns (stage-1 kernels 10,472 ns); constants 10472, h1_psweep 10472 |
 | hbm >= 0 | `prefix.silu_gate_241x2560 (region plan 8x8 reference) plan_sweep__prefix.silu_gate_241x2560@241x2560__default` | pass | kernel bytes west 3,697,942, south 3,378 (counter resolution +-3,910 B per edge) |
 | region pick | `8x4 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 13,124 ns; constants 13,124 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `prefix.silu_gate_241x2560 (region plan 8x4) default` | pass | kernel bytes west 3,701,487, south 1,042 (counter resolution +-3,919 B per edge) |
@@ -825,7 +825,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `prefix.silu_gate_241x2560 (region plan 4x2) default` | pass | kernel bytes west 3,702,608, south -2,949 (counter resolution +-3,723 B per edge) |
 | region pick | `2x2 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 59,136 ns; constants 59,136 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.silu_gate_241x2560 (region plan 2x2) default` | pass | kernel bytes west 3,700,908, south -1,348 (counter resolution +-3,866 B per edge) |
-| region ref | `expert.addi_50x720_pBwIsOs` | pass | S2 rerun of the h1_psweep pick default: ok, 1,354 ns (stage-1 kernels 1,354 ns); constants 1354 |
+| region ref | `expert.addi_50x720_pBwIsOs` | pass | S2 rerun of the h1_psweep pick default: ok, 1,354 ns (stage-1 kernels 1,354 ns); constants 1354, h1_psweep 1354 |
 | hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan 8x8 reference) plan_sweep__expert.addi_50x720_pBwIsOs@50x720__default` | pass | kernel bytes west 75,479, south 151,898 (counter resolution +-1,670 B per edge) |
 | region pick | `8x4 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 1,866 ns; constants 1,866 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan 8x4) default` | pass | kernel bytes west 74,545, south 152,414 (counter resolution +-1,675 B per edge) |
@@ -837,7 +837,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan 4x2) default` | pass | kernel bytes west 75,790, south 151,928 (counter resolution +-1,701 B per edge) |
 | region pick | `2x2 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 6,712 ns; constants 6,712 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan 2x2) default` | pass | kernel bytes west 74,396, south 151,920 (counter resolution +-1,713 B per edge) |
-| region ref | `expert.eltwise_axpy_50x32_pIsOsZw` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 1,048 ns (stage-1 kernels 1,048 ns); constants 1048 |
+| region ref | `expert.eltwise_axpy_50x32_pIsOsZw` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 1,048 ns (stage-1 kernels 1,048 ns); constants 1048, h1_psweep 1048 |
 | hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan 8x8 reference) plan_sweep__expert.eltwise_axpy_50x32_pIsOsZw@50x32__pipeline` | pass | kernel bytes west 3,413, south 6,475 (counter resolution +-1,531 B per edge) |
 | region pick | `8x4 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 1,386 ns; constants 1,386 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan 8x4) default` | pass | kernel bytes west 3,550, south 6,644 (counter resolution +-1,547 B per edge) |
@@ -849,7 +849,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan 4x2) pipeline` | pass | kernel bytes west 3,513, south 6,599 (counter resolution +-1,543 B per edge) |
 | region pick | `2x2 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 6,807 ns; constants 6,807 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan 2x2) pipeline` | pass | kernel bytes west 3,686, south 6,812 (counter resolution +-1,563 B per edge) |
-| region ref | `expert.eltwise_bias_50x32` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 1,161 ns (stage-1 kernels 1,161 ns); constants 1161 |
+| region ref | `expert.eltwise_bias_50x32` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 1,161 ns (stage-1 kernels 1,161 ns); constants 1161, h1_psweep 1161 |
 | hbm >= 0 | `expert.eltwise_bias_50x32 (region plan 8x8 reference) plan_sweep__expert.eltwise_bias_50x32@50x32__pipeline` | pass | kernel bytes west 6,471, south 3,485 (counter resolution +-1,531 B per edge) |
 | region pick | `8x4 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 1,470 ns; constants 1,470 ns; pick pipeline, header region = 8x4 |
 | hbm >= 0 | `expert.eltwise_bias_50x32 (region plan 8x4) pipeline` | pass | kernel bytes west 6,500, south 2,353 (counter resolution +-1,533 B per edge) |
@@ -861,7 +861,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.eltwise_bias_50x32 (region plan 4x2) pipeline` | pass | kernel bytes west 6,587, south 473 (counter resolution +-1,542 B per edge) |
 | region pick | `2x2 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 6,827 ns; constants 6,827 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `expert.eltwise_bias_50x32 (region plan 2x2) pipeline` | pass | kernel bytes west 6,769, south 551 (counter resolution +-1,559 B per edge) |
-| region ref | `expert.eltwise_bias_50x720` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 1,347 ns (stage-1 kernels 1,347 ns); constants 1347 |
+| region ref | `expert.eltwise_bias_50x720` | pass | S2 rerun of the h1_psweep pick pipeline: ok, 1,347 ns (stage-1 kernels 1,347 ns); constants 1347, h1_psweep 1347 |
 | hbm >= 0 | `expert.eltwise_bias_50x720 (region plan 8x8 reference) plan_sweep__expert.eltwise_bias_50x720@50x720__pipeline` | pass | kernel bytes west 152,392, south 75,009 (counter resolution +-1,676 B per edge) |
 | region pick | `8x4 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 1,474 ns; constants 1,474 ns; pick pipeline, header region = 8x4 |
 | hbm >= 0 | `expert.eltwise_bias_50x720 (region plan 8x4) pipeline` | pass | kernel bytes west 152,807, south 49,022 (counter resolution +-1,676 B per edge) |
@@ -873,7 +873,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.eltwise_bias_50x720 (region plan 4x2) pipeline` | pass | kernel bytes west 152,937, south 13,519 (counter resolution +-1,687 B per edge) |
 | region pick | `2x2 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 5,475 ns; constants 5,475 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `expert.eltwise_bias_50x720 (region plan 2x2) pipeline` | pass | kernel bytes west 153,140, south 7,308 (counter resolution +-1,697 B per edge) |
-| region ref | `expert.eltwise_bias_50x720_pOs` | pass | S2 rerun of the h1_psweep pick default: ok, 1,366 ns (stage-1 kernels 1,366 ns); constants 1366 |
+| region ref | `expert.eltwise_bias_50x720_pOs` | pass | S2 rerun of the h1_psweep pick default: ok, 1,366 ns (stage-1 kernels 1,366 ns); constants 1366, h1_psweep 1366 |
 | hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan 8x8 reference) plan_sweep__expert.eltwise_bias_50x720_pOs@50x720__default` | pass | kernel bytes west 73,942, south 172,911 (counter resolution +-1,671 B per edge) |
 | region pick | `8x4 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 1,528 ns; constants 1,528 ns; pick pipeline, header region = 8x4 |
 | hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan 8x4) pipeline` | pass | kernel bytes west 74,906, south 126,603 (counter resolution +-1,677 B per edge) |
@@ -885,7 +885,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan 4x2) pipeline` | pass | kernel bytes west 75,719, south 91,054 (counter resolution +-1,686 B per edge) |
 | region pick | `2x2 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 5,558 ns; constants 5,558 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan 2x2) pipeline` | pass | kernel bytes west 75,015, south 85,336 (counter resolution +-1,697 B per edge) |
-| region ref | `expert.flatattention_15x50x241x64` | pass | S2 rerun of the h1_psweep pick attn_s8x1_b192x256: ok, 12,041 ns (stage-1 kernels 12,041 ns); constants 12041 |
+| region ref | `expert.flatattention_15x50x241x64` | pass | S2 rerun of the h1_psweep pick attn_s8x1_b192x256: ok, 12,041 ns (stage-1 kernels 12,041 ns); constants 12041, h1_psweep 12041 |
 | hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan 8x8 reference) plan_sweep__expert.flatattention_15x50x241x64@64x256__attn_s8x1_b192x256` | pass | kernel bytes west 244,497, south 327,993 (counter resolution +-2,030 B per edge) |
 | region pick | `8x4 expert.flatattention_15x50x241x64` | pass | 5 passing run(s) of 5; fastest 12,465 ns; constants 12,465 ns; pick attn_s4x1_b192x256, header region = 8x4 |
 | hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan 8x4) attn_s4x1_b192x256` | pass | kernel bytes west 247,526, south 328,366 (counter resolution +-2,040 B per edge) |
@@ -897,7 +897,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan 4x2) attn_s1x1_b192x128` | pass | kernel bytes west 245,583, south 329,092 (counter resolution +-2,089 B per edge) |
 | region pick | `2x2 expert.flatattention_15x50x241x64` | pass | 4 passing run(s) of 4; fastest 40,588 ns; constants 40,588 ns; pick attn_s2x1_b192x256, header region = 2x2 |
 | hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan 2x2) attn_s2x1_b192x256` | pass | kernel bytes west 245,179, south 329,751 (counter resolution +-2,192 B per edge) |
-| region ref | `expert.flatattention_15x50x291x64` | pass | S2 rerun of the h1_psweep pick attn_s4x1_b192x384: ok, 14,056 ns (stage-1 kernels 14,056 ns); constants 14056 |
+| region ref | `expert.flatattention_15x50x291x64` | pass | S2 rerun of the h1_psweep pick attn_s4x1_b192x384: ok, 14,056 ns (stage-1 kernels 14,056 ns); constants 14056, h1_psweep 14056 |
 | hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan 8x8 reference) plan_sweep__expert.flatattention_15x50x291x64@64x384__attn_s4x1_b192x384` | pass | kernel bytes west 246,267, south 492,534 (counter resolution +-2,050 B per edge) |
 | region pick | `8x4 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 14,027 ns; constants 14,027 ns; pick attn_s4x1_b192x384, header region = 8x4 |
 | hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan 8x4) attn_s4x1_b192x384` | pass | kernel bytes west 245,583, south 491,166 (counter resolution +-2,047 B per edge) |
@@ -909,7 +909,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan 4x2) attn_s1x1_b192x128` | pass | kernel bytes west 247,074, south 489,872 (counter resolution +-2,138 B per edge) |
 | region pick | `2x2 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 64,111 ns; constants 64,111 ns; pick attn_s1x1_b192x128, header region = 2x2 |
 | hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan 2x2) attn_s1x1_b192x128` | pass | kernel bytes west 245,702, south 491,404 (counter resolution +-2,292 B per edge) |
-| region ref | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t32x64x64: ok, 9,117 ns (stage-1 kernels 9,117 ns); constants 9117 |
+| region ref | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | S2 rerun of the h1_psweep pick Nosplit_x8y8g1_t32x64x64: ok, 9,117 ns (stage-1 kernels 9,117 ns); constants 9117, h1_psweep 9117 |
 | hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan 8x8 reference) plan_sweep__expert.gemm_241x320x320_xfrom_zto_pXsZs@256x320x320__Nosplit_x8y8g1_t32x64x64` | pass | kernel bytes west 792, south 752,661 (counter resolution +-2,100 B per edge) |
 | region pick | `8x4 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 6 passing run(s) of 6; fastest 9,146 ns; constants 9,146 ns; pick splitN_x4y4g2_t64x64x64, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan 8x4) splitN_x4y4g2_t64x64x64` | pass | kernel bytes west -1,098, south 918,780 (counter resolution +-2,028 B per edge) |
@@ -921,7 +921,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan 4x2) splitN_x1y1g8_t256x64x64` | pass | kernel bytes west -317, south 1,900,032 (counter resolution +-2,000 B per edge) |
 | region pick | `2x2 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 4 passing run(s) of 4; fastest 21,252 ns; constants 21,252 ns; pick splitN_x1y1g4_t256x64x64, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan 2x2) splitN_x1y1g4_t256x64x64` | pass | kernel bytes west -562, south 1,900,300 (counter resolution +-2,095 B per edge) |
-| region ref | `expert.gemm_50x2048x720` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t32x256x96: ok, 12,158 ns (stage-1 kernels 11,768 ns); constants 12158 |
+| region ref | `expert.gemm_50x2048x720` | pass | S2 rerun of the h1_psweep pick splitK_x8y2g4_t32x256x96: ok, 12,158 ns (stage-1 kernels 11,768 ns); constants 12158, h1_psweep 12158 |
 | hbm >= 0 | `expert.gemm_50x2048x720 (region plan 8x8 reference) plan_sweep__expert.gemm_50x2048x720@50x2048x720__splitK_x8y2g4_t32x256x96` | pass | kernel bytes west 360,688, south 3,147,656 (counter resolution +-2,489 B per edge) |
 | region pick | `8x4 expert.gemm_50x2048x720` | pass | 6 passing run(s) of 6; fastest 11,113 ns; constants 11,113 ns; pick splitN_x8y1g4_t64x64x256, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_50x2048x720 (region plan 8x4) splitN_x8y1g4_t64x64x256` | pass | kernel bytes west 655,672, south 3,144,567 (counter resolution +-2,220 B per edge) |
@@ -933,7 +933,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_50x2048x720 (region plan 4x2) splitN_x2y1g4_t64x256x192` | pass | kernel bytes west 656,862, south 3,143,853 (counter resolution +-2,182 B per edge) |
 | region pick | `2x2 expert.gemm_50x2048x720` | pass | 6 passing run(s) of 6; fastest 32,074 ns; constants 32,074 ns; pick splitN_x1y1g4_t64x256x192, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x2048x720 (region plan 2x2) splitN_x1y1g4_t64x256x192` | pass | kernel bytes west 1,046,461, south 3,144,800 (counter resolution +-2,251 B per edge) |
-| region ref | `expert.gemm_50x320x720_zto_pZs` | pass | S2 rerun of the h1_psweep pick splitK_x8y1g8_t50x64x96: ok, 4,832 ns (stage-1 kernels 4,383 ns); constants 4832 |
+| region ref | `expert.gemm_50x320x720_zto_pZs` | pass | S2 rerun of the h1_psweep pick splitK_x8y1g8_t50x64x96: ok, 4,832 ns (stage-1 kernels 4,383 ns); constants 4832, h1_psweep 4832 |
 | hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan 8x8 reference) plan_sweep__expert.gemm_50x320x720_zto_pZs@50x320x720__splitK_x8y1g8_t50x64x96` | pass | kernel bytes west 77,878, south 839,305 (counter resolution +-1,785 B per edge) |
 | region pick | `8x4 expert.gemm_50x320x720_zto_pZs` | pass | 6 passing run(s) of 6; fastest 5,149 ns; constants 5,149 ns; pick splitK_x8y1g4_t50x64x192, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan 8x4) splitK_x8y1g4_t50x64x192` | pass | kernel bytes west 77,251, south 838,651 (counter resolution +-1,781 B per edge) |
@@ -945,7 +945,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan 4x2) splitN_x1y1g8_t50x64x256` | pass | kernel bytes west 613,828, south 838,591 (counter resolution +-1,724 B per edge) |
 | region pick | `2x2 expert.gemm_50x320x720_zto_pZs` | pass | 7 passing run(s) of 7; fastest 13,417 ns; constants 13,417 ns; pick splitN_x1y1g4_t50x64x256, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan 2x2) splitN_x1y1g4_t50x64x256` | pass | kernel bytes west 615,153, south 838,023 (counter resolution +-1,727 B per edge) |
-| region ref | `expert.gemm_50x32x720` | pass | S2 rerun of the h1_psweep pick splitK_x1y2g32_t32x32x32: ok, 3,363 ns (stage-1 kernels 3,059 ns); constants 3363 |
+| region ref | `expert.gemm_50x32x720` | pass | S2 rerun of the h1_psweep pick splitK_x1y2g32_t32x32x32: ok, 3,363 ns (stage-1 kernels 3,059 ns); constants 3363, h1_psweep 3363 |
 | hbm >= 0 | `expert.gemm_50x32x720 (region plan 8x8 reference) plan_sweep__expert.gemm_50x32x720@50x32x720__splitK_x1y2g32_t32x32x32` | pass | kernel bytes west 135,935, south 65,896 (counter resolution +-1,576 B per edge) |
 | region pick | `8x4 expert.gemm_50x32x720` | pass | 4 passing run(s) of 4; fastest 3,474 ns; constants 3,474 ns; pick splitK_x1y2g16_t32x32x64, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_50x32x720 (region plan 8x4) splitK_x1y2g16_t32x32x64` | pass | kernel bytes west 133,855, south 66,243 (counter resolution +-1,580 B per edge) |
@@ -957,7 +957,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_50x32x720 (region plan 4x2) splitK_x1y1g8_t50x32x90` | pass | kernel bytes west 100,157, south 46,364 (counter resolution +-1,594 B per edge) |
 | region pick | `2x2 expert.gemm_50x32x720` | pass | 4 passing run(s) of 4; fastest 4,497 ns; constants 4,497 ns; pick splitK_x1y1g4_t64x32x192, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x32x720 (region plan 2x2) splitK_x1y1g4_t64x32x192` | pass | kernel bytes west 101,761, south 50,375 (counter resolution +-1,571 B per edge) |
-| region ref | `expert.gemm_50x720x1440` | pass | S2 rerun of the h1_psweep pick splitK_x8y1g8_t50x96x96: ok, 9,397 ns (stage-1 kernels 8,950 ns); constants 9397 |
+| region ref | `expert.gemm_50x720x1440` | pass | S2 rerun of the h1_psweep pick splitK_x8y1g8_t50x96x96: ok, 9,397 ns (stage-1 kernels 8,950 ns); constants 9397, h1_psweep 9397 |
 | hbm >= 0 | `expert.gemm_50x720x1440 (region plan 8x8 reference) plan_sweep__expert.gemm_50x720x1440@50x720x1440__splitK_x8y1g8_t50x96x96` | pass | kernel bytes west 231,460, south 2,361,281 (counter resolution +-1,974 B per edge) |
 | region pick | `8x4 expert.gemm_50x720x1440` | pass | 5 passing run(s) of 5; fastest 9,963 ns; constants 9,963 ns; pick splitK_x8y1g4_t50x96x120, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_50x720x1440 (region plan 8x4) splitK_x8y1g4_t50x96x120` | pass | kernel bytes west 261,072, south 2,213,953 (counter resolution +-1,961 B per edge) |
@@ -969,7 +969,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_50x720x1440 (region plan 4x2) splitK_x4y1g2_t64x192x192` | pass | kernel bytes west 296,599, south 2,361,339 (counter resolution +-1,963 B per edge) |
 | region pick | `2x2 expert.gemm_50x720x1440` | pass | 6 passing run(s) of 6; fastest 22,780 ns; constants 22,780 ns; pick splitN_x1y1g4_t64x192x160, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x1440 (region plan 2x2) splitN_x1y1g4_t64x192x160` | pass | kernel bytes west 837,911, south 2,213,536 (counter resolution +-1,881 B per edge) |
-| region ref | `expert.gemm_50x720x2048` | pass | S2 rerun of the h1_psweep pick splitK_x8y1g8_t50x96x128: ok, 11,135 ns (stage-1 kernels 10,712 ns); constants 11135 |
+| region ref | `expert.gemm_50x720x2048` | pass | S2 rerun of the h1_psweep pick splitK_x8y1g8_t50x96x128: ok, 11,135 ns (stage-1 kernels 10,712 ns); constants 11135, h1_psweep 11135 |
 | hbm >= 0 | `expert.gemm_50x720x2048 (region plan 8x8 reference) plan_sweep__expert.gemm_50x720x2048@50x720x2048__splitK_x8y1g8_t50x96x128` | pass | kernel bytes west 283,260, south 3,146,626 (counter resolution +-2,015 B per edge) |
 | region pick | `8x4 expert.gemm_50x720x2048` | pass | 5 passing run(s) of 5; fastest 11,965 ns; constants 11,965 ns; pick splitK_x4y1g8_t64x192x128, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_50x720x2048 (region plan 8x4) splitK_x4y1g8_t64x192x128` | pass | kernel bytes west 362,295, south 3,146,998 (counter resolution +-2,021 B per edge) |
@@ -981,7 +981,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_50x720x2048 (region plan 4x2) splitK_x4y1g2_t64x192x256` | pass | kernel bytes west 362,493, south 3,147,574 (counter resolution +-2,011 B per edge) |
 | region pick | `2x2 expert.gemm_50x720x2048` | pass | 6 passing run(s) of 6; fastest 30,169 ns; constants 30,169 ns; pick splitN_x1y1g4_t64x192x256, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x2048 (region plan 2x2) splitN_x1y1g4_t64x192x256` | pass | kernel bytes west 1,148,786, south 3,147,447 (counter resolution +-1,958 B per edge) |
-| region ref | `expert.gemm_50x720x32_pXs` | pass | S2 rerun of the h1_psweep pick splitN_x4y2g8_t32x32x32: ok, 2,981 ns (stage-1 kernels 2,967 ns); constants 2981 |
+| region ref | `expert.gemm_50x720x32_pXs` | pass | S2 rerun of the h1_psweep pick splitN_x4y2g8_t32x32x32: ok, 2,981 ns (stage-1 kernels 2,967 ns); constants 2981, h1_psweep 2981 |
 | hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan 8x8 reference) plan_sweep__expert.gemm_50x720x32_pXs@50x720x32__splitN_x4y2g8_t32x32x32` | pass | kernel bytes west 132,891, south 100,589 (counter resolution +-1,697 B per edge) |
 | region pick | `8x4 expert.gemm_50x720x32_pXs` | pass | 6 passing run(s) of 6; fastest 3,078 ns; constants 3,078 ns; pick splitN_x2y2g8_t32x64x32, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan 8x4) splitN_x2y2g8_t32x64x32` | pass | kernel bytes west 132,652, south 100,704 (counter resolution +-1,713 B per edge) |
@@ -993,7 +993,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan 4x2) splitN_x4y1g2_t50x96x32` | pass | kernel bytes west 78,596, south 56,847 (counter resolution +-1,700 B per edge) |
 | region pick | `2x2 expert.gemm_50x720x32_pXs` | pass | 6 passing run(s) of 6; fastest 3,636 ns; constants 3,636 ns; pick splitN_x2y1g2_t64x192x32, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan 2x2) splitN_x2y1g2_t64x192x32` | pass | kernel bytes west 99,451, south 58,987 (counter resolution +-1,705 B per edge) |
-| region ref | `expert.gemm_50x720x720` | pass | S2 rerun of the h1_psweep pick splitK_x4y2g8_t32x192x96: ok, 6,462 ns (stage-1 kernels 6,031 ns); constants 6462 |
+| region ref | `expert.gemm_50x720x720` | pass | S2 rerun of the h1_psweep pick splitK_x4y2g8_t32x192x96: ok, 6,462 ns (stage-1 kernels 6,031 ns); constants 6462, h1_psweep 6462 |
 | hbm >= 0 | `expert.gemm_50x720x720 (region plan 8x8 reference) plan_sweep__expert.gemm_50x720x720@50x720x720__splitK_x4y2g8_t32x192x96` | pass | kernel bytes west 198,083, south 1,181,332 (counter resolution +-1,907 B per edge) |
 | region pick | `8x4 expert.gemm_50x720x720` | pass | 4 passing run(s) of 4; fastest 7,046 ns; constants 7,046 ns; pick splitK_x8y1g4_t50x96x96, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_50x720x720 (region plan 8x4) splitK_x8y1g4_t50x96x96` | pass | kernel bytes west 154,560, south 1,180,608 (counter resolution +-1,901 B per edge) |
@@ -1005,7 +1005,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_50x720x720 (region plan 4x2) splitK_x4y1g2_t64x192x128` | pass | kernel bytes west 198,227, south 1,181,605 (counter resolution +-1,884 B per edge) |
 | region pick | `2x2 expert.gemm_50x720x720` | pass | 6 passing run(s) of 6; fastest 13,567 ns; constants 13,567 ns; pick splitN_x2y1g2_t64x192x192, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x720 (region plan 2x2) splitN_x2y1g2_t64x192x192` | pass | kernel bytes west 296,590, south 1,181,559 (counter resolution +-1,793 B per edge) |
-| region ref | `expert.gemm_50x720x960_xfrom` | pass | S2 rerun of the h1_psweep pick splitK_x4y2g8_t32x192x64: ok, 7,555 ns (stage-1 kernels 7,330 ns); constants 7555 |
+| region ref | `expert.gemm_50x720x960_xfrom` | pass | S2 rerun of the h1_psweep pick splitK_x4y2g8_t32x192x64: ok, 7,555 ns (stage-1 kernels 7,330 ns); constants 7555, h1_psweep 7555 |
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan 8x8 reference) plan_sweep__expert.gemm_50x720x960_xfrom@64x720x960__splitK_x4y2g8_t32x192x64` | pass | kernel bytes west 231,373, south 1,575,018 (counter resolution +-1,916 B per edge) |
 | region pick | `8x4 expert.gemm_50x720x960_xfrom` | pass | 4 passing run(s) of 4; fastest 8,169 ns; constants 8,169 ns; pick splitK_x4y1g8_t64x192x64, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan 8x4) splitK_x4y1g8_t64x192x64` | pass | kernel bytes west 231,331, south 1,574,601 (counter resolution +-1,921 B per edge) |
@@ -1017,8 +1017,8 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan 4x2) splitK_x4y1g2_t64x192x64` | pass | kernel bytes west 231,437, south 1,574,583 (counter resolution +-1,934 B per edge) |
 | region pick | `2x2 expert.gemm_50x720x960_xfrom` | pass | 4 passing run(s) of 4; fastest 20,296 ns; constants 20,296 ns; pick splitN_x1y1g4_t64x192x64, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan 2x2) splitN_x1y1g4_t64x192x64` | pass | kernel bytes west 591,527, south 1,476,212 (counter resolution +-1,838 B per edge) |
-| region ref | `expert.gemm_50x960x720_zto` | pass | S2 rerun of the h1_psweep pick splitK_x8y1g8_t64x64x90: ok, 8,290 ns (stage-1 kernels 7,904 ns); constants 8290 |
-| hbm >= 0 | `expert.gemm_50x960x720_zto (region plan 8x8 reference) plan_sweep__expert.gemm_50x960x720_zto@64x960x720__splitK_x8y1g8_t64x64x90` | pass | kernel bytes west 377,223, south 1,473,234 (counter resolution +-2,042 B per edge) |
+| region ref | `expert.gemm_50x960x720_zto` | pass | S2b rerun of the h1_psweep pick splitN_x8y2g2_t32x64x256: ok, 8,129 ns (stage-1 kernels 7,904 ns, stage-1 pick splitK_x8y1g8_t64x64x90); constants 8129, h1_psweep 8129 |
+| hbm >= 0 | `expert.gemm_50x960x720_zto (region plan 8x8 reference) plan_sweep__expert.gemm_50x960x720_zto@64x960x720__splitN_x8y2g2_t32x64x256` | pass | kernel bytes west 327,804, south 1,572,588 (counter resolution +-1,870 B per edge) |
 | region pick | `8x4 expert.gemm_50x960x720_zto` | pass | 4 passing run(s) of 4; fastest 8,182 ns; constants 8,182 ns; pick splitN_x8y2g2_t32x64x256, header region = 8x4 |
 | hbm >= 0 | `expert.gemm_50x960x720_zto (region plan 8x4) splitN_x8y2g2_t32x64x256` | pass | kernel bytes west 329,507, south 1,574,182 (counter resolution +-1,845 B per edge) |
 | region pick | `4x8 expert.gemm_50x960x720_zto` | pass | 6 passing run(s) of 6; fastest 8,480 ns; constants 8,480 ns; pick splitN_x4y1g4_t64x64x256, header region = 4x8 |
@@ -1029,7 +1029,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.gemm_50x960x720_zto (region plan 4x2) splitN_x1y1g8_t64x64x256` | pass | kernel bytes west 1,704,338, south 1,573,225 (counter resolution +-1,908 B per edge) |
 | region pick | `2x2 expert.gemm_50x960x720_zto` | pass | 6 passing run(s) of 6; fastest 26,003 ns; constants 26,003 ns; pick splitN_x1y1g4_t64x64x256, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x960x720_zto (region plan 2x2) splitN_x1y1g4_t64x64x256` | pass | kernel bytes west 1,705,374, south 1,573,211 (counter resolution +-1,934 B per edge) |
-| region ref | `expert.rmsnorm_50x720` | pass | S2 rerun of the h1_psweep pick default: ok, 1,594 ns (stage-1 kernels 1,594 ns); constants 1594 |
+| region ref | `expert.rmsnorm_50x720` | pass | S2 rerun of the h1_psweep pick default: ok, 1,594 ns (stage-1 kernels 1,594 ns); constants 1594, h1_psweep 1594 |
 | hbm >= 0 | `expert.rmsnorm_50x720 (region plan 8x8 reference) plan_sweep__expert.rmsnorm_50x720@50x720__default` | pass | kernel bytes west 79,154, south 74,481 (counter resolution +-1,694 B per edge) |
 | region pick | `8x4 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 2,499 ns; constants 2,499 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `expert.rmsnorm_50x720 (region plan 8x4) default` | pass | kernel bytes west 78,010, south 75,202 (counter resolution +-1,698 B per edge) |
@@ -1041,7 +1041,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.rmsnorm_50x720 (region plan 4x2) default` | pass | kernel bytes west 79,042, south 75,373 (counter resolution +-1,719 B per edge) |
 | region pick | `2x2 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 11,821 ns; constants 11,821 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.rmsnorm_50x720 (region plan 2x2) default` | pass | kernel bytes west 79,010, south 76,401 (counter resolution +-1,746 B per edge) |
-| region ref | `expert.rope_50x320_pCwIsOsSw` | pass | S2 rerun of the h1_psweep pick default: ok, 1,183 ns (stage-1 kernels 1,183 ns); constants 1183 |
+| region ref | `expert.rope_50x320_pCwIsOsSw` | pass | S2 rerun of the h1_psweep pick default: ok, 1,183 ns (stage-1 kernels 1,183 ns); constants 1183, h1_psweep 1183 |
 | hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan 8x8 reference) plan_sweep__expert.rope_50x320_pCwIsOsSw@50x320__default` | pass | kernel bytes west 35,116, south 63,967 (counter resolution +-1,592 B per edge) |
 | region pick | `8x4 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 1,837 ns; constants 1,837 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan 8x4) default` | pass | kernel bytes west 34,560, south 64,261 (counter resolution +-1,595 B per edge) |
@@ -1053,7 +1053,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan 4x2) default` | pass | kernel bytes west 35,198, south 64,779 (counter resolution +-1,632 B per edge) |
 | region pick | `2x2 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 8,390 ns; constants 8,390 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan 2x2) default` | pass | kernel bytes west 35,829, south 64,085 (counter resolution +-1,650 B per edge) |
-| region ref | `expert.rope_50x960` | pass | S2 rerun of the h1_psweep pick default: ok, 1,753 ns (stage-1 kernels 1,753 ns); constants 1753 |
+| region ref | `expert.rope_50x960` | pass | S2 rerun of the h1_psweep pick default: ok, 1,753 ns (stage-1 kernels 1,753 ns); constants 1753, h1_psweep 1753 |
 | hbm >= 0 | `expert.rope_50x960 (region plan 8x8 reference) plan_sweep__expert.rope_50x960@64x960__default` | pass | kernel bytes west 249,145, south 123,712 (counter resolution +-1,734 B per edge) |
 | region pick | `8x4 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 2,309 ns; constants 2,309 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `expert.rope_50x960 (region plan 8x4) default` | pass | kernel bytes west 249,956, south 124,358 (counter resolution +-1,736 B per edge) |
@@ -1065,7 +1065,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.rope_50x960 (region plan 4x2) default` | pass | kernel bytes west 249,094, south 123,612 (counter resolution +-1,784 B per edge) |
 | region pick | `2x2 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 12,491 ns; constants 12,491 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.rope_50x960 (region plan 2x2) default` | pass | kernel bytes west 248,356, south 124,436 (counter resolution +-1,813 B per edge) |
-| region ref | `expert.silu_50x720` | pass | S2 rerun of the h1_psweep pick default: ok, 1,168 ns (stage-1 kernels 1,168 ns); constants 1168 |
+| region ref | `expert.silu_50x720` | pass | S2 rerun of the h1_psweep pick default: ok, 1,168 ns (stage-1 kernels 1,168 ns); constants 1168, h1_psweep 1168 |
 | hbm >= 0 | `expert.silu_50x720 (region plan 8x8 reference) plan_sweep__expert.silu_50x720@50x720__default` | pass | kernel bytes west 152,658, south 1,203 (counter resolution +-1,674 B per edge) |
 | region pick | `8x4 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 1,534 ns; constants 1,534 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `expert.silu_50x720 (region plan 8x4) default` | pass | kernel bytes west 152,666, south 1,372 (counter resolution +-1,676 B per edge) |
@@ -1077,7 +1077,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | hbm >= 0 | `expert.silu_50x720 (region plan 4x2) default` | pass | kernel bytes west 151,389, south 1,609 (counter resolution +-1,683 B per edge) |
 | region pick | `2x2 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 6,326 ns; constants 6,326 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.silu_50x720 (region plan 2x2) default` | pass | kernel bytes west 151,830, south 1,520 (counter resolution +-1,697 B per edge) |
-| region ref | `expert.silu_gate_50x2048` | pass | S2 rerun of the h1_psweep pick default: ok, 2,396 ns (stage-1 kernels 2,396 ns); constants 2396 |
+| region ref | `expert.silu_gate_50x2048` | pass | S2 rerun of the h1_psweep pick default: ok, 2,396 ns (stage-1 kernels 2,396 ns); constants 2396, h1_psweep 2396 |
 | hbm >= 0 | `expert.silu_gate_50x2048 (region plan 8x8 reference) plan_sweep__expert.silu_gate_50x2048@50x2048__default` | pass | kernel bytes west 613,104, south 1,891 (counter resolution +-1,978 B per edge) |
 | region pick | `8x4 expert.silu_gate_50x2048` | pass | 1 passing run(s) of 1; fastest 2,822 ns; constants 2,822 ns; pick default, header region = 8x4 |
 | hbm >= 0 | `expert.silu_gate_50x2048 (region plan 8x4) default` | pass | kernel bytes west 614,258, south -1,738 (counter resolution +-1,980 B per edge) |
@@ -1092,8 +1092,8 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | region sum | `ref_8x8 vision` | pass | op graph count x ns 16.983735 ms; constants composed 16.983735 ms; region_sweep_summary_h1.csv 16.983735 ms |
 | region sum | `ref_8x8 connector` | pass | op graph count x ns 0.096962 ms; constants composed 0.096962 ms; region_sweep_summary_h1.csv 0.096962 ms |
 | region sum | `ref_8x8 prefix` | pass | op graph count x ns 2.830174 ms; constants composed 2.830174 ms; region_sweep_summary_h1.csv 2.830174 ms |
-| region sum | `ref_8x8 expert` | pass | op graph count x ns 13.228292 ms; constants composed 13.228292 ms; region_sweep_summary_h1.csv 13.228292 ms |
-| region sum | `ref_8x8 W1` | pass | op graph count x ns 33.139163 ms; constants composed 33.139163 ms; region_sweep_summary_h1.csv 33.139163 ms |
+| region sum | `ref_8x8 expert` | pass | op graph count x ns 13.202532 ms; constants composed 13.202532 ms; region_sweep_summary_h1.csv 13.202532 ms |
+| region sum | `ref_8x8 W1` | pass | op graph count x ns 33.113403 ms; constants composed 33.113403 ms; region_sweep_summary_h1.csv 33.113403 ms |
 | region sum | `8x4 vision` | pass | op graph count x ns 27.126150 ms; constants composed 27.126150 ms; region_sweep_summary_h1.csv 27.12615 ms |
 | region sum | `8x4 connector` | pass | op graph count x ns 0.143368 ms; constants composed 0.143368 ms; region_sweep_summary_h1.csv 0.143368 ms |
 | region sum | `8x4 prefix` | pass | op graph count x ns 3.922245 ms; constants composed 3.922245 ms; region_sweep_summary_h1.csv 3.922245 ms |
@@ -1121,6 +1121,6 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | region sum | `2x2 W1` | pass | op graph count x ns 220.806087 ms; constants composed 220.806087 ms; region_sweep_summary_h1.csv 220.806087 ms |
 
 * **region pick**: every run key has a pick on every region: constants (`h1_region.<R>`) holds the fastest run of `region_sweep_h1.csv` for that key and region that passed the output check, the run `region_pick_h1.csv` names, and its generated kernel header was built for that region (`REGION_RX/RY`).
-* **region ref**: the 8 x 8 reference of a key (`h1_region.ref_8x8`) is the S2 rerun (`region_regress_h1.csv`) of the h1_psweep W1 pick's own run folder, with a passing output check.
-* **region sum**: per region and stage, the op graph composed with `h1_region.<R>` (count x ns per operator) = the composed entry in `constants.yaml` = the driver's `region_sweep_summary_h1.csv`, with the op graph covered as under h1_psweep. For the reference this is the S2 composed time.
+* **region ref**: the 8 x 8 reference of a key (`h1_region.ref_8x8`) is the rerun on the region kernels of the h1_psweep W1 pick's own run folder (S2, `region_regress_h1.csv`; for a key reselected in S2b, `region_s2b_h1.csv`), with a passing output check, and equals `h1_psweep`.
+* **region sum**: per region and stage, the op graph composed with `h1_region.<R>` (count x ns per operator) = the composed entry in `constants.yaml` = the driver's `region_sweep_summary_h1.csv`, with the op graph covered as under h1_psweep. For the reference this is the revised h1_psweep composed time.
 * **hbm >= 0**: every pick and reference run has measured kernel HBM bytes (`hbm_bytes_h1.csv`, status ok), none below zero beyond the counter resolution.

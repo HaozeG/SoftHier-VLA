@@ -14,6 +14,7 @@ from workload_modeling import constants, kernel_explorer as kx, region_plan as r
 from workload_modeling import smolvla_ops as m
 
 RES = rp.RES
+REVISED_PSWEEP_W1_NS = 33_113_403         # S2b revised h1_psweep W1 composed (stage 1: 32,713,337; S2: 33,139,163)
 
 
 @pytest.fixture(scope="module")
@@ -35,14 +36,23 @@ def test_every_key_has_a_pick_on_every_region(ex):
     assert all(c["ok"] for c in ex.checks if rp.is_region_check(c))
 
 
-def test_8x8_reference_is_the_s2_composed_time():
-    # independent of region_plan: S2 rerun (new_ns) of each h1_psweep W1 pick's run folder x the pick's count
+def test_8x8_reference_is_the_revised_psweep():
+    # independent of region_plan: the S2b overlay's h1_psweep W1 rows (revised pick x count); each time is the
+    # fixed-kernel rerun of the revised pick (S2 by stage-1 folder, or S2b for a reselected key)
     rr = {r["old_run_dir"]: r for r in csv.DictReader(open(RES / "region_regress_h1.csv"))}
-    tot = sum(int(p["count"]) * int(rr[p["run_dir"]]["new_ns"])
-              for p in csv.DictReader(open(RES / "plan_sweep_pick_w1_h1.csv")))
+    rr.update({r["old_run_dir"]: r for r in csv.DictReader(open(RES / "region_s2b_h1.csv"))
+               if not r["purpose"].startswith("repeat")})
+    rows = [r for r in csv.DictReader(open(RES / "baseline_s2b_h1.csv")) if r["group"] == "h1_psweep"]
+    assert len(rows) == 52
+    for r in rows:
+        f = rr[r["run_dir"]]
+        assert f["status"] == "ok" and int(f["new_ns"]) == int(r["ns"]) and f["run_dir"] == r["run_dir_fixed"], r["key"]
+    tot = sum(int(r["count"]) * int(r["ns"]) for r in rows)
     c = constants.load()
-    assert tot == c.value("h1_region.composed.ref_8x8.W1") == 33_139_163
+    assert tot == c.value("h1_region.composed.ref_8x8.W1") == REVISED_PSWEEP_W1_NS
     assert c.get("h1_region.composed.ref_8x8.W1").label == "estimate"
+    for r in rows:
+        assert c.value(f"h1_region.ref_8x8.{r['key']}") == c.value(f"h1_psweep.{r['key']}") == int(r["ns"])
 
 
 def test_region_groups_compose_through_the_op_graph():
@@ -56,11 +66,22 @@ def test_region_groups_compose_through_the_op_graph():
         assert got == want, R
 
 
-def test_existing_plan_groups_untouched():
-    # the region plan adds groups; h1_psweep stays the stage-1 kernels' picks (32.713 ms, not the S2 reruns)
+def test_plan_groups_carry_the_s2b_revision():
+    # S2b: every plan group holds the revised time of each run key (label measured); the stage-1 pick files stay
+    # as measured (their times are the overlay's ns_stage1), and a changed entry's note gives the stage-1 value
     c = constants.load()
-    for p in csv.DictReader(open(RES / "plan_sweep_pick_w1_h1.csv")):
-        assert c.value(f"h1_psweep.{p['key']}") == int(p["time_ns"])
+    files = {"h1_plan": "plan_pick_h1.csv", "h1_plan_w1b": "plan_pick_w1b_h1.csv",
+             "h1_psweep": "plan_sweep_pick_w1_h1.csv", "h1_psweep_w1b": "plan_sweep_pick_w1b_h1.csv"}
+    rev = list(csv.DictReader(open(RES / "baseline_s2b_h1.csv")))
+    for g, f in files.items():
+        old = {p["key"]: int(p["time_ns"]) for p in csv.DictReader(open(RES / f))}
+        mine = {r["key"]: r for r in rev if r["group"] == g}
+        assert set(mine) == set(old), g
+        for k, r in mine.items():
+            e = c.get(f"{g}.{k}")
+            assert int(r["ns_stage1"]) == old[k] and e.value == int(r["ns"]) and e.label == "measured", (g, k)
+            if r["change"] != "none":
+                assert f"stage-1 value {old[k]:,} ns" in e.note and "c4f8bcc" in (e.note + e.source), (g, k)
 
 
 def test_region_placement_is_row_major_over_the_region(ex):

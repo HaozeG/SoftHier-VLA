@@ -8,6 +8,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from . import baseline_rev
 from . import smolvla_ops as m
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
@@ -219,7 +220,9 @@ def context(c, workload_id: str, lowering: m.Lowering | None = None, variant: st
     return {"wl": wl, "d": d, "s": stages, "stages": list(m.STAGES), "total": total, "classes": classes,
             "rows": view, "notes": STAGE_NOTES, "tok": tok, "_rows": rows, "ksum": kernel_sums(c, workload_id, rows, ks.group),
             "hw": hardware(c, ks.arch), "kp": KERNEL_PAGES[ks.group], "group": ks.group, "variant": variant,
-            "lowering": lowering, "lowering_text": lowering_text(lowering)}
+            "lowering": lowering, "lowering_text": lowering_text(lowering),
+            "rev_note": baseline_rev.note((ks.group, ks.group.replace("h1_plan", "h1_psweep")))
+            if ks.group in baseline_rev.PICK_FILES else ""}
 
 
 def lowering_text(low: m.Lowering) -> str:

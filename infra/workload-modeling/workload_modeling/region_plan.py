@@ -3,8 +3,8 @@
     python -m workload_modeling.build        (runs it after the kernel explorer)
 
 Results of the region sweep of docs/designs/stage1-submesh-mapping.md (S7 wave A): per W1 run key and cluster region
-R = Rx x Ry at (0, 0), the fastest checked run (constants.yaml h1_region.<R>), next to the 8 x 8 reference (the S2
-rerun of each h1_psweep W1 pick on the region kernels, h1_region.ref_8x8). Per pick: time, slowdown vs 8 x 8, the
+R = Rx x Ry at (0, 0), the fastest checked run (constants.yaml h1_region.<R>), next to the 8 x 8 reference (each
+h1_psweep W1 pick rerun on the region kernels, S2 / S2b, h1_region.ref_8x8 = the revised h1_psweep). Per pick: time, slowdown vs 8 x 8, the
 operator's properties from the op model (arithmetic intensity, activation and weight size, D8) and the utilizations
 measured on the run (MFU against the region's peak, BWU_traffic per HBM edge). Per region: composed stage and W1
 times (D1 (a): sums, estimate) and how the S5 cost model's order did.
@@ -14,7 +14,8 @@ Checks (appended to the explorer's list, so the build fails on any of them):
                region_sweep_h1.csv for that key and region, the run results/region_pick_h1.csv names, and the
                run's generated kernel header was built for that region;
   region ref   the 8 x 8 reference of each key is the S2 rerun (results/region_regress_h1.csv) of the h1_psweep W1
-               pick's own run folder, with a passing output check;
+               pick's own run folder (S2b: of the revised pick, region_s2b_h1.csv for a reselected key), with a
+               passing output check, equal to h1_psweep;
   region sum   per region and stage (and W1): the op graph composed with h1_region.<R> (count x ns per operator)
                = the composed entry in constants.yaml = the driver's results/region_sweep_summary_h1.csv, and the
                op graph is covered as under h1_psweep;
@@ -27,7 +28,7 @@ import csv
 import statistics
 from pathlib import Path
 
-from . import kernel_interface, md_to_html, render
+from . import baseline_rev, kernel_interface, md_to_html, render
 from . import region as rg
 from . import smolvla_ops as m
 
@@ -140,17 +141,22 @@ class RegionPlan:
                   f" (counter resolution +-{res:,} B per edge)")
 
     def _ref(self, key: str) -> dict:
-        """The 8 x 8 reference of a key: S2 rerun of the h1_psweep W1 pick's run folder (region kernels)."""
+        """The 8 x 8 reference of a key: the (revised, S2b) h1_psweep W1 pick's run on the region kernels: the S2
+        rerun of its run folder, or the S2b rerun of a reselected pick; equal to h1_psweep."""
         ex = self.ex
         p = ex.ps_pick["W1"][key]
         rr = self._rr.get(p["run_dir"])
         e = ex.c.entries.get(f"{m.region_group(REF)}.{key}")
+        ps = ex.c.entries.get(f"h1_psweep.{key}")
         ok = rr is not None and e is not None and rr["key"] == key and rr["status"] == "ok" and \
-            int(rr["new_ns"]) == int(e.value)
+            int(rr["new_ns"]) == int(e.value) and (not self._rev or (ps is not None and int(ps.value) == int(e.value)))
         ex._check("region ref", key, ok,
-                  (f"S2 rerun of the h1_psweep pick {p['cand']}: {rr['status']}, {int(rr['new_ns']):,} ns "
-                   f"(stage-1 kernels {int(rr['old_ns']):,} ns); constants {int(e.value) if e else 'missing'}"
-                   if rr else f"no S2 rerun of {p['run_dir']}"))
+                  (f"{rr['src']} of the h1_psweep pick {p['cand']}: {rr['status']}, {int(rr['new_ns']):,} ns "
+                   f"(stage-1 kernels {int(p.get('time_ns_stage1') or rr['old_ns']):,} ns"
+                   + (f", stage-1 pick {p['cand_stage1']}" if p.get("change") == "pick" else "") + "); "
+                   f"constants {int(e.value) if e else 'missing'}"
+                   + (f", h1_psweep {int(ps.value) if ps else 'missing'}" if self._rev else "")
+                   if rr else f"no fixed-kernel rerun of {p['run_dir']}"))
         if not ok:
             return dict(cand=p["cand"], ns=None)
         ns = int(e.value)
@@ -234,7 +240,11 @@ class RegionPlan:
 
     def _build(self) -> dict:
         ex = self.ex
-        self._rr = {r["old_run_dir"]: r for r in _rows(REGRESS)}
+        self._rr = {r["old_run_dir"]: dict(r, src="S2 rerun") for r in _rows(REGRESS)}
+        self._rev = bool(baseline_rev.revised())
+        for r in _rows("region_s2b_h1.csv"):        # S2b reruns (reselected keys)
+            if not r["purpose"].startswith("repeat"):
+                self._rr.setdefault(r["old_run_dir"], dict(r, src="S2b rerun"))
         keys = []
         for key in self.keys:
             k = ex.kernels[key]
@@ -305,11 +315,15 @@ def render_md(ex, d: dict) -> str:
          "* **Region** `Rx x Ry`: the operator runs on the clusters 0 <= x < Rx, 0 <= y < Ry; the other clusters "
          "idle (D1 (a)). Every key keeps the W1 deployment plan's HBM layout and h1_psweep's padding on every "
          "region, so the composed call needs no layout change.",
-         "* **8 x 8 reference**: the S2 rerun of each h1_psweep W1 pick on the region kernels (kernel `aef360b`, "
-         f"default region): {ref['stages']['W1']['ns'] / 1e6:.3f} ms, "
-         f"{100 * (ref['stages']['W1']['ns'] / 1e6 / d['psweep_ms'] - 1):+.1f} % against h1_psweep's "
-         f"{d['psweep_ms']:.2f} ms, mostly the splitK race fix R-C5b (S2 attribution per pick in "
-         "`region_regress_h1.csv`); h1_psweep and h1_plan in `constants.yaml` are unchanged.",
+         ("* **8 x 8 reference**: each h1_psweep W1 pick on the region kernels at the default region (kernels "
+          f"`aef360b` / `d457724`, S2 and S2b reruns): {ref['stages']['W1']['ns'] / 1e6:.3f} ms, the revised "
+          f"h1_psweep ({d['psweep_ms']:.2f} ms on the op-graph page, `constants.yaml`). " + baseline_rev.note(("h1_psweep",))
+          if baseline_rev.revised() else
+          "* **8 x 8 reference**: the S2 rerun of each h1_psweep W1 pick on the region kernels (kernel `aef360b`, "
+          f"default region): {ref['stages']['W1']['ns'] / 1e6:.3f} ms, "
+          f"{100 * (ref['stages']['W1']['ns'] / 1e6 / d['psweep_ms'] - 1):+.1f} % against h1_psweep's "
+          f"{d['psweep_ms']:.2f} ms, mostly the splitK race fix R-C5b (S2 attribution per pick in "
+          "`region_regress_h1.csv`); h1_psweep and h1_plan in `constants.yaml` are unchanged."),
          "* **Times** per call are *measured* (one run per setting, output check passed). **Composed** stage and "
          "W1 times are sums of count x time over the run keys (*estimate*: one operator at a time, no overlap, "
          "D1 (a)). **x 8x8** = region time / 8 x 8 reference time; latency is the objective.",
@@ -326,7 +340,7 @@ def render_md(ex, d: dict) -> str:
          "Per policy call, ms (x 8x8 reference). MFU of the call against the region's peak.", "",
          "| region | clusters | " + " | ".join(f"{s}, ms" for s in d["stages"]) + " | W1, ms | x 8x8 | MFU, % |",
          "| --- | ---: | " + " | ".join("---:" for _ in d["stages"]) + " | ---: | ---: | ---: |"]
-    L.append(f"| 8 x 8 (reference, S2) | {ref['clusters']} | "
+    L.append(f"| 8 x 8 (reference, h1_psweep) | {ref['clusters']} | "
              + " | ".join(_f(ref["stages"][s]["ns"] / 1e6, 3) for s in d["stages"])
              + f" | **{_f(ref['stages']['W1']['ns'] / 1e6, 3)}** | 1.00x | {_mfu(ref['stages']['W1']['mfu'])} |")
     for r in regs:
@@ -356,7 +370,7 @@ def render_md(ex, d: dict) -> str:
           "Per key: the setting kept, its time, the clusters its groups keep busy (GEMM, attention; row kernels: "
           "-), MFU (region peak) and BWU_traffic, % total (west / south). Mapping text from the run's generated "
           "kernel header.", ""]
-    for name, rx, ry, get in [("8 x 8 reference (S2 rerun of the h1_psweep picks)", ref["rx"], ref["ry"],
+    for name, rx, ry, get in [("8 x 8 reference (the h1_psweep picks on the region kernels)", ref["rx"], ref["ry"],
                                lambda k: k["ref"])] + \
             [(f"{r['rx']} x {r['ry']}", r["rx"], r["ry"], (lambda R: lambda k: k["by"].get(R))(r["name"])) for r in regs]:
         is_ref = name.startswith("8 x 8")
@@ -401,11 +415,12 @@ def render_md(ex, d: dict) -> str:
           "* **region pick**: every run key has a pick on every region: constants (`h1_region.<R>`) holds the "
           "fastest run of `region_sweep_h1.csv` for that key and region that passed the output check, the run "
           "`region_pick_h1.csv` names, and its generated kernel header was built for that region (`REGION_RX/RY`).",
-          "* **region ref**: the 8 x 8 reference of a key (`h1_region.ref_8x8`) is the S2 rerun "
-          "(`region_regress_h1.csv`) of the h1_psweep W1 pick's own run folder, with a passing output check.",
+          "* **region ref**: the 8 x 8 reference of a key (`h1_region.ref_8x8`) is the rerun on the region kernels "
+          "of the h1_psweep W1 pick's own run folder (S2, `region_regress_h1.csv`; for a key reselected in S2b, "
+          "`region_s2b_h1.csv`), with a passing output check, and equals `h1_psweep`.",
           "* **region sum**: per region and stage, the op graph composed with `h1_region.<R>` (count x ns per "
           "operator) = the composed entry in `constants.yaml` = the driver's `region_sweep_summary_h1.csv`, with "
-          "the op graph covered as under h1_psweep. For the reference this is the S2 composed time.",
+          "the op graph covered as under h1_psweep. For the reference this is the revised h1_psweep composed time.",
           "* **hbm >= 0**: every pick and reference run has measured kernel HBM bytes (`hbm_bytes_h1.csv`, status "
           "ok), none below zero beyond the counter resolution.", ""]
     return "\n".join(L)

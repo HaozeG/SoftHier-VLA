@@ -29,7 +29,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import constants, deploy_plan, fixtures, kernel_interface, kernel_model, md_to_html, render
+from . import baseline_rev, constants, deploy_plan, fixtures, kernel_interface, kernel_model, md_to_html, render
 from . import smolvla_ops as m
 
 REPO = Path(__file__).resolve().parents[3]
@@ -284,10 +284,18 @@ class Explorer:
         ps = RES / "plan_sweep_h1.csv"
         self.ps = _rows(ps) if ps.exists() else []
         self.ps_pick = {}
+        # S2b (baseline_rev): the picks revised for the splitK race fix, and every rerun folder's fixed-kernel time
+        # and status over the stage-1 one (time_ns_stage1 / status_stage1 keep the measured stage-1 values)
+        self.revised = bool(baseline_rev.revised())
         for name, _, _ in PAGES:
             f = RES / f"plan_sweep_pick_{name.lower().replace('-', '')}_h1.csv"
-            self.ps_pick[name] = {r["key"]: r for r in _rows(f)} if f.exists() else {}
+            g = "h1_psweep" + ("" if name == "W1" else "_" + name.lower().replace("-", ""))
+            self.ps_pick[name] = ({r["key"]: r for r in baseline_rev.picks(g)} if self.revised else
+                                  {r["key"]: r for r in _rows(f)}) if f.exists() else {}
         self.pr = _rows(RES / "plan_runs_h1.csv")
+        if self.revised:
+            fx = baseline_rev.fixed_runs()
+            self.ps, self.pr = baseline_rev.overlay_runs(self.ps, fx), baseline_rev.overlay_runs(self.pr, fx)
         # kernel parameter interfaces parsed from the kernel sources; upstream's frozen (kernel_interface --freeze)
         self.iface = kernel_interface.interface()
         up = kernel_interface.UPSTREAM_JSON
@@ -382,9 +390,12 @@ class Explorer:
                     u = up.get((r["vid"], r["cand"]))
                     if u is None or r["status"] == "unfit":
                         continue
+                    # stage-1 runs (the fixed-kernel reruns of S2 / S2b cover only some folders of each driver)
+                    st = lambda x, f: x.get(f + "_stage1", x[f])
                     self._check("reproducible", f"{r['vid']} {r['cand']}",
-                                u["status"] == r["status"] and str(u["time_ns"]) == str(r["time_ns"]),
-                                f"upstream rule run {u['status']} {u['time_ns']} ns, sweep run {r['status']} {r['time_ns']} ns")
+                                st(u, "status") == st(r, "status") and str(st(u, "time_ns")) == str(st(r, "time_ns")),
+                                f"upstream rule run {st(u, 'status')} {st(u, 'time_ns')} ns, sweep run "
+                                f"{st(r, 'status')} {st(r, 'time_ns')} ns (stage-1 kernels)")
         return p
 
     @staticmethod
@@ -1417,6 +1428,9 @@ def render_md(ex: Explorer) -> str:
         "settings.",
         "",
     ]
+    if ex.revised:
+        L += [baseline_rev.note(tuple(baseline_rev.PICK_FILES)) + " Candidate times shown are on the fixed kernels "
+              "where the run was rerun (S2, S2b), else stage 1.", ""]
     from .region_plan import is_region_check
     own = [c for c in ex.checks if not is_region_check(c)]
     reg = [c for c in ex.checks if is_region_check(c)]

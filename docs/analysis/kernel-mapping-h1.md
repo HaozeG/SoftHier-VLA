@@ -6,6 +6,8 @@ Companion to [smolvla-op-graph.md](smolvla-op-graph.md) and [smolvla-op-graph-w1
 
 Labels: kernel times, sweep rows and trace events are *measured*; the valid space counts come from the drivers' candidate generators (*inference*); MFU factors, the time budget and busy fractions are *estimate*; composed call and stage times are sums of measured kernel times (*estimate*: no overlap). Kernel HBM bytes per edge are *measured* (DRAMSys counters of the run minus the preload writes and the output-check reads, `infra/kernel-runs/hbm_bytes.py`); the bandwidth utilization BWU_traffic is *estimate*. Operator properties (arithmetic intensity, activation and weight size) come from the op model and say what the algorithm needs; utilizations (MFU, BWU_traffic) say which hardware limit a run sits under. Neither ranks settings.
 
+**Revised baseline (S2b):** the stage-1 splitK times were revised for the SummaGEMM splitK race fix (R-C5b, kernel `c4f8bcc`): the picks rerun on the fixed kernels (S2), splitK keys reselected (`infra/kernel-runs/results/baseline_s2b_h1.csv`). Stage-1 composed values: `h1_plan` 39.156 ms, `h1_plan_w1b` 40.713 ms, `h1_psweep` 32.713 ms, `h1_psweep_w1b` 31.575 ms. Candidate times shown are on the fixed kernels where the run was rerun (S2, S2b), else stage 1.
+
 **Checks:** 466 of 466 pass (list in [the appendix](#appendix-checks)); the region plan's 654 of 654 on [region-mapping-h1.md](region-mapping-h1.md).
 
 ## How each plan maps its kernels (code)
@@ -62,23 +64,23 @@ Time and MFU as on the operator-graph pages (sums of measured kernel times, *est
 
 | stage | time, ms | share | kernel calls | MFU, % | weight footprint, MB | AI, FLOP/B | activation, MB | weight, MB | BWU_traffic, % | BWU_traffic W / S, % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| vision | 20.978 | 53.6 % | 660 | 23.5 | 172.9 | 168.0 | 3,321.9 | 518.6 | 20.9 | 26.7 / 15.0 |
-| connector | 0.096 | 0.2 % | 3 | 36.1 | 23.6 | 116.6 | 15.3 | 23.6 | 43.0 | 33.9 / 52.1 |
-| prefix | 2.922 | 7.5 % | 241 | 20.8 | 314.6 | 128.5 | 304.5 | 314.6 | 27.4 | 23.7 / 31.0 |
-| expert | 15.161 | 38.7 % | 2,286 | 5.4 | 199.7 | 42.6 | 555.2 | 1,967.5 | 20.1 | 9.5 / 30.7 |
-| ↳ expert, per denoising step (x 10) | 1.499 |  | 227 | 5.4 |  | 42.4 | 55.0 | 196.4 | 20.2 | 9.6 / 30.8 |
-| ↳ expert, once per call (cross_k_proj, cross_v_proj) | 0.168 |  | 16 | 3.6 |  | 96.2 | 4.9 | 3.3 | 12.2 | 0.0 / 24.4 |
+| vision | 20.978 | 52.9 % | 660 | 23.5 | 172.9 | 168.0 | 3,321.9 | 518.6 | 20.9 | 26.7 / 15.0 |
+| connector | 0.097 | 0.2 % | 3 | 35.6 | 23.6 | 116.6 | 15.3 | 23.6 | 42.4 | 33.4 / 51.4 |
+| prefix | 2.972 | 7.5 % | 241 | 20.4 | 314.6 | 128.5 | 304.5 | 314.6 | 26.9 | 23.3 / 30.5 |
+| expert | 15.607 | 39.4 % | 2,286 | 5.3 | 199.7 | 42.6 | 555.2 | 1,967.5 | 19.5 | 9.2 / 29.8 |
+| ↳ expert, per denoising step (x 10) | 1.543 |  | 227 | 5.3 |  | 42.4 | 55.0 | 196.4 | 19.6 | 9.3 / 29.9 |
+| ↳ expert, once per call (cross_k_proj, cross_v_proj) | 0.175 |  | 16 | 3.4 |  | 96.2 | 4.9 | 3.3 | 11.7 | 0.0 / 23.5 |
 
 ### W1-b (cameras batched; upstream deployment plan (baseline))
 
 | stage | time, ms | share | kernel calls | MFU, % | weight footprint, MB | AI, FLOP/B | activation, MB | weight, MB | BWU_traffic, % | BWU_traffic W / S, % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| vision | 22.535 | 55.4 % | 220 | 21.8 | 172.9 | 184.7 | 3,321.9 | 172.9 | 20.1 | 24.9 / 15.4 |
-| connector | 0.096 | 0.2 % | 3 | 36.1 | 23.6 | 116.6 | 15.3 | 23.6 | 43.0 | 33.9 / 52.1 |
-| prefix | 2.922 | 7.2 % | 241 | 20.8 | 314.6 | 128.5 | 304.5 | 314.6 | 27.4 | 23.7 / 31.0 |
-| expert | 15.161 | 37.2 % | 2,286 | 5.4 | 199.7 | 42.6 | 555.2 | 1,967.5 | 20.1 | 9.5 / 30.7 |
-| ↳ expert, per denoising step (x 10) | 1.499 |  | 227 | 5.4 |  | 42.4 | 55.0 | 196.4 | 20.2 | 9.6 / 30.8 |
-| ↳ expert, once per call (cross_k_proj, cross_v_proj) | 0.168 |  | 16 | 3.6 |  | 96.2 | 4.9 | 3.3 | 12.2 | 0.0 / 24.4 |
+| vision | 22.535 | 54.7 % | 220 | 21.8 | 172.9 | 184.7 | 3,321.9 | 172.9 | 20.1 | 24.9 / 15.4 |
+| connector | 0.097 | 0.2 % | 3 | 35.6 | 23.6 | 116.6 | 15.3 | 23.6 | 42.4 | 33.4 / 51.4 |
+| prefix | 2.972 | 7.2 % | 241 | 20.4 | 314.6 | 128.5 | 304.5 | 314.6 | 26.9 | 23.3 / 30.5 |
+| expert | 15.607 | 37.9 % | 2,286 | 5.3 | 199.7 | 42.6 | 555.2 | 1,967.5 | 19.5 | 9.2 / 29.8 |
+| ↳ expert, per denoising step (x 10) | 1.543 |  | 227 | 5.3 |  | 42.4 | 55.0 | 196.4 | 19.6 | 9.3 / 29.9 |
+| ↳ expert, once per call (cross_k_proj, cross_v_proj) | 0.175 |  | 16 | 3.4 |  | 96.2 | 4.9 | 3.3 | 11.7 | 0.0 / 23.5 |
 
 ## What each stage hands to the next (inference, from op shapes)
 
@@ -113,7 +115,7 @@ For studies that split or recombine the vision encoder, prefix and action expert
 
 ## W1 · upstream rule
 
-cameras one by one. `h1_plan` in `constants.yaml`. Composed call 39.16 ms, MFU 16.3 % (estimate: sum of measured kernel times). Times in µs per call; runs (ok) = the runs this plan's selection looked at for the key.
+cameras one by one. `h1_plan` in `constants.yaml`. Composed call 39.65 ms, MFU 16.1 % (estimate: sum of measured kernel times). Times in µs per call; runs (ok) = the runs this plan's selection looked at for the key.
 
 | run key | calls | selected | µs | ms per call | runs (ok) | recorded fix | failed the output check |
 | --- | ---: | --- | ---: | ---: | --- | --- | --- |
@@ -135,14 +137,14 @@ cameras one by one. `h1_plan` in `constants.yaml`. Composed call 39.16 ms, MFU 1
 | `vision.layernorm_1024x768` | 75 | `default` | 11.27 | 0.846 | 1 (1) | – | – |
 | `connector.eltwise_pixel_shuffle_3072x768` | 1 | `default` | 19.95 | 0.020 | 1 (1) | – | – |
 | `connector.eltwise_scale_192x960_pOs` | 1 | `default` | 2.29 | 0.002 | 1 (1) | – | – |
-| `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g4_t128x128x128` | 73.49 | 0.073 | 1 (1) | – | – |
+| `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g4_t128x128x128` | 74.79 | 0.075 | 1 (1) | – | – |
 | `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 4.59 | 0.147 | 1 (1) | – | – |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s2x4_b256x256` | 26.00 | 0.416 | 2 (1) | padded q 241->256, kv 241->256 so opt() runs as written; scale halved to 2x4 so all 5 KV heads are processed; row tile 96->64 (Br / sy = 96 fails the output check; multiples of 64 pass) | `attn_s2x4_b384x256` (81,910 bad) |
-| `prefix.gemm_241x2560x960` | 32 | `splitN_x8y2g4_t128x80x128` | 25.30 | 0.809 | 2 (1) | – | `splitK_x8y2g4_t128x80x120` (291,341 bad) |
-| `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitK_x4y2g8_t128x64x120` | 10.35 | 0.331 | 2 (1) | n_tile 96->64; size 256x384x960->256x512x960 | `splitK_x4y2g8_t128x32x120` (29,247 bad) |
-| `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g4_t128x128x128` | 20.73 | 0.332 | 1 (1) | – | – |
-| `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g4_t128x128x64` | 12.72 | 0.203 | 2 (2) | k_tile 120->64; size 256x1024x960->256x1024x1024; group gap X = 256x256x2 B (head-major) | – |
-| `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g4_t128x64x120` | 13.84 | 0.221 | 2 (1) | n_tile 128->64 | `splitK_x8y2g4_t128x32x120` (116,647 bad) |
+| `prefix.gemm_241x2560x960` | 32 | `splitN_x8y2g4_t128x80x128` | 25.52 | 0.817 | 2 (1) | – | `splitK_x8y2g4_t128x80x120` (291,341 bad) |
+| `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitK_x4y2g8_t128x64x120` | 11.07 | 0.354 | 2 (1) | n_tile 96->64; size 256x384x960->256x512x960 | `splitK_x4y2g8_t128x32x120` (29,247 bad) |
+| `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g4_t128x128x128` | 21.32 | 0.341 | 1 (1) | – | – |
+| `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g4_t128x128x64` | 12.72 | 0.204 | 2 (2) | k_tile 120->64; size 256x1024x960->256x1024x1024; group gap X = 256x256x2 B (head-major) | – |
+| `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g4_t128x64x120` | 14.51 | 0.232 | 2 (1) | n_tile 128->64 | `splitK_x8y2g4_t128x32x120` (116,647 bad) |
 | `prefix.rmsnorm_241x960` | 33 | `default` | 4.64 | 0.153 | 1 (1) | – | – |
 | `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 3.38 | 0.054 | 1 (1) | – | – |
 | `prefix.rope_241x960` | 16 | `default` | 5.42 | 0.087 | 1 (1) | – | – |
@@ -154,16 +156,16 @@ cameras one by one. `h1_plan` in `constants.yaml`. Composed call 39.16 ms, MFU 1
 | `expert.eltwise_bias_50x720_pOs` | 10 | `default` | 1.37 | 0.014 | 1 (1) | – | – |
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s2x2_b384x256` | 16.24 | 1.299 | 2 (1) | padded q 50->128, kv 241->256 so opt() runs as written; row tile 96->192, sy 4->2 (Br / sy = 96 fails the output check; multiples of 64 pass) | `attn_s2x4_b384x256` (40,957 bad) |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s4x2_b128x384` | 24.62 | 1.970 | 2 (1) | padded q 50->128, kv 291->384 so opt() runs as written; scale halved to 4x2 so all 5 KV heads are processed; row tile 96->64 (Br / sy = 96 fails the output check; multiples of 64 pass) | `attn_s4x2_b192x384` (40,954 bad) |
-| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitK_x4y2g8_t128x64x32` | 10.53 | 0.168 | 2 (1) | n_tile 96->64; k_tile 40->32; size 256x384x320->256x512x512; group gap X = 64x256x2 B (head-major) | `splitK_x4y2g8_t128x32x32` (29,202 bad) |
-| `expert.gemm_50x2048x720` | 320 | `splitK_x8y1g8_t50x128x90` | 11.94 | 3.820 | 2 (2) | – | – |
-| `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x4y1g16_t50x64x45` | 6.07 | 0.971 | 2 (1) | n_tile 96->64; size 50x384x720->50x512x720 | `splitK_x4y1g16_t50x32x45` (6,081 bad) |
-| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` | 3.06 | 0.031 | 2 (1) | upstream opt() setting(s) splitK_x1y1g16_t50x32x45 fail the output check (also in gemm_upstream_h1.csv, gemm_smallm_h1.csv); fastest passing earlier setting added | `splitK_x1y1g16_t50x32x45` (1,536 bad) |
-| `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` | 8.95 | 0.089 | 1 (1) | – | – |
-| `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` | 10.71 | 1.714 | 1 (1) | – | – |
-| `expert.gemm_50x720x32_pXs` | 10 | `splitK_x8y1g8_t50x96x4` | 3.75 | 0.038 | 1 (1) | – | – |
-| `expert.gemm_50x720x720` | 10 | `splitK_x8y1g8_t50x96x90` | 6.10 | 0.061 | 1 (1) | – | – |
-| `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x8y1g8_t128x96x64` | 9.19 | 1.470 | 2 (2) | k_tile 120->64; size 128x768x960->128x768x1024; group gap X = 128x128x2 B (head-major) | – |
-| `expert.gemm_50x960x720_zto` | 160 | `splitK_x8y1g8_t128x64x90` | 9.49 | 1.519 | 2 (1) | n_tile 128->64 | `splitK_x8y1g8_t128x32x90` (24,299 bad) |
+| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitK_x4y2g8_t128x64x32` | 10.93 | 0.175 | 2 (1) | n_tile 96->64; k_tile 40->32; size 256x384x320->256x512x512; group gap X = 64x256x2 B (head-major) | `splitK_x4y2g8_t128x32x32` (29,202 bad) |
+| `expert.gemm_50x2048x720` | 320 | `splitK_x8y1g8_t50x128x90` | 12.65 | 4.047 | 2 (2) | – | – |
+| `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x4y1g16_t50x64x45` | 6.24 | 0.998 | 2 (1) | n_tile 96->64; size 50x384x720->50x512x720 | `splitK_x4y1g16_t50x32x45` (6,081 bad) |
+| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` | 3.36 | 0.034 | 2 (1) | upstream opt() setting(s) splitK_x1y1g16_t50x32x45 fail the output check (also in gemm_upstream_h1.csv, gemm_smallm_h1.csv); fastest passing earlier setting added | `splitK_x1y1g16_t50x32x45` (1,536 bad) |
+| `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` | 9.40 | 0.094 | 1 (1) | – | – |
+| `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` | 11.13 | 1.782 | 1 (1) | – | – |
+| `expert.gemm_50x720x32_pXs` | 10 | `splitK_x8y1g8_t50x96x4` | 4.18 | 0.042 | 1 (1) | – | – |
+| `expert.gemm_50x720x720` | 10 | `splitK_x8y1g8_t50x96x90` | 6.51 | 0.065 | 1 (1) | – | – |
+| `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x8y1g8_t128x96x64` | 9.51 | 1.521 | 2 (2) | k_tile 120->64; size 128x768x960->128x768x1024; group gap X = 128x128x2 B (head-major) | – |
+| `expert.gemm_50x960x720_zto` | 160 | `splitK_x8y1g8_t128x64x90` | 9.81 | 1.570 | 2 (1) | n_tile 128->64 | `splitK_x8y1g8_t128x32x90` (24,299 bad) |
 | `expert.rmsnorm_50x720` | 330 | `default` | 1.59 | 0.526 | 1 (1) | – | – |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.18 | 0.095 | 1 (1) | – | – |
 | `expert.rope_50x960` | 160 | `default` | 3.10 | 0.496 | 1 (1) | – | – |
@@ -172,7 +174,7 @@ cameras one by one. `h1_plan` in `constants.yaml`. Composed call 39.16 ms, MFU 1
 
 ## W1 · plan-constrained sweep
 
-cameras one by one. `h1_psweep` in `constants.yaml`. Composed call 32.71 ms, MFU 19.5 % (estimate: sum of measured kernel times). Times in µs per call; runs (ok) = the runs this plan's selection looked at for the key.
+cameras one by one. `h1_psweep` in `constants.yaml`. Composed call 33.11 ms, MFU 19.3 % (estimate: sum of measured kernel times). Times in µs per call; runs (ok) = the runs this plan's selection looked at for the key.
 
 | run key | calls | selected | µs | ms per call | runs (ok) | recorded fix | failed the output check |
 | --- | ---: | --- | ---: | ---: | --- | --- | --- |
@@ -194,14 +196,14 @@ cameras one by one. `h1_psweep` in `constants.yaml`. Composed call 32.71 ms, MFU
 | `vision.layernorm_1024x768` | 75 | `default` | 11.27 | 0.846 | 1 (1) | – | – |
 | `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 19.95 | 0.020 | 2 (2) | – | – |
 | `connector.eltwise_scale_192x960_pOs` | 1 | `pipeline` | 2.22 | 0.002 | 2 (2) | – | – |
-| `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g4_t128x128x128` @192x960x12288 | 73.49 | 0.073 | 7 (7) | – | – |
+| `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g4_t128x128x128` @192x960x12288 | 74.79 | 0.075 | 7 (7) | – | – |
 | `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 4.59 | 0.147 | 1 (1) | – | – |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s2x4_b768x256` @256x256 | 17.13 | 0.274 | 8 (8), 2 paddings | – | – |
-| `prefix.gemm_241x2560x960` | 32 | `splitN_x8y2g4_t128x80x128` @241x2560x960 | 25.30 | 0.809 | 8 (7) | – | `splitK_x8y2g4_t128x80x120` (291,341 bad) |
-| `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitK_x4y2g8_t128x64x120` @256x320x960 | 10.35 | 0.331 | 16 (14), 2 paddings | – | `splitK_x4y4g4_t72x32x120` (29,135 bad); `splitK_x4y2g8_t128x32x120` (29,247 bad) |
-| `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g4_t128x128x128` @241x960x2560 | 20.73 | 0.332 | 7 (7) | – | – |
-| `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g4_t128x128x64` @256x960x960 | 12.72 | 0.203 | 8 (8) | – | – |
-| `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g4_t128x64x120` @256x960x960 | 13.84 | 0.221 | 8 (7) | – | `splitK_x8y2g4_t128x32x120` (116,647 bad) |
+| `prefix.gemm_241x2560x960` | 32 | `splitN_x8y2g4_t128x80x128` @241x2560x960 | 25.52 | 0.817 | 8 (7) | – | `splitK_x8y2g4_t128x80x120` (291,341 bad) |
+| `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitK_x4y2g8_t128x64x120` @256x320x960 | 11.07 | 0.354 | 16 (14), 2 paddings | – | `splitK_x4y4g4_t72x32x120` (29,135 bad); `splitK_x4y2g8_t128x32x120` (29,247 bad) |
+| `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g4_t128x128x128` @241x960x2560 | 21.32 | 0.341 | 7 (7) | – | – |
+| `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g4_t128x128x64` @256x960x960 | 12.72 | 0.204 | 8 (8) | – | – |
+| `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g4_t128x64x120` @256x960x960 | 14.51 | 0.232 | 8 (7) | – | `splitK_x8y2g4_t128x32x120` (116,647 bad) |
 | `prefix.rmsnorm_241x960` | 33 | `default` | 4.64 | 0.153 | 1 (1) | – | – |
 | `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 3.38 | 0.054 | 2 (2), 2 paddings | – | – |
 | `prefix.rope_241x960` | 16 | `default` | 5.42 | 0.087 | 1 (1) | – | – |
@@ -214,15 +216,15 @@ cameras one by one. `h1_psweep` in `constants.yaml`. Composed call 32.71 ms, MFU
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s8x1_b192x256` @64x256 | 12.04 | 0.963 | 7 (7), 3 paddings | – | – |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s4x1_b192x384` @64x384 | 14.06 | 1.124 | 9 (9), 3 paddings | – | – |
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `Nosplit_x8y8g1_t32x64x64` @256x320x320 | 9.12 | 0.146 | 21 (19), 2 paddings | – | `splitK_x4y4g4_t72x32x64` (28,880 bad); `splitK_x4y2g8_t128x32x32` (29,202 bad) |
-| `expert.gemm_50x2048x720` | 320 | `splitK_x8y2g4_t32x256x96` @50x2048x720 | 11.77 | 3.766 | 8 (8) | – | – |
-| `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x8y1g8_t50x64x96` @50x320x720 | 4.38 | 0.701 | 8 (6) | – | `splitK_x8y1g4_t50x64x192` (24,576 bad); `splitK_x4y1g16_t50x32x45` (6,081 bad) |
-| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` @50x32x720 | 3.06 | 0.031 | 7 (1) | – | `splitK_x1y1g32_t64x32x32` (1,536 bad); `splitK_x1y2g16_t32x32x64` (1,536 bad); `splitK_x1y2g8_t32x32x96` (1,536 bad); `splitK_x1y1g16_t64x32x64` (1,536 bad); `splitK_x1y2g8_t32x32x128` (1,536 bad); `splitK_x1y1g16_t50x32x45` (1,536 bad) |
-| `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` @50x720x1440 | 8.95 | 0.089 | 7 (7) | – | – |
-| `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` @50x720x2048 | 10.71 | 1.714 | 7 (7) | – | – |
-| `expert.gemm_50x720x32_pXs` | 10 | `splitN_x4y2g8_t32x32x32` @50x720x32 | 2.97 | 0.030 | 7 (7) | – | – |
-| `expert.gemm_50x720x720` | 10 | `splitK_x4y2g8_t32x192x96` @50x720x720 | 6.03 | 0.060 | 7 (7) | – | – |
-| `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y2g8_t32x192x64` @64x720x960 | 7.33 | 1.173 | 15 (14), 2 paddings | – | `splitK_x2y2g16_t32x128x64` (9,885 bad) |
-| `expert.gemm_50x960x720_zto` | 160 | `splitK_x8y1g8_t64x64x90` @64x960x720 | 7.90 | 1.265 | 17 (14), 2 paddings | – | `splitK_x8y1g8_t64x32x90` (24,299 bad); `splitK_x8y2g4_t32x32x192` (24,209 bad); `splitK_x8y1g8_t128x32x90` (24,299 bad) |
+| `expert.gemm_50x2048x720` | 320 | `splitK_x8y2g4_t32x256x96` @50x2048x720 | 12.16 | 3.891 | 8 (8) | – | – |
+| `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x8y1g8_t50x64x96` @50x320x720 | 4.83 | 0.773 | 8 (6) | – | `splitK_x8y1g4_t50x64x192` (24,576 bad); `splitK_x4y1g16_t50x32x45` (6,081 bad) |
+| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` @50x32x720 | 3.36 | 0.034 | 7 (4) | – | `splitK_x1y2g8_t32x32x96` (1,536 bad); `splitK_x1y2g8_t32x32x128` (1,536 bad); `splitK_x1y1g16_t50x32x45` (1,536 bad) |
+| `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` @50x720x1440 | 9.40 | 0.094 | 7 (7) | – | – |
+| `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` @50x720x2048 | 11.13 | 1.782 | 7 (7) | – | – |
+| `expert.gemm_50x720x32_pXs` | 10 | `splitN_x4y2g8_t32x32x32` @50x720x32 | 2.98 | 0.030 | 7 (7) | – | – |
+| `expert.gemm_50x720x720` | 10 | `splitK_x4y2g8_t32x192x96` @50x720x720 | 6.46 | 0.065 | 7 (7) | – | – |
+| `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y2g8_t32x192x64` @64x720x960 | 7.55 | 1.209 | 15 (14), 2 paddings | – | `splitK_x2y2g16_t32x128x64` (9,885 bad) |
+| `expert.gemm_50x960x720_zto` | 160 | `splitN_x8y2g2_t32x64x256` @64x960x720 | 8.13 | 1.301 | 17 (14), 2 paddings | – | `splitK_x8y1g8_t64x32x90` (24,299 bad); `splitK_x8y2g4_t32x32x192` (24,209 bad); `splitK_x8y1g8_t128x32x90` (24,299 bad) |
 | `expert.rmsnorm_50x720` | 330 | `default` | 1.59 | 0.526 | 1 (1) | – | – |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.18 | 0.095 | 1 (1) | – | – |
 | `expert.rope_50x960` | 160 | `default` | 1.75 | 0.280 | 2 (2), 2 paddings | – | – |
@@ -231,7 +233,7 @@ cameras one by one. `h1_psweep` in `constants.yaml`. Composed call 32.71 ms, MFU
 
 ## W1-b · upstream rule
 
-cameras batched. `h1_plan_w1b` in `constants.yaml`. Composed call 40.71 ms, MFU 15.7 % (estimate: sum of measured kernel times). Times in µs per call; runs (ok) = the runs this plan's selection looked at for the key.
+cameras batched. `h1_plan_w1b` in `constants.yaml`. Composed call 41.21 ms, MFU 15.5 % (estimate: sum of measured kernel times). Times in µs per call; runs (ok) = the runs this plan's selection looked at for the key.
 
 | run key | calls | selected | µs | ms per call | runs (ok) | recorded fix | failed the output check |
 | --- | ---: | --- | ---: | ---: | --- | --- | --- |
@@ -253,14 +255,14 @@ cameras batched. `h1_plan_w1b` in `constants.yaml`. Composed call 40.71 ms, MFU 
 | `vision.layernorm_3072x768` | 25 | `default` | 27.76 | 0.694 | 1 (1) | – | – |
 | `connector.eltwise_pixel_shuffle_3072x768` | 1 | `default` | 19.95 | 0.020 | 1 (1) | – | – |
 | `connector.eltwise_scale_192x960_pOs` | 1 | `default` | 2.29 | 0.002 | 1 (1) | – | – |
-| `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g4_t128x128x128` | 73.49 | 0.073 | 1 (1) | – | – |
+| `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g4_t128x128x128` | 74.79 | 0.075 | 1 (1) | – | – |
 | `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 4.59 | 0.147 | 1 (1) | – | – |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s2x4_b256x256` | 26.00 | 0.416 | 2 (1) | padded q 241->256, kv 241->256 so opt() runs as written; scale halved to 2x4 so all 5 KV heads are processed; row tile 96->64 (Br / sy = 96 fails the output check; multiples of 64 pass) | `attn_s2x4_b384x256` (81,910 bad) |
-| `prefix.gemm_241x2560x960` | 32 | `splitN_x8y2g4_t128x80x128` | 25.30 | 0.809 | 2 (1) | – | `splitK_x8y2g4_t128x80x120` (291,341 bad) |
-| `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitK_x4y2g8_t128x64x120` | 10.35 | 0.331 | 2 (1) | n_tile 96->64; size 256x384x960->256x512x960 | `splitK_x4y2g8_t128x32x120` (29,247 bad) |
-| `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g4_t128x128x128` | 20.73 | 0.332 | 1 (1) | – | – |
-| `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g4_t128x128x64` | 12.72 | 0.203 | 2 (2) | k_tile 120->64; size 256x1024x960->256x1024x1024; group gap X = 256x256x2 B (head-major) | – |
-| `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g4_t128x64x120` | 13.84 | 0.221 | 2 (1) | n_tile 128->64 | `splitK_x8y2g4_t128x32x120` (116,647 bad) |
+| `prefix.gemm_241x2560x960` | 32 | `splitN_x8y2g4_t128x80x128` | 25.52 | 0.817 | 2 (1) | – | `splitK_x8y2g4_t128x80x120` (291,341 bad) |
+| `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitK_x4y2g8_t128x64x120` | 11.07 | 0.354 | 2 (1) | n_tile 96->64; size 256x384x960->256x512x960 | `splitK_x4y2g8_t128x32x120` (29,247 bad) |
+| `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g4_t128x128x128` | 21.32 | 0.341 | 1 (1) | – | – |
+| `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g4_t128x128x64` | 12.72 | 0.204 | 2 (2) | k_tile 120->64; size 256x1024x960->256x1024x1024; group gap X = 256x256x2 B (head-major) | – |
+| `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g4_t128x64x120` | 14.51 | 0.232 | 2 (1) | n_tile 128->64 | `splitK_x8y2g4_t128x32x120` (116,647 bad) |
 | `prefix.rmsnorm_241x960` | 33 | `default` | 4.64 | 0.153 | 1 (1) | – | – |
 | `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 3.38 | 0.054 | 1 (1) | – | – |
 | `prefix.rope_241x960` | 16 | `default` | 5.42 | 0.087 | 1 (1) | – | – |
@@ -272,16 +274,16 @@ cameras batched. `h1_plan_w1b` in `constants.yaml`. Composed call 40.71 ms, MFU 
 | `expert.eltwise_bias_50x720_pOs` | 10 | `default` | 1.37 | 0.014 | 1 (1) | – | – |
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s2x2_b384x256` | 16.24 | 1.299 | 2 (1) | padded q 50->128, kv 241->256 so opt() runs as written; row tile 96->192, sy 4->2 (Br / sy = 96 fails the output check; multiples of 64 pass) | `attn_s2x4_b384x256` (40,957 bad) |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s4x2_b128x384` | 24.62 | 1.970 | 2 (1) | padded q 50->128, kv 291->384 so opt() runs as written; scale halved to 4x2 so all 5 KV heads are processed; row tile 96->64 (Br / sy = 96 fails the output check; multiples of 64 pass) | `attn_s4x2_b192x384` (40,954 bad) |
-| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitK_x4y2g8_t128x64x32` | 10.53 | 0.168 | 2 (1) | n_tile 96->64; k_tile 40->32; size 256x384x320->256x512x512; group gap X = 64x256x2 B (head-major) | `splitK_x4y2g8_t128x32x32` (29,202 bad) |
-| `expert.gemm_50x2048x720` | 320 | `splitK_x8y1g8_t50x128x90` | 11.94 | 3.820 | 2 (2) | – | – |
-| `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x4y1g16_t50x64x45` | 6.07 | 0.971 | 2 (1) | n_tile 96->64; size 50x384x720->50x512x720 | `splitK_x4y1g16_t50x32x45` (6,081 bad) |
-| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` | 3.06 | 0.031 | 2 (1) | upstream opt() setting(s) splitK_x1y1g16_t50x32x45 fail the output check (also in gemm_upstream_h1.csv, gemm_smallm_h1.csv); fastest passing earlier setting added | `splitK_x1y1g16_t50x32x45` (1,536 bad) |
-| `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` | 8.95 | 0.089 | 1 (1) | – | – |
-| `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` | 10.71 | 1.714 | 1 (1) | – | – |
-| `expert.gemm_50x720x32_pXs` | 10 | `splitK_x8y1g8_t50x96x4` | 3.75 | 0.038 | 1 (1) | – | – |
-| `expert.gemm_50x720x720` | 10 | `splitK_x8y1g8_t50x96x90` | 6.10 | 0.061 | 1 (1) | – | – |
-| `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x8y1g8_t128x96x64` | 9.19 | 1.470 | 2 (2) | k_tile 120->64; size 128x768x960->128x768x1024; group gap X = 128x128x2 B (head-major) | – |
-| `expert.gemm_50x960x720_zto` | 160 | `splitK_x8y1g8_t128x64x90` | 9.49 | 1.519 | 2 (1) | n_tile 128->64 | `splitK_x8y1g8_t128x32x90` (24,299 bad) |
+| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitK_x4y2g8_t128x64x32` | 10.93 | 0.175 | 2 (1) | n_tile 96->64; k_tile 40->32; size 256x384x320->256x512x512; group gap X = 64x256x2 B (head-major) | `splitK_x4y2g8_t128x32x32` (29,202 bad) |
+| `expert.gemm_50x2048x720` | 320 | `splitK_x8y1g8_t50x128x90` | 12.65 | 4.047 | 2 (2) | – | – |
+| `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x4y1g16_t50x64x45` | 6.24 | 0.998 | 2 (1) | n_tile 96->64; size 50x384x720->50x512x720 | `splitK_x4y1g16_t50x32x45` (6,081 bad) |
+| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` | 3.36 | 0.034 | 2 (1) | upstream opt() setting(s) splitK_x1y1g16_t50x32x45 fail the output check (also in gemm_upstream_h1.csv, gemm_smallm_h1.csv); fastest passing earlier setting added | `splitK_x1y1g16_t50x32x45` (1,536 bad) |
+| `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` | 9.40 | 0.094 | 1 (1) | – | – |
+| `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` | 11.13 | 1.782 | 1 (1) | – | – |
+| `expert.gemm_50x720x32_pXs` | 10 | `splitK_x8y1g8_t50x96x4` | 4.18 | 0.042 | 1 (1) | – | – |
+| `expert.gemm_50x720x720` | 10 | `splitK_x8y1g8_t50x96x90` | 6.51 | 0.065 | 1 (1) | – | – |
+| `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x8y1g8_t128x96x64` | 9.51 | 1.521 | 2 (2) | k_tile 120->64; size 128x768x960->128x768x1024; group gap X = 128x128x2 B (head-major) | – |
+| `expert.gemm_50x960x720_zto` | 160 | `splitK_x8y1g8_t128x64x90` | 9.81 | 1.570 | 2 (1) | n_tile 128->64 | `splitK_x8y1g8_t128x32x90` (24,299 bad) |
 | `expert.rmsnorm_50x720` | 330 | `default` | 1.59 | 0.526 | 1 (1) | – | – |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.18 | 0.095 | 1 (1) | – | – |
 | `expert.rope_50x960` | 160 | `default` | 3.10 | 0.496 | 1 (1) | – | – |
@@ -290,7 +292,7 @@ cameras batched. `h1_plan_w1b` in `constants.yaml`. Composed call 40.71 ms, MFU 
 
 ## W1-b · plan-constrained sweep
 
-cameras batched. `h1_psweep_w1b` in `constants.yaml`. Composed call 31.58 ms, MFU 20.2 % (estimate: sum of measured kernel times). Times in µs per call; runs (ok) = the runs this plan's selection looked at for the key.
+cameras batched. `h1_psweep_w1b` in `constants.yaml`. Composed call 31.98 ms, MFU 20.0 % (estimate: sum of measured kernel times). Times in µs per call; runs (ok) = the runs this plan's selection looked at for the key.
 
 | run key | calls | selected | µs | ms per call | runs (ok) | recorded fix | failed the output check |
 | --- | ---: | --- | ---: | ---: | --- | --- | --- |
@@ -312,14 +314,14 @@ cameras batched. `h1_psweep_w1b` in `constants.yaml`. Composed call 31.58 ms, MF
 | `vision.layernorm_3072x768` | 25 | `default` | 27.76 | 0.694 | 1 (1) | – | – |
 | `connector.eltwise_pixel_shuffle_3072x768` | 1 | `pipeline` | 19.95 | 0.020 | 2 (2) | – | – |
 | `connector.eltwise_scale_192x960_pOs` | 1 | `pipeline` | 2.22 | 0.002 | 2 (2) | – | – |
-| `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g4_t128x128x128` @192x960x12288 | 73.49 | 0.073 | 7 (7) | – | – |
+| `connector.gemm_192x960x12288` | 1 | `splitK_x8y2g4_t128x128x128` @192x960x12288 | 74.79 | 0.075 | 7 (7) | – | – |
 | `prefix.addi_241x960_pBwIsOs` | 32 | `default` | 4.59 | 0.147 | 1 (1) | – | – |
 | `prefix.flatattention_15x241x241x64` | 16 | `attn_s2x4_b768x256` @256x256 | 17.13 | 0.274 | 8 (8), 2 paddings | – | – |
-| `prefix.gemm_241x2560x960` | 32 | `splitN_x8y2g4_t128x80x128` @241x2560x960 | 25.30 | 0.809 | 8 (7) | – | `splitK_x8y2g4_t128x80x120` (291,341 bad) |
-| `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitK_x4y2g8_t128x64x120` @256x320x960 | 10.35 | 0.331 | 16 (14), 2 paddings | – | `splitK_x4y4g4_t72x32x120` (29,135 bad); `splitK_x4y2g8_t128x32x120` (29,247 bad) |
-| `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g4_t128x128x128` @241x960x2560 | 20.73 | 0.332 | 7 (7) | – | – |
-| `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g4_t128x128x64` @256x960x960 | 12.72 | 0.203 | 8 (8) | – | – |
-| `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g4_t128x64x120` @256x960x960 | 13.84 | 0.221 | 8 (7) | – | `splitK_x8y2g4_t128x32x120` (116,647 bad) |
+| `prefix.gemm_241x2560x960` | 32 | `splitN_x8y2g4_t128x80x128` @241x2560x960 | 25.52 | 0.817 | 8 (7) | – | `splitK_x8y2g4_t128x80x120` (291,341 bad) |
+| `prefix.gemm_241x320x960_zto_pZs` | 32 | `splitK_x4y2g8_t128x64x120` @256x320x960 | 11.07 | 0.354 | 16 (14), 2 paddings | – | `splitK_x4y4g4_t72x32x120` (29,135 bad); `splitK_x4y2g8_t128x32x120` (29,247 bad) |
+| `prefix.gemm_241x960x2560` | 16 | `splitK_x8y2g4_t128x128x128` @241x960x2560 | 21.32 | 0.341 | 7 (7) | – | – |
+| `prefix.gemm_241x960x960_xfrom` | 16 | `splitK_x8y2g4_t128x128x64` @256x960x960 | 12.72 | 0.204 | 8 (8) | – | – |
+| `prefix.gemm_241x960x960_zto` | 16 | `splitK_x8y2g4_t128x64x120` @256x960x960 | 14.51 | 0.232 | 8 (7) | – | `splitK_x8y2g4_t128x32x120` (116,647 bad) |
 | `prefix.rmsnorm_241x960` | 33 | `default` | 4.64 | 0.153 | 1 (1) | – | – |
 | `prefix.rope_241x320_pCwIsOsSw` | 16 | `default` | 3.38 | 0.054 | 2 (2), 2 paddings | – | – |
 | `prefix.rope_241x960` | 16 | `default` | 5.42 | 0.087 | 1 (1) | – | – |
@@ -332,15 +334,15 @@ cameras batched. `h1_psweep_w1b` in `constants.yaml`. Composed call 31.58 ms, MF
 | `expert.flatattention_15x50x241x64` | 80 | `attn_s8x1_b192x256` @64x256 | 12.04 | 0.963 | 7 (7), 3 paddings | – | – |
 | `expert.flatattention_15x50x291x64` | 80 | `attn_s4x1_b192x384` @64x384 | 14.06 | 1.124 | 9 (9), 3 paddings | – | – |
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `Nosplit_x8y8g1_t32x64x64` @256x320x320 | 9.12 | 0.146 | 21 (19), 2 paddings | – | `splitK_x4y4g4_t72x32x64` (28,880 bad); `splitK_x4y2g8_t128x32x32` (29,202 bad) |
-| `expert.gemm_50x2048x720` | 320 | `splitK_x8y2g4_t32x256x96` @50x2048x720 | 11.77 | 3.766 | 8 (8) | – | – |
-| `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x8y1g8_t50x64x96` @50x320x720 | 4.38 | 0.701 | 8 (6) | – | `splitK_x8y1g4_t50x64x192` (24,576 bad); `splitK_x4y1g16_t50x32x45` (6,081 bad) |
-| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` @50x32x720 | 3.06 | 0.031 | 7 (1) | – | `splitK_x1y1g32_t64x32x32` (1,536 bad); `splitK_x1y2g16_t32x32x64` (1,536 bad); `splitK_x1y2g8_t32x32x96` (1,536 bad); `splitK_x1y1g16_t64x32x64` (1,536 bad); `splitK_x1y2g8_t32x32x128` (1,536 bad); `splitK_x1y1g16_t50x32x45` (1,536 bad) |
-| `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` @50x720x1440 | 8.95 | 0.089 | 7 (7) | – | – |
-| `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` @50x720x2048 | 10.71 | 1.714 | 7 (7) | – | – |
-| `expert.gemm_50x720x32_pXs` | 10 | `splitN_x4y2g8_t32x32x32` @50x720x32 | 2.97 | 0.030 | 7 (7) | – | – |
-| `expert.gemm_50x720x720` | 10 | `splitK_x4y2g8_t32x192x96` @50x720x720 | 6.03 | 0.060 | 7 (7) | – | – |
-| `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y2g8_t32x192x64` @64x720x960 | 7.33 | 1.173 | 15 (14), 2 paddings | – | `splitK_x2y2g16_t32x128x64` (9,885 bad) |
-| `expert.gemm_50x960x720_zto` | 160 | `splitK_x8y1g8_t64x64x90` @64x960x720 | 7.90 | 1.265 | 17 (14), 2 paddings | – | `splitK_x8y1g8_t64x32x90` (24,299 bad); `splitK_x8y2g4_t32x32x192` (24,209 bad); `splitK_x8y1g8_t128x32x90` (24,299 bad) |
+| `expert.gemm_50x2048x720` | 320 | `splitK_x8y2g4_t32x256x96` @50x2048x720 | 12.16 | 3.891 | 8 (8) | – | – |
+| `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x8y1g8_t50x64x96` @50x320x720 | 4.83 | 0.773 | 8 (6) | – | `splitK_x8y1g4_t50x64x192` (24,576 bad); `splitK_x4y1g16_t50x32x45` (6,081 bad) |
+| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` @50x32x720 | 3.36 | 0.034 | 7 (4) | – | `splitK_x1y2g8_t32x32x96` (1,536 bad); `splitK_x1y2g8_t32x32x128` (1,536 bad); `splitK_x1y1g16_t50x32x45` (1,536 bad) |
+| `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` @50x720x1440 | 9.40 | 0.094 | 7 (7) | – | – |
+| `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` @50x720x2048 | 11.13 | 1.782 | 7 (7) | – | – |
+| `expert.gemm_50x720x32_pXs` | 10 | `splitN_x4y2g8_t32x32x32` @50x720x32 | 2.98 | 0.030 | 7 (7) | – | – |
+| `expert.gemm_50x720x720` | 10 | `splitK_x4y2g8_t32x192x96` @50x720x720 | 6.46 | 0.065 | 7 (7) | – | – |
+| `expert.gemm_50x720x960_xfrom` | 160 | `splitK_x4y2g8_t32x192x64` @64x720x960 | 7.55 | 1.209 | 15 (14), 2 paddings | – | `splitK_x2y2g16_t32x128x64` (9,885 bad) |
+| `expert.gemm_50x960x720_zto` | 160 | `splitN_x8y2g2_t32x64x256` @64x960x720 | 8.13 | 1.301 | 17 (14), 2 paddings | – | `splitK_x8y1g8_t64x32x90` (24,299 bad); `splitK_x8y2g4_t32x32x192` (24,209 bad); `splitK_x8y1g8_t128x32x90` (24,299 bad) |
 | `expert.rmsnorm_50x720` | 330 | `default` | 1.59 | 0.526 | 1 (1) | – | – |
 | `expert.rope_50x320_pCwIsOsSw` | 80 | `default` | 1.18 | 0.095 | 1 (1) | – | – |
 | `expert.rope_50x960` | 160 | `default` | 1.75 | 0.280 | 2 (2), 2 paddings | – | – |
@@ -358,10 +360,10 @@ Each matrix kernel's time split as: ideal (true FLOP at the 131.1 TFLOP/s peak) 
 | stage | ideal | padding | idle clusters | rest | row operators | total | MFU, % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | vision | 4.91 | 1.34 | 0.00 | 8.28 | 6.45 | 20.98 | 23.5 |
-| connector | 0.03 | 0.01 | 0.00 | 0.02 | 0.02 | 0.10 | 36.1 |
-| prefix | 0.61 | 0.31 | 0.02 | 1.38 | 0.61 | 2.92 | 20.8 |
-| expert | 0.82 | 0.89 | 0.24 | 11.19 | 2.01 | 15.16 | 5.4 |
-| **all** | 6.37 | 2.55 | 0.26 | 20.88 | 9.09 | **39.16** | **16.3** |
+| connector | 0.03 | 0.01 | 0.00 | 0.03 | 0.02 | 0.10 | 35.6 |
+| prefix | 0.61 | 0.31 | 0.02 | 1.43 | 0.61 | 2.97 | 20.4 |
+| expert | 0.82 | 0.89 | 0.24 | 11.64 | 2.01 | 15.61 | 5.3 |
+| **all** | 6.37 | 2.55 | 0.26 | 21.37 | 9.09 | **39.65** | **16.1** |
 
 MFU as everywhere on this page: all FLOP of the stage (row operators included) at peak / time.
 
@@ -370,10 +372,10 @@ MFU as everywhere on this page: all FLOP of the stage (row operators included) a
 | stage | ideal | padding | idle clusters | rest | row operators | total | MFU, % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | vision | 4.91 | 1.34 | 0.00 | 9.75 | 6.54 | 22.54 | 21.8 |
-| connector | 0.03 | 0.01 | 0.00 | 0.02 | 0.02 | 0.10 | 36.1 |
-| prefix | 0.61 | 0.31 | 0.02 | 1.38 | 0.61 | 2.92 | 20.8 |
-| expert | 0.82 | 0.89 | 0.24 | 11.19 | 2.01 | 15.16 | 5.4 |
-| **all** | 6.37 | 2.55 | 0.26 | 22.35 | 9.18 | **40.71** | **15.7** |
+| connector | 0.03 | 0.01 | 0.00 | 0.03 | 0.02 | 0.10 | 35.6 |
+| prefix | 0.61 | 0.31 | 0.02 | 1.43 | 0.61 | 2.97 | 20.4 |
+| expert | 0.82 | 0.89 | 0.24 | 11.64 | 2.01 | 15.61 | 5.3 |
+| **all** | 6.37 | 2.55 | 0.26 | 22.85 | 9.18 | **41.21** | **15.5** |
 
 MFU as everywhere on this page: all FLOP of the stage (row operators included) at peak / time.
 
@@ -392,22 +394,22 @@ Operator properties (op model, logical shapes, each tensor once, 2 B per element
 | `expert.flatattention_15x50x291x64` | expert.self_qk | `attn_s4x2_b128x384` | collective | 40 | 24.62 | 100.9 | 0.564 | 0.000 | 1.8 | 0.30 | 0.62 | 0.10 | 7.8 (3.9 / 11.7) | 2 (1) | selected |
 | `prefix.flatattention_15x241x241x64` | prefix.qk | `attn_s2x4_b256x256` | collective | 40 | 26.00 | 184.3 | 1.234 | 0.000 | 6.7 | 0.89 | 0.62 | 0.12 | 7.4 (7.4 / 7.4) | 2 (1) | selected |
 | `vision.flatattention_36x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 419.70 | 522.0 | 18.874 | 0.000 | 17.9 | 1.00 | 1.00 | 0.18 | 4.4 (4.4 / 4.4) | 1 (1) | selected |
-| `expert.gemm_50x32x720` | expert.action_out_proj | `splitK_x1y2g32_t32x32x32` | splitK, non-square groups | 64 | 3.06 | 19.0 | 0.075 | 0.046 | 0.6 | 0.27 | 1.00 | 0.02 | 6.4 (8.6 / 4.2) | 2 (1) | selected |
-| `expert.gemm_50x320x720_zto_pZs` | expert.self_k_proj, expert.self_v_proj | `splitK_x4y1g16_t50x64x45` | splitK, non-square groups | 64 | 6.07 | 40.8 | 0.104 | 0.461 | 2.9 | 0.34 | 1.00 | 0.08 | 16.7 (7.8 / 25.6) | 2 (1) | selected |
-| `expert.gemm_50x720x32_pXs` | expert.action_in_proj | `splitK_x8y1g8_t50x96x4` | splitK, non-square groups | 64 | 3.75 | 19.0 | 0.075 | 0.046 | 0.5 | 0.07 | 1.00 | 0.07 | 4.3 (4.6 / 4.0) | 1 (1) | selected |
-| `expert.gemm_50x720x720` | expert.time_mlp_out | `splitK_x8y1g8_t50x96x90` | splitK, non-square groups | 64 | 6.10 | 43.9 | 0.144 | 1.037 | 6.5 | 0.51 | 1.00 | 0.13 | 20.7 (5.9 / 35.5) | 1 (1) | selected |
-| `expert.gemm_50x720x960_xfrom` | expert.o_proj | `splitK_x8y1g8_t128x96x64` | splitK, non-square groups | 64 | 9.19 | 44.6 | 0.168 | 1.382 | 5.7 | 0.26 | 1.00 | 0.22 | 21.6 (9.8 / 33.5) | 2 (2) | selected |
-| `expert.gemm_50x720x1440` | expert.time_mlp_in | `splitK_x8y1g8_t50x96x96` | splitK, non-square groups | 64 | 8.95 | 45.3 | 0.216 | 2.074 | 8.8 | 0.51 | 1.00 | 0.17 | 28.3 (5.1 / 51.5) | 1 (1) | selected |
-| `expert.gemm_50x720x2048` | expert.mlp_down | `splitK_x8y1g8_t50x96x128` | splitK, non-square groups | 64 | 10.71 | 45.7 | 0.277 | 2.949 | 10.5 | 0.55 | 1.00 | 0.19 | 31.3 (5.1 / 57.4) | 1 (1) | selected |
-| `expert.gemm_50x960x720_zto` | expert.q_proj, expert.self_q_proj | `splitK_x8y1g8_t128x64x90` | splitK, non-square groups | 64 | 9.49 | 44.6 | 0.168 | 1.382 | 5.6 | 0.34 | 1.00 | 0.16 | 22.9 (15.5 / 30.4) | 2 (1) | selected |
-| `expert.gemm_50x2048x720` | expert.mlp_gate, expert.mlp_up | `splitK_x8y1g8_t50x128x90` | splitK, non-square groups | 64 | 11.94 | 45.7 | 0.277 | 2.949 | 9.4 | 0.73 | 1.00 | 0.13 | 27.6 (6.9 / 48.2) | 2 (2) | selected |
-| `connector.gemm_192x960x12288` | connector.connector_proj | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 73.49 | 157.9 | 5.087 | 23.593 | 47.0 | 0.70 | 1.00 | 0.67 | 42.5 (18.1 / 66.9) | 1 (1) | selected |
-| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | expert.cross_k_proj, expert.cross_v_proj | `splitK_x4y2g8_t128x64x32` | splitK, non-square groups | 64 | 10.53 | 96.2 | 0.308 | 0.205 | 3.6 | 0.37 | 1.00 | 0.10 | 12.2 (0.0 / 24.4) | 2 (1) | selected |
-| `prefix.gemm_241x320x960_zto_pZs` | prefix.k_proj, prefix.v_proj | `splitK_x4y2g8_t128x64x120` | splitK, non-square groups | 64 | 10.35 | 120.2 | 0.617 | 0.614 | 10.9 | 0.55 | 1.00 | 0.20 | 22.9 (22.3 / 23.5) | 2 (1) | selected |
-| `prefix.gemm_241x960x960_zto` | prefix.q_proj | `splitK_x8y2g4_t128x64x120` | splitK, non-square groups | 64 | 13.84 | 160.4 | 0.925 | 1.843 | 24.5 | 0.83 | 1.00 | 0.30 | 25.9 (24.0 / 27.8) | 2 (1) | selected |
+| `expert.gemm_50x32x720` | expert.action_out_proj | `splitK_x1y2g32_t32x32x32` | splitK, non-square groups | 64 | 3.36 | 19.0 | 0.075 | 0.046 | 0.5 | 0.27 | 1.00 | 0.02 | 5.8 (7.8 / 3.9) | 2 (1) | selected |
+| `expert.gemm_50x320x720_zto_pZs` | expert.self_k_proj, expert.self_v_proj | `splitK_x4y1g16_t50x64x45` | splitK, non-square groups | 64 | 6.24 | 40.8 | 0.104 | 0.461 | 2.8 | 0.34 | 1.00 | 0.08 | 16.3 (7.6 / 24.9) | 2 (1) | selected |
+| `expert.gemm_50x720x32_pXs` | expert.action_in_proj | `splitK_x8y1g8_t50x96x4` | splitK, non-square groups | 64 | 4.18 | 19.0 | 0.075 | 0.046 | 0.4 | 0.07 | 1.00 | 0.06 | 3.8 (4.1 / 3.6) | 1 (1) | selected |
+| `expert.gemm_50x720x720` | expert.time_mlp_out | `splitK_x8y1g8_t50x96x90` | splitK, non-square groups | 64 | 6.51 | 43.9 | 0.144 | 1.037 | 6.1 | 0.51 | 1.00 | 0.12 | 19.4 (5.5 / 33.3) | 1 (1) | selected |
+| `expert.gemm_50x720x960_xfrom` | expert.o_proj | `splitK_x8y1g8_t128x96x64` | splitK, non-square groups | 64 | 9.51 | 44.6 | 0.168 | 1.382 | 5.5 | 0.26 | 1.00 | 0.22 | 20.9 (9.5 / 32.3) | 2 (2) | selected |
+| `expert.gemm_50x720x1440` | expert.time_mlp_in | `splitK_x8y1g8_t50x96x96` | splitK, non-square groups | 64 | 9.40 | 45.3 | 0.216 | 2.074 | 8.4 | 0.51 | 1.00 | 0.16 | 26.9 (4.8 / 49.1) | 1 (1) | selected |
+| `expert.gemm_50x720x2048` | expert.mlp_down | `splitK_x8y1g8_t50x96x128` | splitK, non-square groups | 64 | 11.13 | 45.7 | 0.277 | 2.949 | 10.1 | 0.55 | 1.00 | 0.18 | 30.1 (5.0 / 55.2) | 1 (1) | selected |
+| `expert.gemm_50x960x720_zto` | expert.q_proj, expert.self_q_proj | `splitK_x8y1g8_t128x64x90` | splitK, non-square groups | 64 | 9.81 | 44.6 | 0.168 | 1.382 | 5.4 | 0.34 | 1.00 | 0.16 | 22.2 (15.0 / 29.4) | 2 (1) | selected |
+| `expert.gemm_50x2048x720` | expert.mlp_gate, expert.mlp_up | `splitK_x8y1g8_t50x128x90` | splitK, non-square groups | 64 | 12.65 | 45.7 | 0.277 | 2.949 | 8.9 | 0.73 | 1.00 | 0.12 | 26.0 (6.5 / 45.5) | 2 (2) | selected |
+| `connector.gemm_192x960x12288` | connector.connector_proj | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 74.79 | 157.9 | 5.087 | 23.593 | 46.2 | 0.70 | 1.00 | 0.66 | 41.8 (17.8 / 65.7) | 1 (1) | selected |
+| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | expert.cross_k_proj, expert.cross_v_proj | `splitK_x4y2g8_t128x64x32` | splitK, non-square groups | 64 | 10.93 | 96.2 | 0.308 | 0.205 | 3.4 | 0.37 | 1.00 | 0.09 | 11.7 (0.0 / 23.5) | 2 (1) | selected |
+| `prefix.gemm_241x320x960_zto_pZs` | prefix.k_proj, prefix.v_proj | `splitK_x4y2g8_t128x64x120` | splitK, non-square groups | 64 | 11.07 | 120.2 | 0.617 | 0.614 | 10.2 | 0.55 | 1.00 | 0.19 | 21.4 (20.8 / 22.0) | 2 (1) | selected |
+| `prefix.gemm_241x960x960_zto` | prefix.q_proj | `splitK_x8y2g4_t128x64x120` | splitK, non-square groups | 64 | 14.51 | 160.4 | 0.925 | 1.843 | 23.4 | 0.83 | 1.00 | 0.28 | 24.7 (22.9 / 26.5) | 2 (1) | selected |
 | `prefix.gemm_241x960x960_xfrom` | prefix.o_proj | `splitK_x8y2g4_t128x128x64` | splitK, non-square groups | 64 | 12.72 | 160.4 | 0.925 | 1.843 | 26.6 | 0.83 | 1.00 | 0.32 | 24.1 (16.1 / 32.2) | 2 (2) | selected |
-| `prefix.gemm_241x960x2560` | prefix.mlp_down | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 20.73 | 179.2 | 1.697 | 4.915 | 43.6 | 0.88 | 1.00 | 0.49 | 33.3 (17.3 / 49.4) | 1 (1) | selected |
-| `prefix.gemm_241x2560x960` | prefix.mlp_gate, prefix.mlp_up | `splitN_x8y2g4_t128x80x128` | splitN, non-square groups | 64 | 25.30 | 179.2 | 1.697 | 4.915 | 35.7 | 0.55 | 1.00 | 0.65 | 38.7 (28.8 / 48.6) | 2 (1) | selected |
+| `prefix.gemm_241x960x2560` | prefix.mlp_down | `splitK_x8y2g4_t128x128x128` | splitK, non-square groups | 64 | 21.32 | 179.2 | 1.697 | 4.915 | 42.4 | 0.88 | 1.00 | 0.48 | 32.4 (16.8 / 48.0) | 1 (1) | selected |
+| `prefix.gemm_241x2560x960` | prefix.mlp_gate, prefix.mlp_up | `splitN_x8y2g4_t128x80x128` | splitN, non-square groups | 64 | 25.52 | 179.2 | 1.697 | 4.915 | 35.4 | 0.55 | 1.00 | 0.64 | 38.4 (28.6 / 48.1) | 2 (1) | selected |
 | `vision.gemm_1024x768x768` | vision.patch_embed | `Nosplit_x8y8g1_t128x96x128` | Nosplit | 64 | 20.48 | 279.3 | 3.146 | 1.180 | 45.0 | 0.75 | 1.00 | 0.60 | 20.7 (30.0 / 11.3) | 1 (1) | selected |
 | `vision.gemm_1024x768x768_zto` | vision.q_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 33.50 | 279.3 | 3.146 | 1.180 | 27.5 | 0.75 | 1.00 | 0.37 | 19.9 (30.6 / 9.2) | 2 (2) | selected |
 | `vision.gemm_1024x768x768_zto_pZs` | vision.k_proj, vision.v_proj | `Nosplit_x8y8g1_t128x64x128` | Nosplit | 64 | 31.23 | 279.3 | 3.146 | 1.180 | 29.5 | 0.75 | 1.00 | 0.39 | 21.3 (19.7 / 22.9) | 2 (2) | selected |
@@ -580,7 +582,7 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | --- | --- | --- | --- |
 | own runs | `W1 connector.eltwise_pixel_shuffle_3072x768` | pass | pick pipeline @192x12288: passing run of plan_sweep_h1.csv, 19,948 ns |
 | own runs | `W1 connector.eltwise_scale_192x960_pOs` | pass | pick pipeline @192x960: passing run of plan_sweep_h1.csv, 2,222 ns |
-| own runs | `W1 connector.gemm_192x960x12288` | pass | pick splitK_x8y2g4_t128x128x128 @192x960x12288: passing run of plan_sweep_h1.csv, 73,486 ns |
+| own runs | `W1 connector.gemm_192x960x12288` | pass | pick splitK_x8y2g4_t128x128x128 @192x960x12288: passing run of plan_sweep_h1.csv, 74,792 ns |
 | own runs | `W1 expert.addi_50x720_pBwIsOs` | pass | pick default @50x720: passing run of plan_sweep_h1.csv, 1,354 ns |
 | own runs | `W1 expert.eltwise_axpy_50x32_pIsOsZw` | pass | pick pipeline @50x32: passing run of plan_sweep_h1.csv, 1,048 ns |
 | own runs | `W1 expert.eltwise_bias_50x32` | pass | pick pipeline @50x32: passing run of plan_sweep_h1.csv, 1,161 ns |
@@ -589,15 +591,15 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | own runs | `W1 expert.flatattention_15x50x241x64` | pass | pick attn_s8x1_b192x256 @64x256: passing run of plan_sweep_h1.csv, 12,041 ns |
 | own runs | `W1 expert.flatattention_15x50x291x64` | pass | pick attn_s4x1_b192x384 @64x384: passing run of plan_sweep_h1.csv, 14,056 ns |
 | own runs | `W1 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | pick Nosplit_x8y8g1_t32x64x64 @256x320x320: passing run of plan_sweep_h1.csv, 9,117 ns |
-| own runs | `W1 expert.gemm_50x2048x720` | pass | pick splitK_x8y2g4_t32x256x96 @50x2048x720: passing run of plan_sweep_h1.csv, 11,768 ns |
-| own runs | `W1 expert.gemm_50x320x720_zto_pZs` | pass | pick splitK_x8y1g8_t50x64x96 @50x320x720: passing run of plan_sweep_h1.csv, 4,383 ns |
-| own runs | `W1 expert.gemm_50x32x720` | pass | pick splitK_x1y2g32_t32x32x32 @50x32x720: passing run of plan_sweep_h1.csv, 3,059 ns |
-| own runs | `W1 expert.gemm_50x720x1440` | pass | pick splitK_x8y1g8_t50x96x96 @50x720x1440: passing run of plan_sweep_h1.csv, 8,950 ns |
-| own runs | `W1 expert.gemm_50x720x2048` | pass | pick splitK_x8y1g8_t50x96x128 @50x720x2048: passing run of plan_sweep_h1.csv, 10,712 ns |
-| own runs | `W1 expert.gemm_50x720x32_pXs` | pass | pick splitN_x4y2g8_t32x32x32 @50x720x32: passing run of plan_sweep_h1.csv, 2,967 ns |
-| own runs | `W1 expert.gemm_50x720x720` | pass | pick splitK_x4y2g8_t32x192x96 @50x720x720: passing run of plan_sweep_h1.csv, 6,031 ns |
-| own runs | `W1 expert.gemm_50x720x960_xfrom` | pass | pick splitK_x4y2g8_t32x192x64 @64x720x960: passing run of plan_sweep_h1.csv, 7,330 ns |
-| own runs | `W1 expert.gemm_50x960x720_zto` | pass | pick splitK_x8y1g8_t64x64x90 @64x960x720: passing run of plan_sweep_h1.csv, 7,904 ns |
+| own runs | `W1 expert.gemm_50x2048x720` | pass | pick splitK_x8y2g4_t32x256x96 @50x2048x720: passing run of plan_sweep_h1.csv, 12,158 ns |
+| own runs | `W1 expert.gemm_50x320x720_zto_pZs` | pass | pick splitK_x8y1g8_t50x64x96 @50x320x720: passing run of plan_sweep_h1.csv, 4,832 ns |
+| own runs | `W1 expert.gemm_50x32x720` | pass | pick splitK_x1y2g32_t32x32x32 @50x32x720: passing run of plan_sweep_h1.csv, 3,363 ns |
+| own runs | `W1 expert.gemm_50x720x1440` | pass | pick splitK_x8y1g8_t50x96x96 @50x720x1440: passing run of plan_sweep_h1.csv, 9,397 ns |
+| own runs | `W1 expert.gemm_50x720x2048` | pass | pick splitK_x8y1g8_t50x96x128 @50x720x2048: passing run of plan_sweep_h1.csv, 11,135 ns |
+| own runs | `W1 expert.gemm_50x720x32_pXs` | pass | pick splitN_x4y2g8_t32x32x32 @50x720x32: passing run of plan_sweep_h1.csv, 2,981 ns |
+| own runs | `W1 expert.gemm_50x720x720` | pass | pick splitK_x4y2g8_t32x192x96 @50x720x720: passing run of plan_sweep_h1.csv, 6,462 ns |
+| own runs | `W1 expert.gemm_50x720x960_xfrom` | pass | pick splitK_x4y2g8_t32x192x64 @64x720x960: passing run of plan_sweep_h1.csv, 7,555 ns |
+| own runs | `W1 expert.gemm_50x960x720_zto` | pass | pick splitN_x8y2g2_t32x64x256 @64x960x720: passing run of plan_sweep_h1.csv, 8,129 ns |
 | own runs | `W1 expert.rmsnorm_50x720` | pass | pick default @50x720: passing run of plan_sweep_h1.csv, 1,594 ns |
 | own runs | `W1 expert.rope_50x320_pCwIsOsSw` | pass | pick default @50x320: passing run of plan_sweep_h1.csv, 1,183 ns |
 | own runs | `W1 expert.rope_50x960` | pass | pick default @64x960: passing run of plan_sweep_h1.csv, 1,753 ns |
@@ -605,11 +607,11 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | own runs | `W1 expert.silu_gate_50x2048` | pass | pick default @50x2048: passing run of plan_sweep_h1.csv, 2,396 ns |
 | own runs | `W1 prefix.addi_241x960_pBwIsOs` | pass | pick default @241x960: passing run of plan_sweep_h1.csv, 4,593 ns |
 | own runs | `W1 prefix.flatattention_15x241x241x64` | pass | pick attn_s2x4_b768x256 @256x256: passing run of plan_sweep_h1.csv, 17,132 ns |
-| own runs | `W1 prefix.gemm_241x2560x960` | pass | pick splitN_x8y2g4_t128x80x128 @241x2560x960: passing run of plan_sweep_h1.csv, 25,296 ns |
-| own runs | `W1 prefix.gemm_241x320x960_zto_pZs` | pass | pick splitK_x4y2g8_t128x64x120 @256x320x960: passing run of plan_sweep_h1.csv, 10,345 ns |
-| own runs | `W1 prefix.gemm_241x960x2560` | pass | pick splitK_x8y2g4_t128x128x128 @241x960x2560: passing run of plan_sweep_h1.csv, 20,728 ns |
-| own runs | `W1 prefix.gemm_241x960x960_xfrom` | pass | pick splitK_x8y2g4_t128x128x64 @256x960x960: passing run of plan_sweep_h1.csv, 12,717 ns |
-| own runs | `W1 prefix.gemm_241x960x960_zto` | pass | pick splitK_x8y2g4_t128x64x120 @256x960x960: passing run of plan_sweep_h1.csv, 13,843 ns |
+| own runs | `W1 prefix.gemm_241x2560x960` | pass | pick splitN_x8y2g4_t128x80x128 @241x2560x960: passing run of plan_sweep_h1.csv, 25,520 ns |
+| own runs | `W1 prefix.gemm_241x320x960_zto_pZs` | pass | pick splitK_x4y2g8_t128x64x120 @256x320x960: passing run of plan_sweep_h1.csv, 11,070 ns |
+| own runs | `W1 prefix.gemm_241x960x2560` | pass | pick splitK_x8y2g4_t128x128x128 @241x960x2560: passing run of plan_sweep_h1.csv, 21,319 ns |
+| own runs | `W1 prefix.gemm_241x960x960_xfrom` | pass | pick splitK_x8y2g4_t128x128x64 @256x960x960: passing run of plan_sweep_h1.csv, 12,720 ns |
+| own runs | `W1 prefix.gemm_241x960x960_zto` | pass | pick splitK_x8y2g4_t128x64x120 @256x960x960: passing run of plan_sweep_h1.csv, 14,506 ns |
 | own runs | `W1 prefix.rmsnorm_241x960` | pass | pick default @241x960: passing run of plan_sweep_h1.csv, 4,638 ns |
 | own runs | `W1 prefix.rope_241x320_pCwIsOsSw` | pass | pick default @256x320: passing run of plan_sweep_h1.csv, 3,385 ns |
 | own runs | `W1 prefix.rope_241x960` | pass | pick default @256x960: passing run of plan_sweep_h1.csv, 5,420 ns |
@@ -630,93 +632,93 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | own runs | `W1 vision.gemm_1024x768x768_zto` | pass | pick Nosplit_x8y8g1_t128x64x256 @1024x768x768: passing run of plan_sweep_h1.csv, 29,130 ns |
 | own runs | `W1 vision.gemm_1024x768x768_zto_pZs` | pass | pick Nosplit_x8y8g1_t128x64x256 @1024x768x768: passing run of plan_sweep_h1.csv, 27,332 ns |
 | own runs | `W1 vision.layernorm_1024x768` | pass | pick default @1024x768: passing run of plan_sweep_h1.csv, 11,274 ns |
-| reproducible | `vision.gemm_1024x768x768@1024x768x768 Nosplit_x8y8g1_t128x96x128` | pass | upstream rule run ok 20479 ns, sweep run ok 20479 ns |
-| reproducible | `vision.eltwise_bias_1024x768_pOs@1024x768 default` | pass | upstream rule run ok 8759 ns, sweep run ok 8759 ns |
-| reproducible | `vision.eltwise_add_1024x768_pIsOs@1024x768 default` | pass | upstream rule run ok 13492 ns, sweep run ok 13492 ns |
-| reproducible | `vision.layernorm_1024x768@1024x768 default` | pass | upstream rule run ok 11274 ns, sweep run ok 11274 ns |
-| reproducible | `vision.gemm_1024x768x768_zto@1024x768x768 Nosplit_x8y8g1_t128x64x128` | pass | upstream rule run ok 33503 ns, sweep run ok 33503 ns |
-| reproducible | `vision.gemm_1024x768x768_zto@1024x768x768 Nosplit_x8y8g1_t128x32x128` | pass | upstream rule run ok 45689 ns, sweep run ok 45689 ns |
-| reproducible | `vision.addi_1024x768@1024x768 default` | pass | upstream rule run ok 12916 ns, sweep run ok 12916 ns |
-| reproducible | `vision.gemm_1024x768x768_zto_pZs@1024x768x768 Nosplit_x8y8g1_t128x64x128` | pass | upstream rule run ok 31228 ns, sweep run ok 31228 ns |
-| reproducible | `vision.gemm_1024x768x768_zto_pZs@1024x768x768 Nosplit_x8y8g1_t128x32x128` | pass | upstream rule run ok 43610 ns, sweep run ok 43610 ns |
-| reproducible | `vision.addi_1024x768_pIsOs@1024x768 default` | pass | upstream rule run ok 13020 ns, sweep run ok 13020 ns |
-| reproducible | `vision.flatattention_12x1024x1024x64@1024x1024 attn_s8x8_b1024x1024` | pass | upstream rule run ok 140330 ns, sweep run ok 140330 ns |
-| reproducible | `vision.gemm_1024x768x768_xfrom@1024x768x768 Nosplit_x8y8g1_t128x96x64` | pass | upstream rule run ok 24983 ns, sweep run ok 24983 ns |
-| reproducible | `vision.gemm_1024x768x768_xfrom@1024x768x768 Nosplit_x8y8g1_t128x96x32` | pass | upstream rule run ok 38234 ns, sweep run ok 38234 ns |
-| reproducible | `vision.eltwise_bias_1024x768@1024x768 default` | pass | upstream rule run ok 9907 ns, sweep run ok 9907 ns |
-| reproducible | `vision.addi_1024x768_pBwIsOs@1024x768 default` | pass | upstream rule run ok 12304 ns, sweep run ok 12304 ns |
-| reproducible | `vision.gemm_1024x3072x768@1024x3072x768 Nosplit_x8y8g1_t128x96x128` | pass | upstream rule run ok 79636 ns, sweep run ok 79636 ns |
-| reproducible | `vision.eltwise_bias_1024x3072@1024x3072 default` | pass | upstream rule run ok 32965 ns, sweep run ok 32965 ns |
-| reproducible | `vision.gelu_1024x3072@1024x3072 default` | pass | upstream rule run ok 37514 ns, sweep run ok 37514 ns |
-| reproducible | `vision.gemm_1024x768x3072@1024x768x3072 Nosplit_x8y8g1_t128x96x128` | pass | upstream rule run ok 60903 ns, sweep run ok 60903 ns |
-| reproducible | `connector.eltwise_pixel_shuffle_3072x768@192x12288 default` | pass | upstream rule run ok 19948 ns, sweep run ok 19948 ns |
-| reproducible | `connector.gemm_192x960x12288@192x960x12288 splitK_x8y2g4_t128x128x128` | pass | upstream rule run ok 73486 ns, sweep run ok 73486 ns |
-| reproducible | `connector.eltwise_scale_192x960_pOs@192x960 default` | pass | upstream rule run ok 2285 ns, sweep run ok 2285 ns |
-| reproducible | `prefix.rmsnorm_241x960@241x960 default` | pass | upstream rule run ok 4638 ns, sweep run ok 4638 ns |
-| reproducible | `prefix.gemm_241x960x960_zto@256x960x960 splitK_x8y2g4_t128x64x120` | pass | upstream rule run ok 13843 ns, sweep run ok 13843 ns |
-| reproducible | `prefix.gemm_241x960x960_zto@256x960x960 splitK_x8y2g4_t128x32x120` | pass | upstream rule run wrong 23605 ns, sweep run wrong 23605 ns |
-| reproducible | `prefix.gemm_241x320x960_zto_pZs@256x320x960 splitK_x4y2g8_t128x64x120` | pass | upstream rule run ok 10345 ns, sweep run ok 10345 ns |
-| reproducible | `prefix.gemm_241x320x960_zto_pZs@256x320x960 splitK_x4y2g8_t128x32x120` | pass | upstream rule run wrong 13167 ns, sweep run wrong 13167 ns |
-| reproducible | `prefix.rope_241x960@256x960 default` | pass | upstream rule run ok 5420 ns, sweep run ok 5420 ns |
-| reproducible | `prefix.rope_241x320_pCwIsOsSw@256x320 default` | pass | upstream rule run ok 3385 ns, sweep run ok 3385 ns |
-| reproducible | `prefix.flatattention_15x241x241x64@256x256 attn_s2x4_b256x256` | pass | upstream rule run ok 26003 ns, sweep run ok 26003 ns |
-| reproducible | `prefix.gemm_241x960x960_xfrom@256x960x960 splitK_x8y2g4_t128x128x64` | pass | upstream rule run ok 12717 ns, sweep run ok 12717 ns |
-| reproducible | `prefix.gemm_241x960x960_xfrom@256x960x960 splitK_x8y2g4_t128x128x32` | pass | upstream rule run ok 17292 ns, sweep run ok 17292 ns |
-| reproducible | `prefix.addi_241x960_pBwIsOs@241x960 default` | pass | upstream rule run ok 4593 ns, sweep run ok 4593 ns |
-| reproducible | `prefix.gemm_241x2560x960@241x2560x960 splitK_x8y2g4_t128x80x120` | pass | upstream rule run wrong 33657 ns, sweep run wrong 33657 ns |
-| reproducible | `prefix.gemm_241x2560x960@241x2560x960 splitN_x8y2g4_t128x80x128` | pass | upstream rule run ok 25296 ns, sweep run ok 25296 ns |
-| reproducible | `prefix.silu_gate_241x2560@241x2560 default` | pass | upstream rule run ok 10472 ns, sweep run ok 10472 ns |
-| reproducible | `prefix.gemm_241x960x2560@241x960x2560 splitK_x8y2g4_t128x128x128` | pass | upstream rule run ok 20728 ns, sweep run ok 20728 ns |
-| reproducible | `expert.gemm_241x320x320_xfrom_zto_pXsZs@256x320x320 splitK_x4y2g8_t128x64x32` | pass | upstream rule run ok 10526 ns, sweep run ok 10526 ns |
-| reproducible | `expert.gemm_241x320x320_xfrom_zto_pXsZs@256x320x320 splitK_x4y2g8_t128x32x32` | pass | upstream rule run wrong 13657 ns, sweep run wrong 13657 ns |
-| reproducible | `expert.gemm_50x720x32_pXs@50x720x32 splitK_x8y1g8_t50x96x4` | pass | upstream rule run ok 3754 ns, sweep run ok 3754 ns |
-| reproducible | `expert.eltwise_bias_50x720@50x720 default` | pass | upstream rule run ok 1436 ns, sweep run ok 1436 ns |
-| reproducible | `expert.gemm_50x720x1440@50x720x1440 splitK_x8y1g8_t50x96x96` | pass | upstream rule run ok 8950 ns, sweep run ok 8950 ns |
-| reproducible | `expert.silu_50x720@50x720 default` | pass | upstream rule run ok 1168 ns, sweep run ok 1168 ns |
-| reproducible | `expert.gemm_50x720x720@50x720x720 splitK_x8y1g8_t50x96x90` | pass | upstream rule run ok 6103 ns, sweep run ok 6103 ns |
-| reproducible | `expert.eltwise_bias_50x720_pOs@50x720 default` | pass | upstream rule run ok 1366 ns, sweep run ok 1366 ns |
-| reproducible | `expert.rmsnorm_50x720@50x720 default` | pass | upstream rule run ok 1594 ns, sweep run ok 1594 ns |
-| reproducible | `expert.gemm_50x320x720_zto_pZs@50x320x720 splitK_x4y1g16_t50x64x45` | pass | upstream rule run ok 6068 ns, sweep run ok 6068 ns |
-| reproducible | `expert.gemm_50x320x720_zto_pZs@50x320x720 splitK_x4y1g16_t50x32x45` | pass | upstream rule run wrong 7594 ns, sweep run wrong 7594 ns |
-| reproducible | `expert.rope_50x320_pCwIsOsSw@50x320 default` | pass | upstream rule run ok 1183 ns, sweep run ok 1183 ns |
-| reproducible | `expert.addi_50x720_pBwIsOs@50x720 default` | pass | upstream rule run ok 1354 ns, sweep run ok 1354 ns |
-| reproducible | `expert.gemm_50x2048x720@50x2048x720 splitK_x8y1g8_t50x128x90` | pass | upstream rule run ok 11937 ns, sweep run ok 11937 ns |
-| reproducible | `expert.gemm_50x2048x720@50x2048x720 splitN_x8y1g2_t50x128x128` | pass | upstream rule run ok 12909 ns, sweep run ok 12909 ns |
-| reproducible | `expert.silu_gate_50x2048@50x2048 default` | pass | upstream rule run ok 2396 ns, sweep run ok 2396 ns |
-| reproducible | `expert.gemm_50x720x2048@50x720x2048 splitK_x8y1g8_t50x96x128` | pass | upstream rule run ok 10712 ns, sweep run ok 10712 ns |
-| reproducible | `expert.gemm_50x32x720@50x32x720 splitK_x1y2g32_t32x32x32` | pass | upstream rule run ok 3059 ns, sweep run ok 3059 ns |
-| reproducible | `expert.gemm_50x32x720@50x32x720 splitK_x1y1g16_t50x32x45` | pass | upstream rule run wrong 3408 ns, sweep run wrong 3408 ns |
-| reproducible | `expert.eltwise_bias_50x32@50x32 default` | pass | upstream rule run ok 1213 ns, sweep run ok 1213 ns |
-| reproducible | `expert.eltwise_axpy_50x32_pIsOsZw@50x32 default` | pass | upstream rule run ok 1109 ns, sweep run ok 1109 ns |
-| reproducible | `expert.gemm_50x960x720_zto@128x960x720 splitK_x8y1g8_t128x64x90` | pass | upstream rule run ok 9491 ns, sweep run ok 9491 ns |
-| reproducible | `expert.gemm_50x960x720_zto@128x960x720 splitK_x8y1g8_t128x32x90` | pass | upstream rule run wrong 14741 ns, sweep run wrong 14741 ns |
-| reproducible | `expert.rope_50x960@128x960 default` | pass | upstream rule run ok 3103 ns, sweep run ok 3103 ns |
-| reproducible | `expert.flatattention_15x50x291x64@128x384 attn_s4x2_b128x384` | pass | upstream rule run ok 24623 ns, sweep run ok 24623 ns |
-| reproducible | `expert.flatattention_15x50x241x64@128x256 attn_s2x2_b384x256` | pass | upstream rule run ok 16242 ns, sweep run ok 16242 ns |
-| reproducible | `expert.gemm_50x720x960_xfrom@128x720x960 splitK_x8y1g8_t128x96x64` | pass | upstream rule run ok 9188 ns, sweep run ok 9188 ns |
-| reproducible | `expert.gemm_50x720x960_xfrom@128x720x960 splitK_x8y1g8_t128x96x32` | pass | upstream rule run ok 10139 ns, sweep run ok 10139 ns |
-| reproducible | `vision.gemm_3072x768x768@3072x768x768 Nosplit_x8y8g1_t96x96x128` | pass | upstream rule run ok 69599 ns, sweep run ok 69599 ns |
-| reproducible | `vision.eltwise_bias_3072x768_pOs@3072x768 default` | pass | upstream rule run ok 24917 ns, sweep run ok 24917 ns |
-| reproducible | `vision.eltwise_add_3072x768_pIsOs@3072x768 default` | pass | upstream rule run ok 44783 ns, sweep run ok 44783 ns |
-| reproducible | `vision.layernorm_3072x768@3072x768 default` | pass | upstream rule run ok 27761 ns, sweep run ok 27761 ns |
-| reproducible | `vision.gemm_3072x768x768_zto@3072x768x768 Nosplit_x8y8g1_t96x64x128` | pass | upstream rule run ok 117730 ns, sweep run ok 117730 ns |
-| reproducible | `vision.gemm_3072x768x768_zto@3072x768x768 Nosplit_x8y8g1_t96x32x128` | pass | upstream rule run ok 165068 ns, sweep run ok 165068 ns |
-| reproducible | `vision.addi_3072x768@3072x768 default` | pass | upstream rule run ok 41178 ns, sweep run ok 41178 ns |
-| reproducible | `vision.gemm_3072x768x768_zto_pZs@3072x768x768 Nosplit_x8y8g1_t96x64x128` | pass | upstream rule run ok 104342 ns, sweep run ok 104342 ns |
-| reproducible | `vision.gemm_3072x768x768_zto_pZs@3072x768x768 Nosplit_x8y8g1_t96x32x128` | pass | upstream rule run ok 152339 ns, sweep run ok 152339 ns |
-| reproducible | `vision.addi_3072x768_pIsOs@3072x768 default` | pass | upstream rule run ok 45428 ns, sweep run ok 45428 ns |
-| reproducible | `vision.flatattention_36x1024x1024x64@1024x1024 attn_s8x8_b1024x1024` | pass | upstream rule run ok 419696 ns, sweep run ok 419696 ns |
-| reproducible | `vision.gemm_3072x768x768_xfrom@3072x768x768 Nosplit_x8y8g1_t96x96x64` | pass | upstream rule run ok 88507 ns, sweep run ok 88507 ns |
-| reproducible | `vision.gemm_3072x768x768_xfrom@3072x768x768 Nosplit_x8y8g1_t96x96x32` | pass | upstream rule run ok 138569 ns, sweep run ok 138569 ns |
-| reproducible | `vision.eltwise_bias_3072x768@3072x768 default` | pass | upstream rule run ok 30315 ns, sweep run ok 30315 ns |
-| reproducible | `vision.addi_3072x768_pBwIsOs@3072x768 default` | pass | upstream rule run ok 42606 ns, sweep run ok 42606 ns |
-| reproducible | `vision.gemm_3072x3072x768@3072x3072x768 Nosplit_x8y8g1_t96x96x128` | pass | upstream rule run ok 280766 ns, sweep run ok 280766 ns |
-| reproducible | `vision.eltwise_bias_3072x3072@3072x3072 default` | pass | upstream rule run ok 96742 ns, sweep run ok 96742 ns |
-| reproducible | `vision.gelu_3072x3072@3072x3072 default` | pass | upstream rule run ok 106569 ns, sweep run ok 106569 ns |
-| reproducible | `vision.gemm_3072x768x3072@3072x768x3072 Nosplit_x8y8g1_t96x96x128` | pass | upstream rule run ok 211921 ns, sweep run ok 211921 ns |
+| reproducible | `vision.gemm_1024x768x768@1024x768x768 Nosplit_x8y8g1_t128x96x128` | pass | upstream rule run ok 20479 ns, sweep run ok 20479 ns (stage-1 kernels) |
+| reproducible | `vision.eltwise_bias_1024x768_pOs@1024x768 default` | pass | upstream rule run ok 8759 ns, sweep run ok 8759 ns (stage-1 kernels) |
+| reproducible | `vision.eltwise_add_1024x768_pIsOs@1024x768 default` | pass | upstream rule run ok 13492 ns, sweep run ok 13492 ns (stage-1 kernels) |
+| reproducible | `vision.layernorm_1024x768@1024x768 default` | pass | upstream rule run ok 11274 ns, sweep run ok 11274 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_1024x768x768_zto@1024x768x768 Nosplit_x8y8g1_t128x64x128` | pass | upstream rule run ok 33503 ns, sweep run ok 33503 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_1024x768x768_zto@1024x768x768 Nosplit_x8y8g1_t128x32x128` | pass | upstream rule run ok 45689 ns, sweep run ok 45689 ns (stage-1 kernels) |
+| reproducible | `vision.addi_1024x768@1024x768 default` | pass | upstream rule run ok 12916 ns, sweep run ok 12916 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_1024x768x768_zto_pZs@1024x768x768 Nosplit_x8y8g1_t128x64x128` | pass | upstream rule run ok 31228 ns, sweep run ok 31228 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_1024x768x768_zto_pZs@1024x768x768 Nosplit_x8y8g1_t128x32x128` | pass | upstream rule run ok 43610 ns, sweep run ok 43610 ns (stage-1 kernels) |
+| reproducible | `vision.addi_1024x768_pIsOs@1024x768 default` | pass | upstream rule run ok 13020 ns, sweep run ok 13020 ns (stage-1 kernels) |
+| reproducible | `vision.flatattention_12x1024x1024x64@1024x1024 attn_s8x8_b1024x1024` | pass | upstream rule run ok 140330 ns, sweep run ok 140330 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_1024x768x768_xfrom@1024x768x768 Nosplit_x8y8g1_t128x96x64` | pass | upstream rule run ok 24983 ns, sweep run ok 24983 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_1024x768x768_xfrom@1024x768x768 Nosplit_x8y8g1_t128x96x32` | pass | upstream rule run ok 38234 ns, sweep run ok 38234 ns (stage-1 kernels) |
+| reproducible | `vision.eltwise_bias_1024x768@1024x768 default` | pass | upstream rule run ok 9907 ns, sweep run ok 9907 ns (stage-1 kernels) |
+| reproducible | `vision.addi_1024x768_pBwIsOs@1024x768 default` | pass | upstream rule run ok 12304 ns, sweep run ok 12304 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_1024x3072x768@1024x3072x768 Nosplit_x8y8g1_t128x96x128` | pass | upstream rule run ok 79636 ns, sweep run ok 79636 ns (stage-1 kernels) |
+| reproducible | `vision.eltwise_bias_1024x3072@1024x3072 default` | pass | upstream rule run ok 32965 ns, sweep run ok 32965 ns (stage-1 kernels) |
+| reproducible | `vision.gelu_1024x3072@1024x3072 default` | pass | upstream rule run ok 37514 ns, sweep run ok 37514 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_1024x768x3072@1024x768x3072 Nosplit_x8y8g1_t128x96x128` | pass | upstream rule run ok 60903 ns, sweep run ok 60903 ns (stage-1 kernels) |
+| reproducible | `connector.eltwise_pixel_shuffle_3072x768@192x12288 default` | pass | upstream rule run ok 19948 ns, sweep run ok 19948 ns (stage-1 kernels) |
+| reproducible | `connector.gemm_192x960x12288@192x960x12288 splitK_x8y2g4_t128x128x128` | pass | upstream rule run ok 73486 ns, sweep run ok 73486 ns (stage-1 kernels) |
+| reproducible | `connector.eltwise_scale_192x960_pOs@192x960 default` | pass | upstream rule run ok 2285 ns, sweep run ok 2285 ns (stage-1 kernels) |
+| reproducible | `prefix.rmsnorm_241x960@241x960 default` | pass | upstream rule run ok 4638 ns, sweep run ok 4638 ns (stage-1 kernels) |
+| reproducible | `prefix.gemm_241x960x960_zto@256x960x960 splitK_x8y2g4_t128x64x120` | pass | upstream rule run ok 13843 ns, sweep run ok 13843 ns (stage-1 kernels) |
+| reproducible | `prefix.gemm_241x960x960_zto@256x960x960 splitK_x8y2g4_t128x32x120` | pass | upstream rule run wrong 23605 ns, sweep run wrong 23605 ns (stage-1 kernels) |
+| reproducible | `prefix.gemm_241x320x960_zto_pZs@256x320x960 splitK_x4y2g8_t128x64x120` | pass | upstream rule run ok 10345 ns, sweep run ok 10345 ns (stage-1 kernels) |
+| reproducible | `prefix.gemm_241x320x960_zto_pZs@256x320x960 splitK_x4y2g8_t128x32x120` | pass | upstream rule run wrong 13167 ns, sweep run wrong 13167 ns (stage-1 kernels) |
+| reproducible | `prefix.rope_241x960@256x960 default` | pass | upstream rule run ok 5420 ns, sweep run ok 5420 ns (stage-1 kernels) |
+| reproducible | `prefix.rope_241x320_pCwIsOsSw@256x320 default` | pass | upstream rule run ok 3385 ns, sweep run ok 3385 ns (stage-1 kernels) |
+| reproducible | `prefix.flatattention_15x241x241x64@256x256 attn_s2x4_b256x256` | pass | upstream rule run ok 26003 ns, sweep run ok 26003 ns (stage-1 kernels) |
+| reproducible | `prefix.gemm_241x960x960_xfrom@256x960x960 splitK_x8y2g4_t128x128x64` | pass | upstream rule run ok 12717 ns, sweep run ok 12717 ns (stage-1 kernels) |
+| reproducible | `prefix.gemm_241x960x960_xfrom@256x960x960 splitK_x8y2g4_t128x128x32` | pass | upstream rule run ok 17292 ns, sweep run ok 17292 ns (stage-1 kernels) |
+| reproducible | `prefix.addi_241x960_pBwIsOs@241x960 default` | pass | upstream rule run ok 4593 ns, sweep run ok 4593 ns (stage-1 kernels) |
+| reproducible | `prefix.gemm_241x2560x960@241x2560x960 splitK_x8y2g4_t128x80x120` | pass | upstream rule run wrong 33657 ns, sweep run wrong 33657 ns (stage-1 kernels) |
+| reproducible | `prefix.gemm_241x2560x960@241x2560x960 splitN_x8y2g4_t128x80x128` | pass | upstream rule run ok 25296 ns, sweep run ok 25296 ns (stage-1 kernels) |
+| reproducible | `prefix.silu_gate_241x2560@241x2560 default` | pass | upstream rule run ok 10472 ns, sweep run ok 10472 ns (stage-1 kernels) |
+| reproducible | `prefix.gemm_241x960x2560@241x960x2560 splitK_x8y2g4_t128x128x128` | pass | upstream rule run ok 20728 ns, sweep run ok 20728 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_241x320x320_xfrom_zto_pXsZs@256x320x320 splitK_x4y2g8_t128x64x32` | pass | upstream rule run ok 10526 ns, sweep run ok 10526 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_241x320x320_xfrom_zto_pXsZs@256x320x320 splitK_x4y2g8_t128x32x32` | pass | upstream rule run wrong 13657 ns, sweep run wrong 13657 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x720x32_pXs@50x720x32 splitK_x8y1g8_t50x96x4` | pass | upstream rule run ok 3754 ns, sweep run ok 3754 ns (stage-1 kernels) |
+| reproducible | `expert.eltwise_bias_50x720@50x720 default` | pass | upstream rule run ok 1436 ns, sweep run ok 1436 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x720x1440@50x720x1440 splitK_x8y1g8_t50x96x96` | pass | upstream rule run ok 8950 ns, sweep run ok 8950 ns (stage-1 kernels) |
+| reproducible | `expert.silu_50x720@50x720 default` | pass | upstream rule run ok 1168 ns, sweep run ok 1168 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x720x720@50x720x720 splitK_x8y1g8_t50x96x90` | pass | upstream rule run ok 6103 ns, sweep run ok 6103 ns (stage-1 kernels) |
+| reproducible | `expert.eltwise_bias_50x720_pOs@50x720 default` | pass | upstream rule run ok 1366 ns, sweep run ok 1366 ns (stage-1 kernels) |
+| reproducible | `expert.rmsnorm_50x720@50x720 default` | pass | upstream rule run ok 1594 ns, sweep run ok 1594 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x320x720_zto_pZs@50x320x720 splitK_x4y1g16_t50x64x45` | pass | upstream rule run ok 6068 ns, sweep run ok 6068 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x320x720_zto_pZs@50x320x720 splitK_x4y1g16_t50x32x45` | pass | upstream rule run wrong 7594 ns, sweep run wrong 7594 ns (stage-1 kernels) |
+| reproducible | `expert.rope_50x320_pCwIsOsSw@50x320 default` | pass | upstream rule run ok 1183 ns, sweep run ok 1183 ns (stage-1 kernels) |
+| reproducible | `expert.addi_50x720_pBwIsOs@50x720 default` | pass | upstream rule run ok 1354 ns, sweep run ok 1354 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x2048x720@50x2048x720 splitK_x8y1g8_t50x128x90` | pass | upstream rule run ok 11937 ns, sweep run ok 11937 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x2048x720@50x2048x720 splitN_x8y1g2_t50x128x128` | pass | upstream rule run ok 12909 ns, sweep run ok 12909 ns (stage-1 kernels) |
+| reproducible | `expert.silu_gate_50x2048@50x2048 default` | pass | upstream rule run ok 2396 ns, sweep run ok 2396 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x720x2048@50x720x2048 splitK_x8y1g8_t50x96x128` | pass | upstream rule run ok 10712 ns, sweep run ok 10712 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x32x720@50x32x720 splitK_x1y2g32_t32x32x32` | pass | upstream rule run ok 3059 ns, sweep run ok 3059 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x32x720@50x32x720 splitK_x1y1g16_t50x32x45` | pass | upstream rule run wrong 3408 ns, sweep run wrong 3408 ns (stage-1 kernels) |
+| reproducible | `expert.eltwise_bias_50x32@50x32 default` | pass | upstream rule run ok 1213 ns, sweep run ok 1213 ns (stage-1 kernels) |
+| reproducible | `expert.eltwise_axpy_50x32_pIsOsZw@50x32 default` | pass | upstream rule run ok 1109 ns, sweep run ok 1109 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x960x720_zto@128x960x720 splitK_x8y1g8_t128x64x90` | pass | upstream rule run ok 9491 ns, sweep run ok 9491 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x960x720_zto@128x960x720 splitK_x8y1g8_t128x32x90` | pass | upstream rule run wrong 14741 ns, sweep run wrong 14741 ns (stage-1 kernels) |
+| reproducible | `expert.rope_50x960@128x960 default` | pass | upstream rule run ok 3103 ns, sweep run ok 3103 ns (stage-1 kernels) |
+| reproducible | `expert.flatattention_15x50x291x64@128x384 attn_s4x2_b128x384` | pass | upstream rule run ok 24623 ns, sweep run ok 24623 ns (stage-1 kernels) |
+| reproducible | `expert.flatattention_15x50x241x64@128x256 attn_s2x2_b384x256` | pass | upstream rule run ok 16242 ns, sweep run ok 16242 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x720x960_xfrom@128x720x960 splitK_x8y1g8_t128x96x64` | pass | upstream rule run ok 9188 ns, sweep run ok 9188 ns (stage-1 kernels) |
+| reproducible | `expert.gemm_50x720x960_xfrom@128x720x960 splitK_x8y1g8_t128x96x32` | pass | upstream rule run ok 10139 ns, sweep run ok 10139 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_3072x768x768@3072x768x768 Nosplit_x8y8g1_t96x96x128` | pass | upstream rule run ok 69599 ns, sweep run ok 69599 ns (stage-1 kernels) |
+| reproducible | `vision.eltwise_bias_3072x768_pOs@3072x768 default` | pass | upstream rule run ok 24917 ns, sweep run ok 24917 ns (stage-1 kernels) |
+| reproducible | `vision.eltwise_add_3072x768_pIsOs@3072x768 default` | pass | upstream rule run ok 44783 ns, sweep run ok 44783 ns (stage-1 kernels) |
+| reproducible | `vision.layernorm_3072x768@3072x768 default` | pass | upstream rule run ok 27761 ns, sweep run ok 27761 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_3072x768x768_zto@3072x768x768 Nosplit_x8y8g1_t96x64x128` | pass | upstream rule run ok 117730 ns, sweep run ok 117730 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_3072x768x768_zto@3072x768x768 Nosplit_x8y8g1_t96x32x128` | pass | upstream rule run ok 165068 ns, sweep run ok 165068 ns (stage-1 kernels) |
+| reproducible | `vision.addi_3072x768@3072x768 default` | pass | upstream rule run ok 41178 ns, sweep run ok 41178 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_3072x768x768_zto_pZs@3072x768x768 Nosplit_x8y8g1_t96x64x128` | pass | upstream rule run ok 104342 ns, sweep run ok 104342 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_3072x768x768_zto_pZs@3072x768x768 Nosplit_x8y8g1_t96x32x128` | pass | upstream rule run ok 152339 ns, sweep run ok 152339 ns (stage-1 kernels) |
+| reproducible | `vision.addi_3072x768_pIsOs@3072x768 default` | pass | upstream rule run ok 45428 ns, sweep run ok 45428 ns (stage-1 kernels) |
+| reproducible | `vision.flatattention_36x1024x1024x64@1024x1024 attn_s8x8_b1024x1024` | pass | upstream rule run ok 419696 ns, sweep run ok 419696 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_3072x768x768_xfrom@3072x768x768 Nosplit_x8y8g1_t96x96x64` | pass | upstream rule run ok 88507 ns, sweep run ok 88507 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_3072x768x768_xfrom@3072x768x768 Nosplit_x8y8g1_t96x96x32` | pass | upstream rule run ok 138569 ns, sweep run ok 138569 ns (stage-1 kernels) |
+| reproducible | `vision.eltwise_bias_3072x768@3072x768 default` | pass | upstream rule run ok 30315 ns, sweep run ok 30315 ns (stage-1 kernels) |
+| reproducible | `vision.addi_3072x768_pBwIsOs@3072x768 default` | pass | upstream rule run ok 42606 ns, sweep run ok 42606 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_3072x3072x768@3072x3072x768 Nosplit_x8y8g1_t96x96x128` | pass | upstream rule run ok 280766 ns, sweep run ok 280766 ns (stage-1 kernels) |
+| reproducible | `vision.eltwise_bias_3072x3072@3072x3072 default` | pass | upstream rule run ok 96742 ns, sweep run ok 96742 ns (stage-1 kernels) |
+| reproducible | `vision.gelu_3072x3072@3072x3072 default` | pass | upstream rule run ok 106569 ns, sweep run ok 106569 ns (stage-1 kernels) |
+| reproducible | `vision.gemm_3072x768x3072@3072x768x3072 Nosplit_x8y8g1_t96x96x128` | pass | upstream rule run ok 211921 ns, sweep run ok 211921 ns (stage-1 kernels) |
 | own runs | `W1-b connector.eltwise_pixel_shuffle_3072x768` | pass | pick pipeline @192x12288: passing run of plan_sweep_h1.csv, 19,948 ns |
 | own runs | `W1-b connector.eltwise_scale_192x960_pOs` | pass | pick pipeline @192x960: passing run of plan_sweep_h1.csv, 2,222 ns |
-| own runs | `W1-b connector.gemm_192x960x12288` | pass | pick splitK_x8y2g4_t128x128x128 @192x960x12288: passing run of plan_sweep_h1.csv, 73,486 ns |
+| own runs | `W1-b connector.gemm_192x960x12288` | pass | pick splitK_x8y2g4_t128x128x128 @192x960x12288: passing run of plan_sweep_h1.csv, 74,792 ns |
 | own runs | `W1-b expert.addi_50x720_pBwIsOs` | pass | pick default @50x720: passing run of plan_sweep_h1.csv, 1,354 ns |
 | own runs | `W1-b expert.eltwise_axpy_50x32_pIsOsZw` | pass | pick pipeline @50x32: passing run of plan_sweep_h1.csv, 1,048 ns |
 | own runs | `W1-b expert.eltwise_bias_50x32` | pass | pick pipeline @50x32: passing run of plan_sweep_h1.csv, 1,161 ns |
@@ -725,15 +727,15 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | own runs | `W1-b expert.flatattention_15x50x241x64` | pass | pick attn_s8x1_b192x256 @64x256: passing run of plan_sweep_h1.csv, 12,041 ns |
 | own runs | `W1-b expert.flatattention_15x50x291x64` | pass | pick attn_s4x1_b192x384 @64x384: passing run of plan_sweep_h1.csv, 14,056 ns |
 | own runs | `W1-b expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | pick Nosplit_x8y8g1_t32x64x64 @256x320x320: passing run of plan_sweep_h1.csv, 9,117 ns |
-| own runs | `W1-b expert.gemm_50x2048x720` | pass | pick splitK_x8y2g4_t32x256x96 @50x2048x720: passing run of plan_sweep_h1.csv, 11,768 ns |
-| own runs | `W1-b expert.gemm_50x320x720_zto_pZs` | pass | pick splitK_x8y1g8_t50x64x96 @50x320x720: passing run of plan_sweep_h1.csv, 4,383 ns |
-| own runs | `W1-b expert.gemm_50x32x720` | pass | pick splitK_x1y2g32_t32x32x32 @50x32x720: passing run of plan_sweep_h1.csv, 3,059 ns |
-| own runs | `W1-b expert.gemm_50x720x1440` | pass | pick splitK_x8y1g8_t50x96x96 @50x720x1440: passing run of plan_sweep_h1.csv, 8,950 ns |
-| own runs | `W1-b expert.gemm_50x720x2048` | pass | pick splitK_x8y1g8_t50x96x128 @50x720x2048: passing run of plan_sweep_h1.csv, 10,712 ns |
-| own runs | `W1-b expert.gemm_50x720x32_pXs` | pass | pick splitN_x4y2g8_t32x32x32 @50x720x32: passing run of plan_sweep_h1.csv, 2,967 ns |
-| own runs | `W1-b expert.gemm_50x720x720` | pass | pick splitK_x4y2g8_t32x192x96 @50x720x720: passing run of plan_sweep_h1.csv, 6,031 ns |
-| own runs | `W1-b expert.gemm_50x720x960_xfrom` | pass | pick splitK_x4y2g8_t32x192x64 @64x720x960: passing run of plan_sweep_h1.csv, 7,330 ns |
-| own runs | `W1-b expert.gemm_50x960x720_zto` | pass | pick splitK_x8y1g8_t64x64x90 @64x960x720: passing run of plan_sweep_h1.csv, 7,904 ns |
+| own runs | `W1-b expert.gemm_50x2048x720` | pass | pick splitK_x8y2g4_t32x256x96 @50x2048x720: passing run of plan_sweep_h1.csv, 12,158 ns |
+| own runs | `W1-b expert.gemm_50x320x720_zto_pZs` | pass | pick splitK_x8y1g8_t50x64x96 @50x320x720: passing run of plan_sweep_h1.csv, 4,832 ns |
+| own runs | `W1-b expert.gemm_50x32x720` | pass | pick splitK_x1y2g32_t32x32x32 @50x32x720: passing run of plan_sweep_h1.csv, 3,363 ns |
+| own runs | `W1-b expert.gemm_50x720x1440` | pass | pick splitK_x8y1g8_t50x96x96 @50x720x1440: passing run of plan_sweep_h1.csv, 9,397 ns |
+| own runs | `W1-b expert.gemm_50x720x2048` | pass | pick splitK_x8y1g8_t50x96x128 @50x720x2048: passing run of plan_sweep_h1.csv, 11,135 ns |
+| own runs | `W1-b expert.gemm_50x720x32_pXs` | pass | pick splitN_x4y2g8_t32x32x32 @50x720x32: passing run of plan_sweep_h1.csv, 2,981 ns |
+| own runs | `W1-b expert.gemm_50x720x720` | pass | pick splitK_x4y2g8_t32x192x96 @50x720x720: passing run of plan_sweep_h1.csv, 6,462 ns |
+| own runs | `W1-b expert.gemm_50x720x960_xfrom` | pass | pick splitK_x4y2g8_t32x192x64 @64x720x960: passing run of plan_sweep_h1.csv, 7,555 ns |
+| own runs | `W1-b expert.gemm_50x960x720_zto` | pass | pick splitN_x8y2g2_t32x64x256 @64x960x720: passing run of plan_sweep_h1.csv, 8,129 ns |
 | own runs | `W1-b expert.rmsnorm_50x720` | pass | pick default @50x720: passing run of plan_sweep_h1.csv, 1,594 ns |
 | own runs | `W1-b expert.rope_50x320_pCwIsOsSw` | pass | pick default @50x320: passing run of plan_sweep_h1.csv, 1,183 ns |
 | own runs | `W1-b expert.rope_50x960` | pass | pick default @64x960: passing run of plan_sweep_h1.csv, 1,753 ns |
@@ -741,11 +743,11 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | own runs | `W1-b expert.silu_gate_50x2048` | pass | pick default @50x2048: passing run of plan_sweep_h1.csv, 2,396 ns |
 | own runs | `W1-b prefix.addi_241x960_pBwIsOs` | pass | pick default @241x960: passing run of plan_sweep_h1.csv, 4,593 ns |
 | own runs | `W1-b prefix.flatattention_15x241x241x64` | pass | pick attn_s2x4_b768x256 @256x256: passing run of plan_sweep_h1.csv, 17,132 ns |
-| own runs | `W1-b prefix.gemm_241x2560x960` | pass | pick splitN_x8y2g4_t128x80x128 @241x2560x960: passing run of plan_sweep_h1.csv, 25,296 ns |
-| own runs | `W1-b prefix.gemm_241x320x960_zto_pZs` | pass | pick splitK_x4y2g8_t128x64x120 @256x320x960: passing run of plan_sweep_h1.csv, 10,345 ns |
-| own runs | `W1-b prefix.gemm_241x960x2560` | pass | pick splitK_x8y2g4_t128x128x128 @241x960x2560: passing run of plan_sweep_h1.csv, 20,728 ns |
-| own runs | `W1-b prefix.gemm_241x960x960_xfrom` | pass | pick splitK_x8y2g4_t128x128x64 @256x960x960: passing run of plan_sweep_h1.csv, 12,717 ns |
-| own runs | `W1-b prefix.gemm_241x960x960_zto` | pass | pick splitK_x8y2g4_t128x64x120 @256x960x960: passing run of plan_sweep_h1.csv, 13,843 ns |
+| own runs | `W1-b prefix.gemm_241x2560x960` | pass | pick splitN_x8y2g4_t128x80x128 @241x2560x960: passing run of plan_sweep_h1.csv, 25,520 ns |
+| own runs | `W1-b prefix.gemm_241x320x960_zto_pZs` | pass | pick splitK_x4y2g8_t128x64x120 @256x320x960: passing run of plan_sweep_h1.csv, 11,070 ns |
+| own runs | `W1-b prefix.gemm_241x960x2560` | pass | pick splitK_x8y2g4_t128x128x128 @241x960x2560: passing run of plan_sweep_h1.csv, 21,319 ns |
+| own runs | `W1-b prefix.gemm_241x960x960_xfrom` | pass | pick splitK_x8y2g4_t128x128x64 @256x960x960: passing run of plan_sweep_h1.csv, 12,720 ns |
+| own runs | `W1-b prefix.gemm_241x960x960_zto` | pass | pick splitK_x8y2g4_t128x64x120 @256x960x960: passing run of plan_sweep_h1.csv, 14,506 ns |
 | own runs | `W1-b prefix.rmsnorm_241x960` | pass | pick default @241x960: passing run of plan_sweep_h1.csv, 4,638 ns |
 | own runs | `W1-b prefix.rope_241x320_pCwIsOsSw` | pass | pick default @256x320: passing run of plan_sweep_h1.csv, 3,385 ns |
 | own runs | `W1-b prefix.rope_241x960` | pass | pick default @256x960: passing run of plan_sweep_h1.csv, 5,420 ns |
@@ -797,15 +799,15 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | placement | `vision.gemm_1024x768x3072 / Nosplit_x8y8g1_t128x96x128 @1024x768x3072` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `vision.gemm_1024x768x3072 / Nosplit_x8y8g1_t128x96x256 @1024x768x3072` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `connector.eltwise_pixel_shuffle_3072x768` | pass | fastest checked of 1 plan run(s) = default (19,948 ns); constants h1_plan 19,948 ns |
-| pick | `connector.gemm_192x960x12288` | pass | fastest checked of 1 plan run(s) = splitK_x8y2g4_t128x128x128 (73,486 ns); constants h1_plan 73,486 ns |
+| pick | `connector.gemm_192x960x12288` | pass | fastest checked of 1 plan run(s) = splitK_x8y2g4_t128x128x128 (74,792 ns); constants h1_plan 74,792 ns |
 | placement | `connector.gemm_192x960x12288 / splitK_x8y2g4_t128x128x128 @192x960x12288` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `connector.gemm_192x960x12288 / splitK_x8y2g4_t128x128x128 @192x960x12288` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `connector.eltwise_scale_192x960_pOs` | pass | fastest checked of 1 plan run(s) = default (2,285 ns); constants h1_plan 2,285 ns |
 | pick | `prefix.rmsnorm_241x960` | pass | fastest checked of 1 plan run(s) = default (4,638 ns); constants h1_plan 4,638 ns |
-| pick | `prefix.gemm_241x960x960_zto` | pass | fastest checked of 1 plan run(s) = splitK_x8y2g4_t128x64x120 (13,843 ns); constants h1_plan 13,843 ns |
+| pick | `prefix.gemm_241x960x960_zto` | pass | fastest checked of 1 plan run(s) = splitK_x8y2g4_t128x64x120 (14,506 ns); constants h1_plan 14,506 ns |
 | placement | `prefix.gemm_241x960x960_zto / splitK_x8y2g4_t128x64x120 @256x960x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `prefix.gemm_241x960x960_zto / splitK_x8y2g4_t128x64x120 @256x960x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
-| pick | `prefix.gemm_241x320x960_zto_pZs` | pass | fastest checked of 1 plan run(s) = splitK_x4y2g8_t128x64x120 (10,345 ns); constants h1_plan 10,345 ns |
+| pick | `prefix.gemm_241x320x960_zto_pZs` | pass | fastest checked of 1 plan run(s) = splitK_x4y2g8_t128x64x120 (11,070 ns); constants h1_plan 11,070 ns |
 | placement | `prefix.gemm_241x320x960_zto_pZs / splitK_x4y2g8_t128x64x120 @256x320x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `prefix.gemm_241x320x960_zto_pZs / splitK_x4y2g8_t128x64x120 @256x320x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `prefix.rope_241x960` | pass | fastest checked of 1 plan run(s) = default (5,420 ns); constants h1_plan 5,420 ns |
@@ -813,37 +815,37 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | pick | `prefix.flatattention_15x241x241x64` | pass | fastest checked of 1 plan run(s) = attn_s2x4_b256x256 (26,003 ns); constants h1_plan 26,003 ns |
 | placement | `prefix.flatattention_15x241x241x64 / attn_s2x4_b256x256 @256x256` | pass | 40 clusters from the kernel's group placement, 40 with redmule activity in the trace |
 | placement | `prefix.flatattention_15x241x241x64 / attn_s2x4_b768x256 @256x256` | pass | 40 clusters from the kernel's group placement, 40 with redmule activity in the trace |
-| pick | `prefix.gemm_241x960x960_xfrom` | pass | fastest checked of 2 plan run(s) = splitK_x8y2g4_t128x128x64 (12,717 ns); constants h1_plan 12,717 ns |
+| pick | `prefix.gemm_241x960x960_xfrom` | pass | fastest checked of 2 plan run(s) = splitK_x8y2g4_t128x128x64 (12,720 ns); constants h1_plan 12,720 ns |
 | placement | `prefix.gemm_241x960x960_xfrom / splitK_x8y2g4_t128x128x64 @256x960x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `prefix.gemm_241x960x960_xfrom / splitK_x8y2g4_t128x128x64 @256x960x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `prefix.addi_241x960_pBwIsOs` | pass | fastest checked of 1 plan run(s) = default (4,593 ns); constants h1_plan 4,593 ns |
-| pick | `prefix.gemm_241x2560x960` | pass | fastest checked of 1 plan run(s) = splitN_x8y2g4_t128x80x128 (25,296 ns); constants h1_plan 25,296 ns |
+| pick | `prefix.gemm_241x2560x960` | pass | fastest checked of 1 plan run(s) = splitN_x8y2g4_t128x80x128 (25,520 ns); constants h1_plan 25,520 ns |
 | placement | `prefix.gemm_241x2560x960 / splitN_x8y2g4_t128x80x128 @241x2560x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `prefix.gemm_241x2560x960 / splitN_x8y2g4_t128x80x128 @241x2560x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `prefix.silu_gate_241x2560` | pass | fastest checked of 1 plan run(s) = default (10,472 ns); constants h1_plan 10,472 ns |
-| pick | `prefix.gemm_241x960x2560` | pass | fastest checked of 1 plan run(s) = splitK_x8y2g4_t128x128x128 (20,728 ns); constants h1_plan 20,728 ns |
+| pick | `prefix.gemm_241x960x2560` | pass | fastest checked of 1 plan run(s) = splitK_x8y2g4_t128x128x128 (21,319 ns); constants h1_plan 21,319 ns |
 | placement | `prefix.gemm_241x960x2560 / splitK_x8y2g4_t128x128x128 @241x960x2560` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `prefix.gemm_241x960x2560 / splitK_x8y2g4_t128x128x128 @241x960x2560` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
-| pick | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | fastest checked of 1 plan run(s) = splitK_x4y2g8_t128x64x32 (10,526 ns); constants h1_plan 10,526 ns |
+| pick | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | fastest checked of 1 plan run(s) = splitK_x4y2g8_t128x64x32 (10,929 ns); constants h1_plan 10,929 ns |
 | placement | `expert.gemm_241x320x320_xfrom_zto_pXsZs / splitK_x4y2g8_t128x64x32 @256x320x320` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_241x320x320_xfrom_zto_pXsZs / Nosplit_x8y8g1_t32x64x64 @256x320x320` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
-| pick | `expert.gemm_50x720x32_pXs` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t50x96x4 (3,754 ns); constants h1_plan 3,754 ns |
+| pick | `expert.gemm_50x720x32_pXs` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t50x96x4 (4,178 ns); constants h1_plan 4,178 ns |
 | placement | `expert.gemm_50x720x32_pXs / splitK_x8y1g8_t50x96x4 @50x720x32` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x720x32_pXs / splitN_x4y2g8_t32x32x32 @50x720x32` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `expert.eltwise_bias_50x720` | pass | fastest checked of 1 plan run(s) = default (1,436 ns); constants h1_plan 1,436 ns |
-| pick | `expert.gemm_50x720x1440` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t50x96x96 (8,950 ns); constants h1_plan 8,950 ns |
+| pick | `expert.gemm_50x720x1440` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t50x96x96 (9,397 ns); constants h1_plan 9,397 ns |
 | placement | `expert.gemm_50x720x1440 / splitK_x8y1g8_t50x96x96 @50x720x1440` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x720x1440 / splitK_x8y1g8_t50x96x96 @50x720x1440` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `expert.silu_50x720` | pass | fastest checked of 1 plan run(s) = default (1,168 ns); constants h1_plan 1,168 ns |
-| pick | `expert.gemm_50x720x720` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t50x96x90 (6,103 ns); constants h1_plan 6,103 ns |
+| pick | `expert.gemm_50x720x720` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t50x96x90 (6,507 ns); constants h1_plan 6,507 ns |
 | placement | `expert.gemm_50x720x720 / splitK_x8y1g8_t50x96x90 @50x720x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x720x720 / splitK_x4y2g8_t32x192x96 @50x720x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `expert.eltwise_bias_50x720_pOs` | pass | fastest checked of 1 plan run(s) = default (1,366 ns); constants h1_plan 1,366 ns |
 | pick | `expert.rmsnorm_50x720` | pass | fastest checked of 1 plan run(s) = default (1,594 ns); constants h1_plan 1,594 ns |
-| pick | `expert.gemm_50x960x720_zto` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t128x64x90 (9,491 ns); constants h1_plan 9,491 ns |
+| pick | `expert.gemm_50x960x720_zto` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t128x64x90 (9,810 ns); constants h1_plan 9,810 ns |
 | placement | `expert.gemm_50x960x720_zto / splitK_x8y1g8_t128x64x90 @128x960x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x960x720_zto / splitK_x8y1g8_t64x64x90 @64x960x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
-| pick | `expert.gemm_50x320x720_zto_pZs` | pass | fastest checked of 1 plan run(s) = splitK_x4y1g16_t50x64x45 (6,068 ns); constants h1_plan 6,068 ns |
+| pick | `expert.gemm_50x320x720_zto_pZs` | pass | fastest checked of 1 plan run(s) = splitK_x4y1g16_t50x64x45 (6,236 ns); constants h1_plan 6,236 ns |
 | placement | `expert.gemm_50x320x720_zto_pZs / splitK_x4y1g16_t50x64x45 @50x320x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x320x720_zto_pZs / splitK_x8y1g8_t50x64x96 @50x320x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `expert.rope_50x960` | pass | fastest checked of 1 plan run(s) = default (3,103 ns); constants h1_plan 3,103 ns |
@@ -854,18 +856,18 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | pick | `expert.flatattention_15x50x241x64` | pass | fastest checked of 1 plan run(s) = attn_s2x2_b384x256 (16,242 ns); constants h1_plan 16,242 ns |
 | placement | `expert.flatattention_15x50x241x64 / attn_s2x2_b384x256 @128x256` | pass | 20 clusters from the kernel's group placement, 20 with redmule activity in the trace |
 | placement | `expert.flatattention_15x50x241x64 / attn_s8x1_b192x256 @64x256` | pass | 40 clusters from the kernel's group placement, 40 with redmule activity in the trace |
-| pick | `expert.gemm_50x720x960_xfrom` | pass | fastest checked of 2 plan run(s) = splitK_x8y1g8_t128x96x64 (9,188 ns); constants h1_plan 9,188 ns |
+| pick | `expert.gemm_50x720x960_xfrom` | pass | fastest checked of 2 plan run(s) = splitK_x8y1g8_t128x96x64 (9,509 ns); constants h1_plan 9,509 ns |
 | placement | `expert.gemm_50x720x960_xfrom / splitK_x8y1g8_t128x96x64 @128x720x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x720x960_xfrom / splitK_x4y2g8_t32x192x64 @64x720x960` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `expert.addi_50x720_pBwIsOs` | pass | fastest checked of 1 plan run(s) = default (1,354 ns); constants h1_plan 1,354 ns |
-| pick | `expert.gemm_50x2048x720` | pass | fastest checked of 2 plan run(s) = splitK_x8y1g8_t50x128x90 (11,937 ns); constants h1_plan 11,937 ns |
+| pick | `expert.gemm_50x2048x720` | pass | fastest checked of 2 plan run(s) = splitK_x8y1g8_t50x128x90 (12,648 ns); constants h1_plan 12,648 ns |
 | placement | `expert.gemm_50x2048x720 / splitK_x8y1g8_t50x128x90 @50x2048x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x2048x720 / splitK_x8y2g4_t32x256x96 @50x2048x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `expert.silu_gate_50x2048` | pass | fastest checked of 1 plan run(s) = default (2,396 ns); constants h1_plan 2,396 ns |
-| pick | `expert.gemm_50x720x2048` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t50x96x128 (10,712 ns); constants h1_plan 10,712 ns |
+| pick | `expert.gemm_50x720x2048` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t50x96x128 (11,135 ns); constants h1_plan 11,135 ns |
 | placement | `expert.gemm_50x720x2048 / splitK_x8y1g8_t50x96x128 @50x720x2048` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x720x2048 / splitK_x8y1g8_t50x96x128 @50x720x2048` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
-| pick | `expert.gemm_50x32x720` | pass | fastest checked of 1 plan run(s) = splitK_x1y2g32_t32x32x32 (3,059 ns); constants h1_plan 3,059 ns |
+| pick | `expert.gemm_50x32x720` | pass | fastest checked of 1 plan run(s) = splitK_x1y2g32_t32x32x32 (3,363 ns); constants h1_plan 3,363 ns |
 | placement | `expert.gemm_50x32x720 / splitK_x1y2g32_t32x32x32 @50x32x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x32x720 / splitK_x1y2g32_t32x32x32 @50x32x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `expert.eltwise_bias_50x32` | pass | fastest checked of 1 plan run(s) = default (1,213 ns); constants h1_plan 1,213 ns |
@@ -900,8 +902,8 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | pick | `vision.gemm_3072x768x3072` | pass | fastest checked of 1 plan run(s) = Nosplit_x8y8g1_t96x96x128 (211,921 ns); constants h1_plan 211,921 ns |
 | placement | `vision.gemm_3072x768x3072 / Nosplit_x8y8g1_t96x96x128 @3072x768x3072` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `vision.gemm_3072x768x3072 / Nosplit_x8y8g1_t192x96x192 @3072x768x3072` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
-| sum | `W1` | pass | sum over operators of count x kernel time = 39.156 ms; operator-graph page 39.16 ms |
-| sum | `W1-b` | pass | sum over operators of count x kernel time = 40.713 ms; operator-graph page 40.71 ms |
+| sum | `W1` | pass | sum over operators of count x kernel time = 39.654 ms; operator-graph page 39.65 ms |
+| sum | `W1-b` | pass | sum over operators of count x kernel time = 41.212 ms; operator-graph page 41.21 ms |
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (plan-constrained sweep) pipeline` | pass | kernel bytes west 9,427,490, south 8,053 (counter resolution +-9,942 B per edge) |
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (upstream rule) default` | pass | kernel bytes west 9,427,490, south 8,053 (counter resolution +-9,942 B per edge) |
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (plan-constrained sweep) pipeline` | pass | kernel bytes west 368,422, south 367,376 (counter resolution +-2,201 B per edge) |
@@ -940,7 +942,7 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | hbm >= 0 | `expert.gemm_50x720x720 (upstream rule) splitK_x8y1g8_t50x96x90` | pass | kernel bytes west 184,076, south 1,108,163 (counter resolution +-1,896 B per edge) |
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (plan-constrained sweep) splitK_x4y2g8_t32x192x64` | pass | kernel bytes west 230,470, south 1,574,975 (counter resolution +-1,925 B per edge) |
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (upstream rule) splitK_x8y1g8_t128x96x64` | pass | kernel bytes west 460,598, south 1,574,536 (counter resolution +-1,953 B per edge) |
-| hbm >= 0 | `expert.gemm_50x960x720_zto (plan-constrained sweep) splitK_x8y1g8_t64x64x90` | pass | kernel bytes west 377,318, south 1,475,244 (counter resolution +-2,054 B per edge) |
+| hbm >= 0 | `expert.gemm_50x960x720_zto (plan-constrained sweep) splitN_x8y2g2_t32x64x256` | pass | kernel bytes west 329,180, south 1,572,565 (counter resolution +-1,844 B per edge) |
 | hbm >= 0 | `expert.gemm_50x960x720_zto (upstream rule) splitK_x8y1g8_t128x64x90` | pass | kernel bytes west 753,568, south 1,475,046 (counter resolution +-2,453 B per edge) |
 | hbm >= 0 | `expert.rmsnorm_50x720 (plan-constrained sweep) default` | pass | kernel bytes west 79,154, south 74,481 (counter resolution +-1,694 B per edge) |
 | hbm >= 0 | `expert.rmsnorm_50x720 (upstream rule) default` | pass | kernel bytes west 79,154, south 74,481 (counter resolution +-1,694 B per edge) |
@@ -1038,12 +1040,12 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | hbm >= 0 | `vision.layernorm_1024x768 (upstream rule) default` | pass | kernel bytes west 1,572,577, south 1,767,087 (counter resolution +-4,329 B per edge) |
 | hbm >= 0 | `vision.layernorm_3072x768 (plan-constrained sweep) default` | pass | kernel bytes west 4,721,657, south 4,917,910 (counter resolution +-9,915 B per edge) |
 | hbm >= 0 | `vision.layernorm_3072x768 (upstream rule) default` | pass | kernel bytes west 4,721,657, south 4,917,910 (counter resolution +-9,915 B per edge) |
-| sum | `W1 expert per step` | pass | once-per-call operators ['cross_k_proj', 'cross_v_proj']; 10 x per step + once per call = 15.161 ms; expert stage 15.161 ms |
-| sum | `W1-b expert per step` | pass | once-per-call operators ['cross_k_proj', 'cross_v_proj']; 10 x per step + once per call = 15.161 ms; expert stage 15.161 ms |
-| sum | `plan bundle W1:upstream` | pass | sum of count x time over the bundle's operators 39.156 ms; page total 39.16 ms |
-| sum | `plan bundle W1:constrained` | pass | sum of count x time over the bundle's operators 32.713 ms; page total 32.71 ms |
-| sum | `plan bundle W1-b:upstream` | pass | sum of count x time over the bundle's operators 40.713 ms; page total 40.71 ms |
-| sum | `plan bundle W1-b:constrained` | pass | sum of count x time over the bundle's operators 31.575 ms; page total 31.58 ms |
+| sum | `W1 expert per step` | pass | once-per-call operators ['cross_k_proj', 'cross_v_proj']; 10 x per step + once per call = 15.607 ms; expert stage 15.607 ms |
+| sum | `W1-b expert per step` | pass | once-per-call operators ['cross_k_proj', 'cross_v_proj']; 10 x per step + once per call = 15.607 ms; expert stage 15.607 ms |
+| sum | `plan bundle W1:upstream` | pass | sum of count x time over the bundle's operators 39.654 ms; page total 39.65 ms |
+| sum | `plan bundle W1:constrained` | pass | sum of count x time over the bundle's operators 33.113 ms; page total 33.11 ms |
+| sum | `plan bundle W1-b:upstream` | pass | sum of count x time over the bundle's operators 41.212 ms; page total 41.21 ms |
+| sum | `plan bundle W1-b:constrained` | pass | sum of count x time over the bundle's operators 31.975 ms; page total 31.98 ms |
 
 * **pick**: per run key (upstream deployment plan, `h1_plan` / `h1_plan_w1b`): the selected run is the fastest with a passing output check among the plan runs of its key (upstream's candidates and the recorded fixes, `results/plan_runs_h1.csv`), and its time is the one in `constants.yaml`.
 * **own runs**: every pick of the plan-constrained sweep is a run of its own (`results/plan_sweep_h1.csv`) that passed the output check, for the key and run variant (padded sizes) the pick names, with the time `constants.yaml` holds. The two plans share no runs.
