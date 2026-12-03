@@ -5,7 +5,7 @@
 
 For every run folder named by a results CSV (column `run_dir` or `dir`), this reads:
   * run.log: the DRAMSys report per controller at the end of the log (ANSI colour codes stripped),
-    `DRAMSysRecordable<i>.controller0  Total Time: <T> ns` and `... AVG BW: <g> Gb/s | ...`. Bytes of
+    `DRAMSysRecordable<i>.controller0  Total Time: <T> ns` (or us / ms: SystemC prints the largest exact unit) and `... AVG BW: <g> Gb/s | ...`. Bytes of
     controller i = g / 8 x T (Gb/s column: resolution 0.005 Gb/s, about +-400 B per controller on a 0.6 ms
     simulation; the GB/s column is too coarse). T is the whole simulation, not the timed window, so the bytes
     include the preload writes and the output-check reads, both outside the timer.
@@ -58,7 +58,9 @@ RES = HERE / "results"
 OUT = RES / "hbm_bytes_h1.csv"
 EDGES = ("west", "north", "east", "south")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-RE_T = re.compile(r"DRAMSysRecordable(\d+)\.controller0\s+Total Time:\s+([\d.]+)\s*ns")
+# Total Time is a SystemC sc_time: printed in the largest unit that holds it exactly ("885973 ns", "2573 us")
+RE_T = re.compile(r"DRAMSysRecordable(\d+)\.controller0\s+Total Time:\s+([\d.]+)\s*(fs|ps|ns|us|ms|s)\b")
+TIME_NS = {"fs": 1e-6, "ps": 1e-3, "ns": 1.0, "us": 1e3, "ms": 1e6, "s": 1e9}
 RE_BW = re.compile(r"DRAMSysRecordable(\d+)\.controller0\s+AVG BW:\s+([\d.]+)\s*Gb/s")
 RE_PRE = re.compile(r"#define\s+(\w+)\s+\(\(uint64_t\)0x[0-9a-f]+\)\s*//\s*(\w+),\s*(\d+)\s*B")
 RE_DEF = re.compile(r"#define\s+(\w+)\s+\(\(uint64_t\)(\d+)\)")
@@ -89,7 +91,7 @@ def _arch_placement(d: Path) -> list[int]:
 def dramsys_bytes(d: Path) -> tuple[dict, float, list[int]] | None:
     """Bytes per edge from run.log's DRAMSys report, simulated ns, hbm_chan_placement; None without a report."""
     txt = _tail(d / "run.log")
-    t = {int(i): float(v) for i, v in RE_T.findall(txt)}
+    t = {int(i): float(v) * TIME_NS[u] for i, v, u in RE_T.findall(txt)}
     bw = {int(i): float(v) for i, v in RE_BW.findall(txt)}
     if not t or set(t) != set(bw):
         return None
