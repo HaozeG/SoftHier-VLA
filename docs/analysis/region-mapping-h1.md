@@ -4,7 +4,7 @@
 
 Results of the region sweep of [stage1-submesh-mapping.md](../designs/stage1-submesh-mapping.md) (S7 wave A: regions 8x4, 4x8, 4x4, 4x2, 2x2). The method (opt functions on a region, S5 cost model, top 4 plus seeds simulated, output check, fastest kept), the decisions D1-D8 and the kernel limits are in the design document; per-run rows are in `infra/kernel-runs/results/` (`region_sweep_h1.csv`, `region_pick_h1.csv`). Kernel times per key and composed times: `constants.yaml` `h1_region`. The 8 x 8 plans and their mapping detail: [kernel-mapping-h1.md](kernel-mapping-h1.md); interactive (region selector, mesh with the region outlined): `infra/workload-modeling/build/kernel-explorer.html`, section *Region plan*.
 
-**Checks:** 654 of 654 pass (list in [the appendix](#appendix-checks)).
+**Checks:** 684 of 684 pass (list in [the appendix](#appendix-checks)).
 
 ## How to read
 
@@ -37,6 +37,43 @@ Per-stage MFU, % (against the region's peak):
 | 4 x 4 | 45.4 | 68.3 | 38.8 | 18.9 |
 | 4 x 2 | 47.0 | 77.0 | 44.6 | 25.4 |
 | 2 x 2 | 50.7 | 80.7 | 48.8 | 29.3 |
+
+## Time by kernel class
+
+Per policy call: calls x measured time of the picks, summed per kernel class (GEMM, attention, row operators; *estimate*, the composed time of the stage). **Share** = class time / stage time; **x 8x8** = the class's time on the region / its time at 8 x 8, so a class that slows more than the stage gains share. Interactive: the explorer's Region plan card. Where the time goes inside the dominant kernels (unit busy per cluster, from traces): [trace-breakdown-h1.md](trace-breakdown-h1.md).
+
+| stage | region | GEMM, ms | attention, ms | row operators, ms | share, % (GEMM / attention / row operators) | x 8x8 (GEMM / attention / row operators) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| **W1** | 8 x 8 | 19.508 | 5.035 | 8.570 | 58.9 / 15.2 / 25.9 | - |
+| **W1** | 8 x 4 | 25.665 | 7.344 | 12.073 | 56.9 / 16.3 / 26.8 | 1.32 / 1.46 / 1.41 |
+| **W1** | 4 x 8 | 25.951 | 7.372 | 11.717 | 57.6 / 16.4 / 26.0 | 1.33 / 1.46 / 1.37 |
+| **W1** | 4 x 4 | 34.432 | 12.899 | 19.858 | 51.2 / 19.2 / 29.6 | 1.76 / 2.56 / 2.32 |
+| **W1** | 4 x 2 | 62.805 | 23.574 | 34.532 | 51.9 / 19.5 / 28.6 | 3.22 / 4.68 / 4.03 |
+| **W1** | 2 x 2 | 113.311 | 40.681 | 66.814 | 51.3 / 18.4 / 30.3 | 5.81 / 8.08 / 7.80 |
+| vision | 8 x 8 | 8.163 | 2.673 | 6.147 | 48.1 / 15.7 / 36.2 | - |
+| vision | 8 x 4 | 13.626 | 4.815 | 8.685 | 50.2 / 17.8 / 32.0 | 1.67 / 1.80 / 1.41 |
+| vision | 4 x 8 | 13.550 | 4.844 | 8.423 | 50.5 / 18.1 / 31.4 | 1.66 / 1.81 / 1.37 |
+| vision | 4 x 4 | 19.976 | 9.045 | 14.357 | 46.1 / 20.9 / 33.1 | 2.45 / 3.38 / 2.34 |
+| vision | 4 x 2 | 40.689 | 17.706 | 25.459 | 48.5 / 21.1 / 30.4 | 4.98 / 6.62 / 4.14 |
+| vision | 2 x 2 | 74.834 | 30.118 | 50.442 | 48.2 / 19.4 / 32.5 | 9.17 / 11.27 / 8.21 |
+| connector | 8 x 8 | 0.075 | 0.000 | 0.022 | 77.1 / 0.0 / 22.9 | - |
+| connector | 8 x 4 | 0.118 | 0.000 | 0.025 | 82.5 / 0.0 / 17.5 | 1.58 / - / 1.13 |
+| connector | 4 x 8 | 0.133 | 0.000 | 0.024 | 84.7 / 0.0 / 15.3 | 1.78 / - / 1.09 |
+| connector | 4 x 4 | 0.174 | 0.000 | 0.029 | 85.8 / 0.0 / 14.2 | 2.32 / - / 1.30 |
+| connector | 4 x 2 | 0.316 | 0.000 | 0.043 | 88.0 / 0.0 / 12.0 | 4.23 / - / 1.95 |
+| connector | 2 x 2 | 0.628 | 0.000 | 0.058 | 91.6 / 0.0 / 8.4 | 8.39 / - / 2.61 |
+| prefix | 8 x 8 | 1.948 | 0.274 | 0.608 | 68.8 / 9.7 / 21.5 | - |
+| prefix | 8 x 4 | 2.628 | 0.409 | 0.884 | 67.0 / 10.4 / 22.6 | 1.35 / 1.49 / 1.45 |
+| prefix | 4 x 8 | 2.793 | 0.410 | 0.883 | 68.3 / 10.0 / 21.6 | 1.43 / 1.50 / 1.45 |
+| prefix | 4 x 4 | 4.007 | 0.704 | 1.538 | 64.1 / 11.3 / 24.6 | 2.06 / 2.57 / 2.53 |
+| prefix | 4 x 2 | 6.816 | 1.363 | 2.702 | 62.6 / 12.5 / 24.8 | 3.50 / 4.97 / 4.44 |
+| prefix | 2 x 2 | 12.419 | 2.187 | 5.293 | 62.4 / 11.0 / 26.6 | 6.38 / 7.98 / 8.70 |
+| expert | 8 x 8 | 9.323 | 2.088 | 1.792 | 70.6 / 15.8 / 13.6 | - |
+| expert | 8 x 4 | 9.293 | 2.119 | 2.478 | 66.9 / 15.3 / 17.8 | 1.00 / 1.02 / 1.38 |
+| expert | 4 x 8 | 9.475 | 2.118 | 2.386 | 67.8 / 15.2 / 17.1 | 1.02 / 1.01 / 1.33 |
+| expert | 4 x 4 | 10.275 | 3.151 | 3.933 | 59.2 / 18.1 / 22.7 | 1.10 / 1.51 / 2.19 |
+| expert | 4 x 2 | 14.984 | 4.505 | 6.329 | 58.0 / 17.4 / 24.5 | 1.61 / 2.16 / 3.53 |
+| expert | 2 x 2 | 25.430 | 8.376 | 11.022 | 56.7 / 18.7 / 24.6 | 2.73 / 4.01 / 6.15 |
 
 ## Slowdown per run key
 
@@ -1099,26 +1136,56 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 | region sum | `8x4 prefix` | pass | op graph count x ns 3.922245 ms; constants composed 3.922245 ms; region_sweep_summary_h1.csv 3.922245 ms |
 | region sum | `8x4 expert` | pass | op graph count x ns 13.890236 ms; constants composed 13.890236 ms; region_sweep_summary_h1.csv 13.890236 ms |
 | region sum | `8x4 W1` | pass | op graph count x ns 45.081999 ms; constants composed 45.081999 ms; region_sweep_summary_h1.csv 45.081999 ms |
+| region sum | `8x4 vision by class` | pass | calls x ns per class gemm 13.625997, attn 4.815288, row 8.684865 ms, sum 27.126150 ms; composed 27.126150 ms |
+| region sum | `8x4 connector by class` | pass | calls x ns per class gemm 0.118264, attn 0.000000, row 0.025104 ms, sum 0.143368 ms; composed 0.143368 ms |
+| region sum | `8x4 prefix by class` | pass | calls x ns per class gemm 2.628352, attn 0.409424, row 0.884469 ms, sum 3.922245 ms; composed 3.922245 ms |
+| region sum | `8x4 expert by class` | pass | calls x ns per class gemm 9.292506, attn 2.119360, row 2.478370 ms, sum 13.890236 ms; composed 13.890236 ms |
+| region sum | `8x4 W1 by class` | pass | calls x ns per class gemm 25.665119, attn 7.344072, row 12.072808 ms, sum 45.081999 ms; composed 45.081999 ms |
 | region sum | `4x8 vision` | pass | op graph count x ns 26.816676 ms; constants composed 26.816676 ms; region_sweep_summary_h1.csv 26.816676 ms |
 | region sum | `4x8 connector` | pass | op graph count x ns 0.156955 ms; constants composed 0.156955 ms; region_sweep_summary_h1.csv 0.156955 ms |
 | region sum | `4x8 prefix` | pass | op graph count x ns 4.086248 ms; constants composed 4.086248 ms; region_sweep_summary_h1.csv 4.086248 ms |
 | region sum | `4x8 expert` | pass | op graph count x ns 13.979624 ms; constants composed 13.979624 ms; region_sweep_summary_h1.csv 13.979624 ms |
 | region sum | `4x8 W1` | pass | op graph count x ns 45.039503 ms; constants composed 45.039503 ms; region_sweep_summary_h1.csv 45.039503 ms |
+| region sum | `4x8 vision by class` | pass | calls x ns per class gemm 13.549740, attn 4.843908, row 8.423028 ms, sum 26.816676 ms; composed 26.816676 ms |
+| region sum | `4x8 connector by class` | pass | calls x ns per class gemm 0.132863, attn 0.000000, row 0.024092 ms, sum 0.156955 ms; composed 0.156955 ms |
+| region sum | `4x8 prefix by class` | pass | calls x ns per class gemm 2.792912, attn 0.409952, row 0.883384 ms, sum 4.086248 ms; composed 4.086248 ms |
+| region sum | `4x8 expert by class` | pass | calls x ns per class gemm 9.475174, attn 2.118080, row 2.386370 ms, sum 13.979624 ms; composed 13.979624 ms |
+| region sum | `4x8 W1 by class` | pass | calls x ns per class gemm 25.950689, attn 7.371940, row 11.716874 ms, sum 45.039503 ms; composed 45.039503 ms |
 | region sum | `4x4 vision` | pass | op graph count x ns 43.377267 ms; constants composed 43.377267 ms; region_sweep_summary_h1.csv 43.377267 ms |
 | region sum | `4x4 connector` | pass | op graph count x ns 0.202463 ms; constants composed 0.202463 ms; region_sweep_summary_h1.csv 0.202463 ms |
 | region sum | `4x4 prefix` | pass | op graph count x ns 6.249914 ms; constants composed 6.249914 ms; region_sweep_summary_h1.csv 6.249914 ms |
 | region sum | `4x4 expert` | pass | op graph count x ns 17.359172 ms; constants composed 17.359172 ms; region_sweep_summary_h1.csv 17.359172 ms |
 | region sum | `4x4 W1` | pass | op graph count x ns 67.188816 ms; constants composed 67.188816 ms; region_sweep_summary_h1.csv 67.188816 ms |
+| region sum | `4x4 vision by class` | pass | calls x ns per class gemm 19.975701, attn 9.044532, row 14.357034 ms, sum 43.377267 ms; composed 43.377267 ms |
+| region sum | `4x4 connector by class` | pass | calls x ns per class gemm 0.173675, attn 0.000000, row 0.028788 ms, sum 0.202463 ms; composed 0.202463 ms |
+| region sum | `4x4 prefix by class` | pass | calls x ns per class gemm 4.007440, attn 0.704000, row 1.538474 ms, sum 6.249914 ms; composed 6.249914 ms |
+| region sum | `4x4 expert by class` | pass | calls x ns per class gemm 10.275362, attn 3.150560, row 3.933250 ms, sum 17.359172 ms; composed 17.359172 ms |
+| region sum | `4x4 W1 by class` | pass | calls x ns per class gemm 34.432178, attn 12.899092, row 19.857546 ms, sum 67.188816 ms; composed 67.188816 ms |
 | region sum | `4x2 vision` | pass | op graph count x ns 83.852970 ms; constants composed 83.852970 ms; region_sweep_summary_h1.csv 83.85297 ms |
 | region sum | `4x2 connector` | pass | op graph count x ns 0.359287 ms; constants composed 0.359287 ms; region_sweep_summary_h1.csv 0.359287 ms |
 | region sum | `4x2 prefix` | pass | op graph count x ns 10.881048 ms; constants composed 10.881048 ms; region_sweep_summary_h1.csv 10.881048 ms |
 | region sum | `4x2 expert` | pass | op graph count x ns 25.818054 ms; constants composed 25.818054 ms; region_sweep_summary_h1.csv 25.818054 ms |
 | region sum | `4x2 W1` | pass | op graph count x ns 120.911359 ms; constants composed 120.911359 ms; region_sweep_summary_h1.csv 120.911359 ms |
+| region sum | `4x2 vision by class` | pass | calls x ns per class gemm 40.688514, attn 17.705952, row 25.458504 ms, sum 83.852970 ms; composed 83.852970 ms |
+| region sum | `4x2 connector by class` | pass | calls x ns per class gemm 0.316067, attn 0.000000, row 0.043220 ms, sum 0.359287 ms; composed 0.359287 ms |
+| region sum | `4x2 prefix by class` | pass | calls x ns per class gemm 6.816304, attn 1.363184, row 2.701560 ms, sum 10.881048 ms; composed 10.881048 ms |
+| region sum | `4x2 expert by class` | pass | calls x ns per class gemm 14.983864, attn 4.505200, row 6.328990 ms, sum 25.818054 ms; composed 25.818054 ms |
+| region sum | `4x2 W1 by class` | pass | calls x ns per class gemm 62.804749, attn 23.574336, row 34.532274 ms, sum 120.911359 ms; composed 120.911359 ms |
 | region sum | `2x2 vision` | pass | op graph count x ns 155.393241 ms; constants composed 155.393241 ms; region_sweep_summary_h1.csv 155.393241 ms |
 | region sum | `2x2 connector` | pass | op graph count x ns 0.685330 ms; constants composed 0.685330 ms; region_sweep_summary_h1.csv 0.68533 ms |
 | region sum | `2x2 prefix` | pass | op graph count x ns 19.899554 ms; constants composed 19.899554 ms; region_sweep_summary_h1.csv 19.899554 ms |
 | region sum | `2x2 expert` | pass | op graph count x ns 44.827962 ms; constants composed 44.827962 ms; region_sweep_summary_h1.csv 44.827962 ms |
 | region sum | `2x2 W1` | pass | op graph count x ns 220.806087 ms; constants composed 220.806087 ms; region_sweep_summary_h1.csv 220.806087 ms |
+| region sum | `2x2 vision by class` | pass | calls x ns per class gemm 74.833770, attn 30.117960, row 50.441511 ms, sum 155.393241 ms; composed 155.393241 ms |
+| region sum | `2x2 connector by class` | pass | calls x ns per class gemm 0.627526, attn 0.000000, row 0.057804 ms, sum 0.685330 ms; composed 0.685330 ms |
+| region sum | `2x2 prefix by class` | pass | calls x ns per class gemm 12.419264, attn 2.187392, row 5.292898 ms, sum 19.899554 ms; composed 19.899554 ms |
+| region sum | `2x2 expert by class` | pass | calls x ns per class gemm 25.430112, attn 8.375920, row 11.021930 ms, sum 44.827962 ms; composed 44.827962 ms |
+| region sum | `2x2 W1 by class` | pass | calls x ns per class gemm 113.310672, attn 40.681272, row 66.814143 ms, sum 220.806087 ms; composed 220.806087 ms |
+| region sum | `ref_8x8 vision by class` | pass | calls x ns per class gemm 8.163453, attn 2.673072, row 6.147210 ms, sum 16.983735 ms; composed 16.983735 ms |
+| region sum | `ref_8x8 connector by class` | pass | calls x ns per class gemm 0.074792, attn 0.000000, row 0.022170 ms, sum 0.096962 ms; composed 0.096962 ms |
+| region sum | `ref_8x8 prefix by class` | pass | calls x ns per class gemm 1.947600, attn 0.274112, row 0.608462 ms, sum 2.830174 ms; composed 2.830174 ms |
+| region sum | `ref_8x8 expert by class` | pass | calls x ns per class gemm 9.322622, attn 2.087760, row 1.792150 ms, sum 13.202532 ms; composed 13.202532 ms |
+| region sum | `ref_8x8 W1 by class` | pass | calls x ns per class gemm 19.508467, attn 5.034944, row 8.569992 ms, sum 33.113403 ms; composed 33.113403 ms |
 
 * **region pick**: every run key has a pick on every region: constants (`h1_region.<R>`) holds the fastest run of `region_sweep_h1.csv` for that key and region that passed the output check, the run `region_pick_h1.csv` names, and its generated kernel header was built for that region (`REGION_RX/RY`).
 * **region ref**: the 8 x 8 reference of a key (`h1_region.ref_8x8`) is the rerun on the region kernels of the h1_psweep W1 pick's own run folder (S2, `region_regress_h1.csv`; for a key reselected in S2b, `region_s2b_h1.csv`), with a passing output check, and equals `h1_psweep`.

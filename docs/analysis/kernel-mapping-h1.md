@@ -8,7 +8,7 @@ Labels: kernel times, sweep rows and trace events are *measured*; the valid spac
 
 **Revised baseline (S2b):** the stage-1 splitK times were revised for the SummaGEMM splitK race fix (R-C5b, kernel `c4f8bcc`): picks timed on the fixed kernels where S2 / S2b reran them, splitK keys reselected (`infra/kernel-runs/results/baseline_s2b_h1.csv`). Stage-1 composed values: `h1_plan` 39.156 ms, `h1_plan_w1b` 40.713 ms, `h1_psweep` 32.713 ms, `h1_psweep_w1b` 31.575 ms. Candidate times shown are on the fixed kernels where the run was rerun (S2, S2b), else stage 1.
 
-**Checks:** 466 of 466 pass (list in [the appendix](#appendix-checks)); the region plan's 654 of 654 on [region-mapping-h1.md](region-mapping-h1.md).
+**Checks:** 466 of 466 pass (list in [the appendix](#appendix-checks)); the region plan's 684 of 684 on [region-mapping-h1.md](region-mapping-h1.md).
 
 ## How each plan maps its kernels (code)
 

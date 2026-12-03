@@ -45,6 +45,8 @@ S5_TOP = 4                  # region_sweep.S7_TOP: the S5 model's top N simulate
 EDGES = ("west", "south")
 # row kernels: which clusters get rows depends on the kernel's row rank and block size (traces at 8 x 8 show 50 or
 # 64 active clusters for 50-row shapes, per kernel); no trace on a region, so no active count is shown
+CLASSES = ("gemm", "attn", "row")                 # kernel classes, as the explorer's "By kernel class" chart
+CLASS_LABEL = {"gemm": "GEMM", "attn": "attention", "row": "row operators"}
 ROW_TEXT = "row kernel, default parameters, rows spread over R by row rank (active clusters not traced on the region)"
 
 
@@ -238,6 +240,23 @@ class RegionPlan:
                     gap_max_key=next((k["key"] for k in keys if k["kind"] != "row" and k["by"].get(region)
                                       and k["by"][region]["gap_s5_1"] == max(g1)), None) if g1 else None)
 
+    def _classes(self, region: str, keys: list[dict], stages: dict) -> dict:
+        """Time by kernel class (GEMM / attention / row operators) per stage and W1: calls x measured ns of the
+        region's picks (8 x 8: the reference). Checked against the composed stage times ("region sum")."""
+        out = {st: {c: 0 for c in CLASSES} for st in m.STAGES + ("W1",)}
+        for k in keys:
+            p = k["ref"] if region == REF else k["by"].get(region)
+            if not p or p.get("ns") is None:
+                continue
+            for st in (k["stage"], "W1"):
+                out[st][k["kind"]] += k["calls"] * p["ns"]
+        for st in out:
+            got = sum(out[st].values())
+            self.ex._check("region sum", f"{region} {st} by class", got == stages[st]["ns"],
+                           "calls x ns per class " + ", ".join(f"{c} {out[st][c] / 1e6:.6f}" for c in CLASSES)
+                           + f" ms, sum {got / 1e6:.6f} ms; composed {stages[st]['ns'] / 1e6:.6f} ms")
+        return out
+
     def _build(self) -> dict:
         ex = self.ex
         self._rr = {r["old_run_dir"]: dict(r, src="S2 rerun") for r in _rows(REGRESS)}
@@ -262,9 +281,11 @@ class RegionPlan:
             st = self._sums(R, summ.get(R, {}))
             rx, ry = dims(R)
             regions.append(dict(name=R, rx=rx, ry=ry, clusters=rx * ry, stages=st,
-                                x={s: st[s]["ns"] / ref_st[s]["ns"] for s in st}, s5=self._s5(R, keys)))
+                                x={s: st[s]["ns"] / ref_st[s]["ns"] for s in st}, s5=self._s5(R, keys),
+                                classes=self._classes(R, keys, st)))
         return dict(regions=regions, ref=dict(name="8x8", rx=dims(REF)[0], ry=dims(REF)[1],
-                                              clusters=dims(REF)[0] * dims(REF)[1], stages=ref_st),
+                                              clusters=dims(REF)[0] * dims(REF)[1], stages=ref_st,
+                                              classes=self._classes(REF, keys, ref_st)),
                     keys=keys, stages=list(m.STAGES), s5_top=S5_TOP, psweep_ms=self.psweep_ms,
                     design="docs/designs/stage1-submesh-mapping.md", page="docs/analysis/region-mapping-h1.md")
 
@@ -353,6 +374,7 @@ def render_md(ex, d: dict) -> str:
           "| 8 x 8 | " + " | ".join(_mfu(ref["stages"][s]["mfu"]) for s in d["stages"]) + " |"]
     for r in regs:
         L.append(f"| {r['rx']} x {r['ry']} | " + " | ".join(_mfu(r["stages"][s]["mfu"]) for s in d["stages"]) + " |")
+    L += class_md(d)
     L += ["", "## Slowdown per run key", "",
           "Pick time / 8 x 8 reference time per key and region. Operator properties per call (op model). "
           "`(seed rN)`: the pick came from a seed, S5 rank N.", "",
@@ -424,6 +446,35 @@ def render_md(ex, d: dict) -> str:
           "* **hbm >= 0**: every pick and reference run has measured kernel HBM bytes (`hbm_bytes_h1.csv`, status "
           "ok), none below zero beyond the counter resolution.", ""]
     return "\n".join(L)
+
+
+def class_md(d: dict) -> list[str]:
+    """Time by kernel class per region and stage: ms, share of the stage, and class time / the class's 8 x 8 time."""
+    regs = [d["ref"]] + d["regions"]
+    ref = d["ref"]["classes"]
+    pc = lambda v: "-" if v is None else f"{100 * v:.1f}"
+    L = ["", "## Time by kernel class", "",
+         "Per policy call: calls x measured time of the picks, summed per kernel class (GEMM, attention, row "
+         "operators; *estimate*, the composed time of the stage). **Share** = class time / stage time; **x 8x8** = "
+         "the class's time on the region / its time at 8 x 8, so a class that slows more than the stage gains "
+         "share. Interactive: the explorer's Region plan card. Where the time goes inside the dominant kernels "
+         "(unit busy per cluster, from traces): [trace-breakdown-h1.md](trace-breakdown-h1.md).", "",
+         "| stage | region | " + " | ".join(f"{CLASS_LABEL[c]}, ms" for c in CLASSES) + " | share, % ("
+         + " / ".join(CLASS_LABEL[c] for c in CLASSES) + ") | x 8x8 (" + " / ".join(CLASS_LABEL[c] for c in CLASSES)
+         + ") |", "| --- | --- | " + " | ".join("---:" for _ in CLASSES) + " | ---: | ---: |"]
+    for st in ["W1"] + list(d["stages"]):
+        for r in regs:
+            c = r["classes"][st]
+            T = sum(c.values())
+            if not T:
+                continue
+            x = lambda k: "-" if not ref[st][k] else f"{c[k] / ref[st][k]:.2f}"
+            name = "8 x 8" if r is d["ref"] else f"{r['rx']} x {r['ry']}"
+            stl = f"**{st}**" if st == "W1" else st
+            L.append(f"| {stl} | {name} | " + " | ".join(_f(c[k] / 1e6, 3) for k in CLASSES) + " | "
+                     + " / ".join(pc(c[k] / T) for k in CLASSES) + " | "
+                     + ("-" if r is d["ref"] else " / ".join(x(k) for k in CLASSES)) + " |")
+    return L
 
 
 def write(ex) -> None:

@@ -152,6 +152,10 @@ details summary { cursor: pointer; color: var(--text-secondary); }
     <p class="sec" style="margin-top:0">Each operator alone on a cluster region R = Rx x Ry at (0, 0), the other clusters idle; h1_psweep's run keys, padding and HBM layout on every region. Per key the fastest checked run of the region sweep (<code>constants.yaml h1_region.&lt;R&gt;</code>) next to the 8 x 8 reference (the S2 rerun of the h1_psweep pick on the region kernels, <code>h1_region.ref_8x8</code>). Times measured; composed times are sums (estimate, no overlap). MFU against the region's peak (Rx x Ry clusters); BWU_traffic against the chip's edge peak. Results page: <code>docs/analysis/region-mapping-h1.md</code>.</p>
     <div class="seg chips" id="regionSeg"></div>
     <div class="scroll" style="margin-top:10px"><table id="regionStages"></table></div>
+    <h3 style="margin:14px 0 2px">By kernel class</h3>
+    <p class="sec" style="margin-top:0">Calls x measured time per class and stage, 8 x 8 reference above the selected region (shared scale); the table gives each class's share of the stage and its time on the region / at 8 x 8. Inside-kernel breakdown from traces: <code>docs/analysis/trace-breakdown-h1.md</code>.</p>
+    <div class="legend" id="regionKindLegend"></div><svg id="regionKinds" width="100%" height="200"></svg>
+    <div class="scroll"><table id="regionKindTable"></table></div>
     <div class="row" style="align-items:flex-start;gap:16px;margin-top:12px">
       <div class="grow" style="min-width:0;flex-basis:560px">
         <div class="row"><h3 class="grow" style="margin:0">Run keys on this region</h3><div class="seg" id="regionKindSeg"></div></div>
@@ -813,7 +817,48 @@ function renderRegion() {
     tr.onclick = () => { RS.key = k.key; renderRegion(); writeHash(); };
     t.append(tr);
   }
+  renderRegionKinds(reg);
   renderRegionDetail(reg);
+}
+// time by kernel class per stage on the selected region next to the 8 x 8 reference (DATA.regions classes)
+function renderRegionKinds(reg) {
+  const R = DATA.regions, ref = R.ref, svg = $("#regionKinds"); svg.innerHTML = "";
+  if (!reg.classes || !ref.classes) return;
+  $("#regionKindLegend").innerHTML = KINDS.map(([, l, c]) => `<span><i style="background:var(${c})"></i>${l}</span>`).join("");
+  const tot = c => KINDS.reduce((a, [k]) => a + c[k], 0);
+  const stages = R.stages.filter(st => tot(ref.classes[st]) > 0 || tot(reg.classes[st]) > 0);
+  const max = Math.max(...stages.flatMap(st => [tot(ref.classes[st]), tot(reg.classes[st])]), 1);
+  const W = svg.clientWidth || 600, L = 130, Rm = 130, barH = 16, rowH = 2 * barH + 16, top = 8;
+  const sx = v => (W - L - Rm) * v / max;
+  svg.setAttribute("height", top + stages.length * rowH + 26);
+  const step = max / 1e6 > 40 ? 10 : max / 1e6 > 12 ? 5 : 2;
+  for (let t = 0; t <= max / 1e6; t += step) { const x = L + sx(t * 1e6);
+    svg.append(sv("line", { x1: x, x2: x, y1: top, y2: top + stages.length * rowH, stroke: css("--grid") }));
+    const tx = sv("text", { x, y: top + stages.length * rowH + 16, "text-anchor": "middle" }); tx.textContent = `${t} ms`; svg.append(tx); }
+  stages.forEach((st, i) => {
+    [["8 x 8", ref.classes[st]], [`${reg.rx} x ${reg.ry}`, reg.classes[st]]].forEach(([name, c], j) => {
+      const y = top + i * rowH + j * (barH + 2); let x = L; const T = tot(c);
+      const lab = sv("text", { x: L - 10, y: y + 12, "text-anchor": "end", class: j ? "ink" : "" });
+      lab.textContent = j ? name : `${st} · ${name}`; svg.append(lab);
+      KINDS.forEach(([k, l, col]) => { const w = sx(c[k]); if (w < 0.5) return;
+        const rect = sv("rect", { x, y, width: Math.max(w - 1, 0.5), height: barH, fill: css(col) });
+        hover(rect, `<b>${st}, ${name}: ${l}</b><br>${fmt(c[k] / 1e6, 3)} ms, ${pct(c[k] / T)} % of the stage` +
+          (j && ref.classes[st][k] ? `<br>${(c[k] / ref.classes[st][k]).toFixed(2)}x the 8 x 8 time` : ""));
+        svg.append(rect);
+        if (w > 40) { const t = sv("text", { x: x + w / 2, y: y + 12, "text-anchor": "middle", "font-size": 10.5,
+            style: `fill:${k === "attn" ? css("--sel") : "#fff"}` }); t.textContent = `${pct(c[k] / T)}%`; svg.append(t); }
+        x += w; });
+      const t = sv("text", { x: x + 8, y: y + 12 }); t.innerHTML = `<tspan class="ink">${fmt(T / 1e6, 2)} ms</tspan>`; svg.append(t);
+    });
+  });
+  const cell = v => `<td class="n">${v}</td>`;
+  const sh = (c, k) => tot(c) ? pct(c[k] / tot(c)) : "–";
+  $("#regionKindTable").innerHTML = `<tr><th>stage</th>${KINDS.map(([, l]) => `<th class="n">${l}, ms 8 x 8 / ${reg.rx} x ${reg.ry}</th>`).join("")}${KINDS.map(([, l]) => `<th class="n" title="class time / stage time">share ${l}, % 8 x 8 / ${reg.rx} x ${reg.ry}</th>`).join("")}${KINDS.map(([, l]) => `<th class="n" title="class time on the region / at 8 x 8">x 8x8 ${l}</th>`).join("")}</tr>` +
+    ["W1"].concat(R.stages).map(st => { const a = ref.classes[st], b = reg.classes[st];
+      return `<tr${st === "W1" ? ' style="font-weight:600"' : ""}><td>${st === "W1" ? "W1 (call)" : st}</td>` +
+        KINDS.map(([k]) => cell(`${fmt(a[k] / 1e6, 3)} / ${fmt(b[k] / 1e6, 3)}`)).join("") +
+        KINDS.map(([k]) => cell(`${sh(a, k)} / ${sh(b, k)}`)).join("") +
+        KINDS.map(([k]) => cell(a[k] ? (b[k] / a[k]).toFixed(2) + "x" : "–")).join("") + "</tr>"; }).join("");
 }
 function renderRegionDetail(reg) {
   const d = $("#regionDetail"); const R = DATA.regions; const k = R.keys.find(x => x.key === RS.key);
@@ -873,7 +918,8 @@ function writeHash() {
 }
 readHash();
 detectServer().then(() => { renderAll(); const P = panes().find(P => P.st.kernel); if (P) P.q(".detail").scrollIntoView({ block: "start" }); });
-addEventListener("resize", () => panes().forEach(P => { renderStageCharts(P); renderBudget(P); renderKinds(P); if (P.st.kernel) renderDetail(P, true); }));
+addEventListener("resize", () => { panes().forEach(P => { renderStageCharts(P); renderBudget(P); renderKinds(P); if (P.st.kernel) renderDetail(P, true); });
+  const reg = DATA.regions && DATA.regions.regions.find(r => r.name === RS.region); if (reg) renderRegionKinds(reg); });
 </script>
 </body>
 </html>
