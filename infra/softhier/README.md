@@ -29,6 +29,7 @@ kernels that ship with GVSoC. Design: `docs/designs/smolvla-softhier-baseline.md
 | `stamp.py` | `write <arch>`, `check <arch>` (exit 0 match, 1 with the difference), `permalinks`, `series-hash` |
 | `gvsoc_env.sh` | sourced by the scripts: PATH, PYTHONPATH, SYSTEMC_HOME, LD_LIBRARY_PATH as GVSoC's `sourceme.sh` sets them, plus the uv venv |
 | `require_sim.sh` | sourced by every run script: `require_sim <arch> [run_dir]` refuses unless `stamp.py check <arch>` passes and copies the stamp into the run folder; `sim_lock` holds a lock on the tree (one build or run at a time); unsets `SOFTHIER_IDEAL_HBM` |
+| `gvsoc_run_cached.sh` | plain (untraced) run used by `run_kernel.sh`: reuses a cached `gvsoc_config.json` (`$SOFTHIER_HOME/.shvla_cfg_cache`, keyed by stamp, generator scripts, gapy arguments, the binary's `_start` and the generators' environment variables) and execs `gvsoc_launcher` directly, skipping ~10 s of gapy per run; a miss runs gapy and stores its config; `SHVLA_CFG_CACHE=0` disables it |
 | `pyproject.toml`, `uv.lock` | Python 3.12 environment for GVSoC's tools (not a package); setuptools is pinned `<81` because GVSoC's `reggen` imports `pkg_resources` |
 
 Usage, from the repo root, after `source infra/env.sh`:
