@@ -46,12 +46,13 @@ from math import gcd
 from pathlib import Path
 
 from . import constants, kernel_model as KM
-from .region import FULL, HW, Region, attn_group_heads
+from .region import FULL, HW, SPATZ_CORES, Region, attn_group_heads
 
 EDGES_GEMM = ("west", "south", "west")             # X, W, Z of the stage-1 sweeps (preload.h of every sweep run)
 EDGES_ATTN = ("west", "south", "south", "west")    # Q, K, V, O
 ROW_TYPES = ("rmsnorm", "layernorm", "activation", "elt_default", "elt_pipeline", "rope")
-ROW_BLOCK = {"layernorm": 4}                       # rows a cluster takes at once (LayerNorm.h block_tokens)
+ROW_BLOCK = {"layernorm": SPATZ_CORES}             # rows a cluster takes at once (LayerNorm.h block_tokens =
+                                                   # ARCH_SPATZ_ATTACED_CORES: 4 on H1, 8 on H1b)
 
 
 @dataclass(frozen=True)

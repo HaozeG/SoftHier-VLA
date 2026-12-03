@@ -246,7 +246,7 @@ def pool(key, rs, vs, pick, allow_async=ASYNC_ON_REGION):
         # row kernels (D7, D7a): default parameters, Eltwise with both schedules; model = cost_model.row_ns on R
         # (diagnostic only: every candidate runs)
         m, n = int(run["cfg"]["m_size"]), int(run["cfg"]["n_size"])
-        cs = [dict(c, strategy="row") for c, _ in P.row_default_cands(run, R)]
+        cs = [dict(c, strategy="row") for c, _ in P.row_default_cands(run, R)] if RG.row_legal(run["kernel"], n) else []
         for c in cs:
             typ = (("elt_pipeline" if c["pipeline"] else "elt_default") if run["kernel"] == "elt"
                    else ROW_TYPE[run["kernel"]])

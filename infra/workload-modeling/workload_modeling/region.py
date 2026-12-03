@@ -350,6 +350,19 @@ def attn_row_tile(region: Region, kernels: str | None = None) -> int:
     return ATTN_ROW_TILE if attn_kernels(region, kernels) == "region" else ATTN_ROW_TILE_STAGE1
 
 
+# ------------------------------------------------------------------------------------------- row-kernel legality
+# Row kernels that split a row's elements over the Spatz cores (slice = N / ARCH_SPATZ_ATTACED_CORES, no remainder
+# handling): Activation.h (vlen = token_embedded_length / cores), RoPE.h, Eltwise.h's RoPE slice. The row length must be
+# a multiple of the Spatz count (4 on H1, 8 on H1b, SPATZ_CORES); every W1 row shape is (N in 32 ... 12288).
+# LayerNorm and RMSNorm give whole rows to cores (LayerNorm blocks of SPATZ_CORES rows, any row count).
+ROW_SPLIT_KERNELS = ("acti", "rope", "elt")
+
+
+def row_legal(kernel: str, n: int, region: Region = None) -> bool:
+    """Row kernel with default parameters legal for rows of n elements (region-independent)."""
+    return kernel not in ROW_SPLIT_KERNELS or n % SPATZ_CORES == 0
+
+
 def attn_legal(c: dict, hkv: int, region: Region, kernels: str | None = None) -> bool:
     """FlatAttention setting legal on the region: group fits (C2, C3), heads covered (C9 / R-C9b), row tile
     (C9 / L5), async only with even head counts per group (L4)."""
