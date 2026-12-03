@@ -90,7 +90,7 @@ PILOT_REGIONS = ["4x4", "2x4"]
 ASYNC_ON_REGION = True
 # S7 set: every W1 run key of h1_psweep (plan_sweep_pick_w1_h1.csv) on the wave A regions (§9.2), in run order
 # (4x4 and 2x2 first). Results results/region_sweep_h1.csv, runs region-s7/.
-S7_REGIONS = ["4x4", "2x2", "8x4", "4x8", "4x2"]
+S7_REGIONS = ["4x4", "2x2", "8x4", "4x8", "4x2", "8x2"]  # wave A + 8x2 (owner, 2026-12-03)
 S7_TOP = 4
 # S6 runs reused in S7: same (key, region, cand) with an identical config file, status ok, not async (S1b changed only
 # async attention builds with Tc > 1 or sx = 1, and the templates; GEMM and synchronous attention binaries unchanged)
@@ -570,7 +570,12 @@ def analyse(rows):
 
 
 def s2_times():
-    """8x8 reference: the S2 rerun time (new_ns) of each W1 pick, matched by the pick's run folder."""
+    """8x8 reference: the S2 rerun time (new_ns) of each W1 pick, matched by the pick's run folder. With the S2b
+    overlay (results/baseline_s2b_h1.csv, baseline_s2b.py): the revised h1_psweep W1 pick and its fixed-kernel time
+    (the S2 rerun, or for a reselected key the S2b rerun of the new pick)."""
+    from workload_modeling import baseline_rev as BR
+    if (RES / BR.OVERLAY).exists():
+        return {p["key"]: (int(p["time_ns"]), p["cand"], int(p["time_ns_stage1"])) for p in BR.picks("h1_psweep")}
     rr = {r["old_run_dir"]: r for r in csv.DictReader(open(RES / "region_regress_h1.csv", newline=""))}
     out = {}
     for r in csv.DictReader(open(RES / "plan_sweep_pick_w1_h1.csv", newline="")):
