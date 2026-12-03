@@ -6,7 +6,7 @@ Companion to [smolvla-op-graph.md](smolvla-op-graph.md) and [smolvla-op-graph-w1
 
 Labels: kernel times, sweep rows and trace events are *measured*; the valid space counts come from the drivers' candidate generators (*inference*); MFU factors, the time budget and busy fractions are *estimate*; composed call and stage times are sums of measured kernel times (*estimate*: no overlap). Kernel HBM bytes per edge are *measured* (DRAMSys counters of the run minus the preload writes and the output-check reads, `infra/kernel-runs/hbm_bytes.py`); the bandwidth utilization BWU_traffic is *estimate*. Operator properties (arithmetic intensity, activation and weight size) come from the op model and say what the algorithm needs; utilizations (MFU, BWU_traffic) say which hardware limit a run sits under. Neither ranks settings.
 
-**Revised baseline (S2b):** the stage-1 splitK times were revised for the SummaGEMM splitK race fix (R-C5b, kernel `c4f8bcc`): the picks rerun on the fixed kernels (S2), splitK keys reselected (`infra/kernel-runs/results/baseline_s2b_h1.csv`). Stage-1 composed values: `h1_plan` 39.156 ms, `h1_plan_w1b` 40.713 ms, `h1_psweep` 32.713 ms, `h1_psweep_w1b` 31.575 ms. Candidate times shown are on the fixed kernels where the run was rerun (S2, S2b), else stage 1.
+**Revised baseline (S2b):** the stage-1 splitK times were revised for the SummaGEMM splitK race fix (R-C5b, kernel `c4f8bcc`): picks timed on the fixed kernels where S2 / S2b reran them, splitK keys reselected (`infra/kernel-runs/results/baseline_s2b_h1.csv`). Stage-1 composed values: `h1_plan` 39.156 ms, `h1_plan_w1b` 40.713 ms, `h1_psweep` 32.713 ms, `h1_psweep_w1b` 31.575 ms. Candidate times shown are on the fixed kernels where the run was rerun (S2, S2b), else stage 1.
 
 **Checks:** 466 of 466 pass (list in [the appendix](#appendix-checks)); the region plan's 654 of 654 on [region-mapping-h1.md](region-mapping-h1.md).
 
@@ -159,7 +159,7 @@ cameras one by one. `h1_plan` in `constants.yaml`. Composed call 39.65 ms, MFU 1
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitK_x4y2g8_t128x64x32` | 10.93 | 0.175 | 2 (1) | n_tile 96->64; k_tile 40->32; size 256x384x320->256x512x512; group gap X = 64x256x2 B (head-major) | `splitK_x4y2g8_t128x32x32` (29,202 bad) |
 | `expert.gemm_50x2048x720` | 320 | `splitK_x8y1g8_t50x128x90` | 12.65 | 4.047 | 2 (2) | – | – |
 | `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x4y1g16_t50x64x45` | 6.24 | 0.998 | 2 (1) | n_tile 96->64; size 50x384x720->50x512x720 | `splitK_x4y1g16_t50x32x45` (6,081 bad) |
-| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` | 3.36 | 0.034 | 2 (1) | upstream opt() setting(s) splitK_x1y1g16_t50x32x45 fail the output check (also in gemm_upstream_h1.csv, gemm_smallm_h1.csv); fastest passing earlier setting added | `splitK_x1y1g16_t50x32x45` (1,536 bad) |
+| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` | 3.36 | 0.034 | 2 (2) | upstream opt() setting(s) splitK_x1y1g16_t50x32x45 fail the output check (also in gemm_upstream_h1.csv, gemm_smallm_h1.csv); fastest passing earlier setting added | – |
 | `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` | 9.40 | 0.094 | 1 (1) | – | – |
 | `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` | 11.13 | 1.782 | 1 (1) | – | – |
 | `expert.gemm_50x720x32_pXs` | 10 | `splitK_x8y1g8_t50x96x4` | 4.18 | 0.042 | 1 (1) | – | – |
@@ -277,7 +277,7 @@ cameras batched. `h1_plan_w1b` in `constants.yaml`. Composed call 41.21 ms, MFU 
 | `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | `splitK_x4y2g8_t128x64x32` | 10.93 | 0.175 | 2 (1) | n_tile 96->64; k_tile 40->32; size 256x384x320->256x512x512; group gap X = 64x256x2 B (head-major) | `splitK_x4y2g8_t128x32x32` (29,202 bad) |
 | `expert.gemm_50x2048x720` | 320 | `splitK_x8y1g8_t50x128x90` | 12.65 | 4.047 | 2 (2) | – | – |
 | `expert.gemm_50x320x720_zto_pZs` | 160 | `splitK_x4y1g16_t50x64x45` | 6.24 | 0.998 | 2 (1) | n_tile 96->64; size 50x384x720->50x512x720 | `splitK_x4y1g16_t50x32x45` (6,081 bad) |
-| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` | 3.36 | 0.034 | 2 (1) | upstream opt() setting(s) splitK_x1y1g16_t50x32x45 fail the output check (also in gemm_upstream_h1.csv, gemm_smallm_h1.csv); fastest passing earlier setting added | `splitK_x1y1g16_t50x32x45` (1,536 bad) |
+| `expert.gemm_50x32x720` | 10 | `splitK_x1y2g32_t32x32x32` | 3.36 | 0.034 | 2 (2) | upstream opt() setting(s) splitK_x1y1g16_t50x32x45 fail the output check (also in gemm_upstream_h1.csv, gemm_smallm_h1.csv); fastest passing earlier setting added | – |
 | `expert.gemm_50x720x1440` | 10 | `splitK_x8y1g8_t50x96x96` | 9.40 | 0.094 | 1 (1) | – | – |
 | `expert.gemm_50x720x2048` | 160 | `splitK_x8y1g8_t50x96x128` | 11.13 | 1.782 | 1 (1) | – | – |
 | `expert.gemm_50x720x32_pXs` | 10 | `splitK_x8y1g8_t50x96x4` | 4.18 | 0.042 | 1 (1) | – | – |
@@ -394,7 +394,7 @@ Operator properties (op model, logical shapes, each tensor once, 2 B per element
 | `expert.flatattention_15x50x291x64` | expert.self_qk | `attn_s4x2_b128x384` | collective | 40 | 24.62 | 100.9 | 0.564 | 0.000 | 1.8 | 0.30 | 0.62 | 0.10 | 7.8 (3.9 / 11.7) | 2 (1) | selected |
 | `prefix.flatattention_15x241x241x64` | prefix.qk | `attn_s2x4_b256x256` | collective | 40 | 26.00 | 184.3 | 1.234 | 0.000 | 6.7 | 0.89 | 0.62 | 0.12 | 7.4 (7.4 / 7.4) | 2 (1) | selected |
 | `vision.flatattention_36x1024x1024x64` | vision.qk | `attn_s8x8_b1024x1024` | collective | 64 | 419.70 | 522.0 | 18.874 | 0.000 | 17.9 | 1.00 | 1.00 | 0.18 | 4.4 (4.4 / 4.4) | 1 (1) | selected |
-| `expert.gemm_50x32x720` | expert.action_out_proj | `splitK_x1y2g32_t32x32x32` | splitK, non-square groups | 64 | 3.36 | 19.0 | 0.075 | 0.046 | 0.5 | 0.27 | 1.00 | 0.02 | 5.8 (7.8 / 3.9) | 2 (1) | selected |
+| `expert.gemm_50x32x720` | expert.action_out_proj | `splitK_x1y2g32_t32x32x32` | splitK, non-square groups | 64 | 3.36 | 19.0 | 0.075 | 0.046 | 0.5 | 0.27 | 1.00 | 0.02 | 5.8 (7.8 / 3.9) | 2 (2) | selected |
 | `expert.gemm_50x320x720_zto_pZs` | expert.self_k_proj, expert.self_v_proj | `splitK_x4y1g16_t50x64x45` | splitK, non-square groups | 64 | 6.24 | 40.8 | 0.104 | 0.461 | 2.8 | 0.34 | 1.00 | 0.08 | 16.3 (7.6 / 24.9) | 2 (1) | selected |
 | `expert.gemm_50x720x32_pXs` | expert.action_in_proj | `splitK_x8y1g8_t50x96x4` | splitK, non-square groups | 64 | 4.18 | 19.0 | 0.075 | 0.046 | 0.4 | 0.07 | 1.00 | 0.06 | 3.8 (4.1 / 3.6) | 1 (1) | selected |
 | `expert.gemm_50x720x720` | expert.time_mlp_out | `splitK_x8y1g8_t50x96x90` | splitK, non-square groups | 64 | 6.51 | 43.9 | 0.144 | 1.037 | 6.1 | 0.51 | 1.00 | 0.12 | 19.4 (5.5 / 33.3) | 1 (1) | selected |
@@ -867,7 +867,7 @@ Upstream (soft_hier_je 4610405, frozen in `infra/kernel-runs/results/kernel_inte
 | pick | `expert.gemm_50x720x2048` | pass | fastest checked of 1 plan run(s) = splitK_x8y1g8_t50x96x128 (11,135 ns); constants h1_plan 11,135 ns |
 | placement | `expert.gemm_50x720x2048 / splitK_x8y1g8_t50x96x128 @50x720x2048` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x720x2048 / splitK_x8y1g8_t50x96x128 @50x720x2048` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
-| pick | `expert.gemm_50x32x720` | pass | fastest checked of 1 plan run(s) = splitK_x1y2g32_t32x32x32 (3,363 ns); constants h1_plan 3,363 ns |
+| pick | `expert.gemm_50x32x720` | pass | fastest checked of 2 plan run(s) = splitK_x1y2g32_t32x32x32 (3,363 ns); constants h1_plan 3,363 ns |
 | placement | `expert.gemm_50x32x720 / splitK_x1y2g32_t32x32x32 @50x32x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | placement | `expert.gemm_50x32x720 / splitK_x1y2g32_t32x32x32 @50x32x720` | pass | 64 clusters from the kernel's group placement, 64 with redmule activity in the trace |
 | pick | `expert.eltwise_bias_50x32` | pass | fastest checked of 1 plan run(s) = default (1,213 ns); constants h1_plan 1,213 ns |

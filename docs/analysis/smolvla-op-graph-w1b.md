@@ -132,7 +132,7 @@ Hardware: H1, `infra/kernel-runs/arch/arch_h1.py` (`constants.yaml` section `arc
 
 Every time comes from a run whose output check passed on all 64 clusters. Where upstream's own setting fails the check, the nearest passing setting is used and recorded per run (`results/plan_runs_h1.csv`, column fix).
 
-**Revised baseline (S2b):** the stage-1 splitK times were revised for the SummaGEMM splitK race fix (R-C5b, kernel `c4f8bcc`): the picks rerun on the fixed kernels (S2), splitK keys reselected (`infra/kernel-runs/results/baseline_s2b_h1.csv`). Stage-1 composed values: `h1_plan_w1b` 40.713 ms, `h1_psweep_w1b` 31.575 ms.
+**Revised baseline (S2b):** the stage-1 splitK times were revised for the SummaGEMM splitK race fix (R-C5b, kernel `c4f8bcc`): picks timed on the fixed kernels where S2 / S2b reran them, splitK keys reselected (`infra/kernel-runs/results/baseline_s2b_h1.csv`). Stage-1 composed values: `h1_plan_w1b` 40.713 ms, `h1_psweep_w1b` 31.575 ms.
 
 It is on H1 with DRAMSys HBM, not PR1's arch with ideal HBM.
 

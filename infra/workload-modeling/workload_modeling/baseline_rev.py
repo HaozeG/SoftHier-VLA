@@ -99,6 +99,6 @@ def note(groups: tuple[str, ...]) -> str:
     if not vals:
         return ""
     return ("**Revised baseline (S2b):** the stage-1 splitK times were revised for the SummaGEMM splitK race fix "
-            f"(R-C5b, kernel `{FIX_COMMIT}`): the picks rerun on the fixed kernels (S2), splitK keys reselected "
+            f"(R-C5b, kernel `{FIX_COMMIT}`): picks timed on the fixed kernels where S2 / S2b reran them, splitK keys reselected "
             "(`infra/kernel-runs/results/baseline_s2b_h1.csv`). Stage-1 composed values: "
             + ", ".join(f"`{g}` {v:.3f} ms" for g, v in vals) + ".")
