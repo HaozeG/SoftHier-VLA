@@ -17,6 +17,9 @@ so another candidate of the same key may now be the fastest. This driver reselec
     may become the pick and the revised value is a fixed-kernel run (non-square groups move by code placement,
     S2). Candidates slower than T in stage 1 cannot win and are not rerun. New pick = the fastest candidate that
     passed the check, by fixed-kernel time where it has one, else its stage-1 time.
+  * h1_plan keys whose pick is a recorded fallback (upstream's own settings failed the check in stage 1): those
+    failed upstream settings are rerun too, to see whether the race caused the failure; the rule (fastest passing
+    candidate, fallback included) is kept.
   * A rerun whose kernel_cfg.py is byte-identical to that of a folder S2 already reran reuses the S2 run.
 
 Revised value of every key: the fixed-kernel time of its pick where there is one (S2 or here), else the stage-1
@@ -104,6 +107,12 @@ def reruns_needed():
             cs = candidates(sel, p, runs)
             mine = [r for r in cs if r["run_dir"] == p["run_dir"]]
             assert len(mine) == 1, (g, p["key"])
+            if sel == "upstream" and mine[0]["fix"].startswith("upstream opt() setting(s)"):
+                # recorded fallback (plan_runs.fallback): upstream's own settings failed the check in stage 1;
+                # the race may have caused that, so they are rerun (the pick rule, fastest passing, is kept)
+                for r in cs:
+                    if r is not mine[0] and splitk(r) and r["status"] != "ok":
+                        todo.setdefault(r["run_dir"], (r, f"failed upstream setting ({g} {p['key']}, fallback pick)"))
             if not splitk(mine[0]):
                 continue
             x = s2.get(p["run_dir"])
