@@ -22,7 +22,8 @@ overlaps, sync not covered by a unit, and the remainder (scalar control, waiting
 Active cluster = any RedMulE / iDMA / Spatz event in the window. Critical cluster = the active cluster whose last
 unit event ends latest. RedMulE calls give padded MACs (M-N-K of each call) and the in-call utilization
 (MACs / (cycles x 1,024)). iDMA transfers are grouped as in cost_inputs.trace (load / store per tensor, bcast,
-red); HBM transfers are binned per edge (preload.h places each tensor on an edge) to get the demand per 1 us.
+red); HBM transfers are attributed to an edge (preload.h places each tensor on an edge): bytes, mean rate and the share of
+the window with at least one transfer of that edge in flight.
 The perfetto.json files are read line by line (the 8 x 8 vision attention trace is 0.5 GB).
 """
 import argparse
@@ -56,7 +57,6 @@ KEYS_8X4 = ["expert.gemm_50x2048x720", "vision.gemm_1024x768x3072", "vision.gemm
 # traced last: the 4 x 4 vision attention (251 us, the largest trace)
 LAST = ("4x4", "vision.flatattention_12x1024x1024x64")
 HBM_EDGE_GBPS = 512.0           # 8 channels x 64 GB/s per edge (arch_h1.py hbm_chan_placement [8,0,0,8])
-BIN_NS = 1000.0
 TL_STEPS = 3                    # timeline: this many RedMulE calls of one cluster
 
 
@@ -75,17 +75,19 @@ def targets():
                     measured_ns=int(p["ref_8x8_ns"]))
         if f["run_dir_fixed"] and f["attribution"] != "identical":
             src = Path(f["run_dir_fixed"])
-            out.append(dict(base, src=str(src), dir=str(TRACES / "8x8" / k / base["cand"]), how="retrace (fixed kernel)"))
+            out.append(dict(base, src=str(src), dir=str(TRACES / "8x8" / k / base["cand"]), how="retrace (fixed kernel)",
+                            hbm_dirs=[str(src), f["run_dir"]]))
         else:
             name = f"plan:plan_sweep/{vid[k]}/{base['cand']}"
             s = stage1[name]
             assert s["status"] == "ok", name
-            out.append(dict(base, src="", dir=s["dir"], how="stage-1 trace"))
+            out.append(dict(base, src="", dir=s["dir"], how="stage-1 trace",
+                            hbm_dirs=[x for x in (f["run_dir_fixed"], f["run_dir"]) if x]))
         for R in ("4x4",) + (("8x4",) if k in KEYS_8X4 else ()):
             p = picks[(k, R)]
             out.append(dict(key=k, kernel=p["kernel"], count=int(p["count"]), region=R, cand=p["cand"],
                             measured_ns=int(p["measured_ns"]), src=p["run_dir"],
-                            dir=str(TRACES / R / k / p["cand"]), how="trace (region kernel)"))
+                            dir=str(TRACES / R / k / p["cand"]), how="trace (region kernel)", hbm_dirs=[p["run_dir"]]))
     out.sort(key=lambda t: (t["region"], t["key"]) == LAST)
     return out
 
@@ -267,10 +269,9 @@ def analyse(t):
     mac = sum(x[4] for x in calls)
     rm_ns = sum(x[2] - x[1] for x in calls)
     uti_printed = sum(x[3] * (x[2] - x[1]) for x in calls) / rm_ns if rm_ns else None
-    # iDMA: groups as cost_inputs.trace, plus HBM demand per edge and 1 us bin
-    groups, nb = {}, int(T // BIN_NS) + 1
-    bins = {e: [0.0] * nb for e in ("west", "south")}
-    lbins = {e: [0.0] * nb for e in ("west", "south")}           # HBM loads only
+    # iDMA: groups as cost_inputs.trace; HBM transfers per edge (bytes, and the time with >= 1 transfer outstanding)
+    groups = {}
+    hbm_iv = {"west": [], "south": []}
     hbm_tot = {"west": 0.0, "south": 0.0}
     for c, s, e, info in dma:
         if not (t0 <= s < t1):
@@ -290,29 +291,34 @@ def analyse(t):
                     continue            # the output check reading back output / golden
             b = size * rep
             groups.setdefault(f"{k}:{nm}" if nm else k, []).append((e - s, b, CI.burst_bytes(size) * rep, c))
-            if edge in bins:
+            if edge in hbm_iv:
                 hbm_tot[edge] += b
-                # spread the bytes uniformly over the transfer's duration
-                lo, hi = s - t0, max(e - t0, s - t0 + 1e-3)
-                for i in range(int(lo // BIN_NS), min(nb, int(hi // BIN_NS) + 1)):
-                    ov = min(hi, (i + 1) * BIN_NS) - max(lo, i * BIN_NS)
-                    if ov > 0:
-                        bins[edge][i] += b * ov / (hi - lo)
-                        if k == "load":
-                            lbins[edge][i] += b * ov / (hi - lo)
+                hbm_iv[edge].append((s, e))
     dma_groups = {g: dict(n=len(v), clusters=len({x[3] for x in v}), dur=med([x[0] for x in v]),
                           bytes=statistics.median(x[1] for x in v),
                           dur_minus_link=med([x[0] - x[2] / CI.LINK for x in v]),
                           gbps=round(statistics.median(x[1] / x[0] for x in v if x[0] > 0), 1))
                   for g, v in sorted(groups.items())}
-    full_bins = max(1, int(T // BIN_NS))
-    hbm = {e: dict(trace_bytes=round(hbm_tot[e]),
-                   peak_bin_gbps=round(max(bins[e][:full_bins]) / BIN_NS, 1),
-                   peak_load_bin_gbps=round(max(lbins[e][:full_bins]) / BIN_NS, 1),
-                   mean_gbps=round(hbm_tot[e] / T, 1),
-                   bins_over_half_peak=sum(1 for x in bins[e][:full_bins] if x / BIN_NS > HBM_EDGE_GBPS / 2),
-                   n_bins=full_bins) for e in bins}
-    meas = hbm_row(t["src"] or t["dir"]) if t["region"] != "8x8" else None
+    # mean = trace bytes / T (the trace's BWU_traffic numerator); outstanding = share of the window with at least one
+    # HBM transfer of that edge in flight; rate while outstanding = bytes / outstanding time (what the edge delivers
+    # while it has work; far below the peak = latency-bound, near it = bandwidth-bound)
+    hbm = {}
+    for e_ in hbm_iv:
+        out_ns = length(union(hbm_iv[e_], t0, t1))
+        hbm[e_] = dict(trace_bytes=round(hbm_tot[e_]), mean_gbps=round(hbm_tot[e_] / T, 1),
+                       bwu_trace=round(hbm_tot[e_] / T / HBM_EDGE_GBPS, 4), outstanding=round(out_ns / T, 4),
+                       gbps_while_outstanding=round(hbm_tot[e_] / out_ns, 1) if out_ns else None,
+                       transfers=len(hbm_iv[e_]))
+    # MFU as a product: region RedMulE busy (all clusters of the region, inactive ones at 0) x in-call utilization x
+    # logical / padded MACs (= the measured MFU at the traced time, up to the uti rounding)
+    lmac = logical_mac(t["key"])
+    mfu = None
+    if lmac and rm_ns:
+        busy_r = rm_ns / (len(inr) * T)
+        mfu = dict(logical_mac=lmac, busy_region=round(busy_r, 4), uti_call=round(mac / (1024.0 * rm_ns), 4),
+                   pad=round(lmac / mac, 4), product=round(busy_r * mac / (1024.0 * rm_ns) * lmac / mac, 4),
+                   measured=round(lmac / (1024.0 * len(inr) * t["measured_ns"]), 4))
+    meas = next((h for h in map(hbm_row, t["hbm_dirs"]) if h), None)
     ent = dict(key=t["key"], kernel=t["kernel"], count=t["count"], region=t["region"], cand=t["cand"],
                measured_ns=t["measured_ns"], traced_ns=T, trace_dir=str(d), how=t["how"],
                src_run=t["src"], commit=(d / "kernel_repo_commit.txt").read_text().split()[0]
@@ -325,15 +331,28 @@ def analyse(t):
                             uti_w=round(mac / (1024.0 * rm_ns), 4) if rm_ns else None,
                             uti_printed_w=round(uti_printed, 4) if rm_ns else None,
                             call_ns_median=med([x[2] - x[1] for x in calls])),
-               dma=dma_groups, hbm=hbm, typical_cluster=typ,
+               dma=dma_groups, hbm=hbm, typical_cluster=typ, mfu=mfu,
                timeline=timeline(ev, rm_calls, crit, typ, t0, t1))
     if t["kernel"] == "gemm":
         ent["ksteps"] = ksteps(ev, rm_calls, crit, t0, t1)
         ent["model"] = gemm_model(t, d, R)
     if meas:
         ent["hbm_bytes_measured"] = meas
+        ent["bwu_measured"] = {e_: round(meas[e_] / t["measured_ns"] / HBM_EDGE_GBPS, 4) for e_ in meas}
     ent["header_region_ok"] = RG.header_region_ok(d, t["kernel"], R)
     return ent
+
+
+def logical_mac(key):
+    """MACs of the operator from its run-key shape: GEMM M x N x K; FlatAttention heads x Sq x Skv x d, twice
+    (Q K^T and P V). None for row kernels."""
+    m = re.search(r"\.gemm_(\d+)x(\d+)x(\d+)", key)
+    if m:
+        return int(m[1]) * int(m[2]) * int(m[3])
+    m = re.search(r"\.flatattention_(\d+)x(\d+)x(\d+)x(\d+)", key)
+    if m:
+        return 2 * int(m[1]) * int(m[2]) * int(m[3]) * int(m[4])
+    return None
 
 
 def gemm_model(t, d, R):
@@ -392,13 +411,13 @@ def ksteps(ev, rm_calls, c, t0, t1):
 
 def timeline(ev, rm_calls, crit, typ, t0, t1):
     """Intervals (ns from the window start) of two clusters' units (the critical and the typical one) over a few
-    RedMulE calls of the critical cluster, or the first 3 us (row kernels), for the ASCII timeline of the page."""
+    RedMulE calls of the critical cluster, or the whole window (few calls, row kernels), for the ASCII timeline."""
     calls = sorted(s for cc, s, *_ in rm_calls if cc == crit and t0 <= s < t1)
     if len(calls) > TL_STEPS + 2:
         i = min(2, len(calls) - TL_STEPS - 1)
         lo, hi = calls[i] - 200.0, calls[i + TL_STEPS] - 200.0
     else:
-        lo, hi = t0, min(t1, t0 + 3000.0)
+        lo, hi = t0, t1
     out = dict(lo=round(lo - t0, 1), hi=round(hi - t0, 1), clusters={})
     for name, c in (("critical", crit), ("typical", typ)):
         out["clusters"][name] = dict(cluster=c, **{u: [[round(s - t0, 1), round(e - t0, 1)]

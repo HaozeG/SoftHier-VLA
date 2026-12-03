@@ -1,0 +1,3490 @@
+{
+ "4x4/expert.gemm_50x2048x720": {
+  "active_in_region": 16,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.5186,
+   "west": 0.1728
+  },
+  "cand": "splitN_x2y1g8_t64x128x256",
+  "commit": "d4577248b2db0e2cca39dbce83c0e6ac6a73519b",
+  "count": 320,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 0.9137,
+   "idma": 0.543,
+   "redmule": 0.5593,
+   "rest": 0.1784,
+   "rm_dma": 0.3217,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.0457,
+   "sync_only": 0.041,
+   "work": 0.7806
+  },
+  "critical_cluster": 27,
+  "dma": {
+   "bcast": {
+    "bytes": 32768.0,
+    "clusters": 8,
+    "dur": 261.0,
+    "dur_minus_link": 5.0,
+    "gbps": 125.5,
+    "n": 24
+   },
+   "load:W": {
+    "bytes": 65536.0,
+    "clusters": 16,
+    "dur": 1159.0,
+    "dur_minus_link": 647.0,
+    "gbps": 56.5,
+    "n": 48
+   },
+   "load:X": {
+    "bytes": 32768.0,
+    "clusters": 8,
+    "dur": 511.5,
+    "dur_minus_link": 255.5,
+    "gbps": 64.2,
+    "n": 24
+   },
+   "store:Z_E": {
+    "bytes": 16384.0,
+    "clusters": 16,
+    "dur": 457.5,
+    "dur_minus_link": 329.5,
+    "gbps": 36.0,
+    "n": 16
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.5187,
+    "gbps_while_outstanding": 469.7,
+    "mean_gbps": 265.6,
+    "outstanding": 0.5655,
+    "trace_bytes": 3145728,
+    "transfers": 48
+   },
+   "west": {
+    "bwu_trace": 0.1729,
+    "gbps_while_outstanding": 351.5,
+    "mean_gbps": 88.5,
+    "outstanding": 0.2519,
+    "trace_bytes": 1048576,
+    "transfers": 40
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 3144812,
+   "west": 1047773
+  },
+  "header_region_ok": true,
+  "how": "trace (region kernel)",
+  "kernel": "gemm",
+  "key": "expert.gemm_50x2048x720",
+  "ksteps": {
+   "call": 2208.0,
+   "call_dma_overlap": 1905.0,
+   "dma": 1926.0,
+   "n": 2,
+   "rest": 189.0,
+   "step": 2487.0,
+   "step_p90": 2472.0,
+   "step_sum": 4974,
+   "sync_only": 69.0
+  },
+  "measured_ns": 11844,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 0.8911,
+   "idma": 0.4402,
+   "redmule": 0.5593,
+   "rest": 0.1614,
+   "rm_dma": 0.2712,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.1648,
+   "sync_only": 0.1099,
+   "work": 0.7282
+  },
+  "mfu": {
+   "busy_region": 0.5593,
+   "logical_mac": 73728000,
+   "measured": 0.3799,
+   "pad": 0.7324,
+   "product": 0.3799,
+   "uti_call": 0.9275
+  },
+  "model": {
+   "c_0": 510.0,
+   "c_k": 538.0,
+   "c_mn": 820.0,
+   "c_mn_red": 359.0,
+   "est_ns": 14754,
+   "group": [
+    2,
+    1,
+    8
+   ],
+   "k_iter": 3,
+   "kstep_residual": -432.2,
+   "n_kstep": 3,
+   "n_mnstep": 1,
+   "padded": [
+    64,
+    2048,
+    768
+   ],
+   "strategy": "splitN",
+   "t_call": 2208.0,
+   "t_dma": 3001.0,
+   "t_hbm": 6144.0,
+   "t_red": 0.0,
+   "tile": [
+    64,
+    128,
+    256
+   ]
+  },
+  "n_region": 16,
+  "phases": {
+   "first_call": 2768.0,
+   "last_call_end": 9950.0,
+   "last_event": 10822.0,
+   "n_calls": 3
+  },
+  "redmule": {
+   "call_ns_median": 2208.0,
+   "call_ns_sum": 105984,
+   "calls": 48,
+   "padded_mac": 100663296,
+   "uti_printed_w": 0.928,
+   "uti_w": 0.9275
+  },
+  "region": "4x4",
+  "src_run": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s7/4x4/expert.gemm_50x2048x720/splitN_x2y1g8_t64x128x256",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 27,
+     "idma": [
+      [
+       5.0,
+       72.0
+      ],
+      [
+       344.0,
+       899.0
+      ],
+      [
+       925.0,
+       1186.0
+      ],
+      [
+       1298.0,
+       2463.0
+      ],
+      [
+       2917.0,
+       3000.0
+      ]
+     ],
+     "redmule": [
+      [
+       2768.0,
+       3000.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       2533.0,
+       2614.0
+      ]
+     ]
+    },
+    "typical": {
+     "cluster": 0,
+     "idma": [
+      [
+       6.0,
+       73.0
+      ],
+      [
+       345.0,
+       802.0
+      ],
+      [
+       828.0,
+       1088.0
+      ],
+      [
+       1201.0,
+       2341.0
+      ],
+      [
+       2791.0,
+       3000.0
+      ]
+     ],
+     "redmule": [
+      [
+       2642.0,
+       3000.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       2410.0,
+       2488.0
+      ]
+     ]
+    }
+   },
+   "hi": 3000.0,
+   "lo": 0.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/s9/4x4/expert.gemm_50x2048x720/splitN_x2y1g8_t64x128x256",
+  "traced_ns": 11844,
+  "typical_cluster": 0
+ },
+ "4x4/vision.gemm_1024x768x3072": {
+  "active_in_region": 16,
+  "active_outside_region": 48,
+  "bwu_measured": {
+   "south": 0.1127,
+   "west": 0.0939
+  },
+  "cand": "Nosplit_x4y4g1_t128x192x192",
+  "commit": "d4577248b2db0e2cca39dbce83c0e6ac6a73519b",
+  "count": 36,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 1.0,
+   "idma": 0.4317,
+   "redmule": 0.9333,
+   "rest": 0.0236,
+   "rm_dma": 0.3989,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.0283,
+   "sync_only": 0.0102,
+   "work": 0.9661
+  },
+  "critical_cluster": 0,
+  "dma": {
+   "bcast": {
+    "bytes": 61440.0,
+    "clusters": 4,
+    "dur": 487.5,
+    "dur_minus_link": 7.5,
+    "gbps": 126.0,
+    "n": 256
+   },
+   "load:W": {
+    "bytes": 73728.0,
+    "clusters": 4,
+    "dur": 620.0,
+    "dur_minus_link": 44.0,
+    "gbps": 118.9,
+    "n": 128
+   },
+   "load:X": {
+    "bytes": 49152.0,
+    "clusters": 4,
+    "dur": 498.0,
+    "dur_minus_link": 114.0,
+    "gbps": 98.7,
+    "n": 128
+   },
+   "store:Z_E": {
+    "bytes": 49152.0,
+    "clusters": 16,
+    "dur": 845.5,
+    "dur_minus_link": 461.5,
+    "gbps": 58.2,
+    "n": 32
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.1128,
+    "gbps_while_outstanding": 459.2,
+    "mean_gbps": 57.7,
+    "outstanding": 0.1257,
+    "trace_bytes": 9437184,
+    "transfers": 128
+   },
+   "west": {
+    "bwu_trace": 0.094,
+    "gbps_while_outstanding": 381.2,
+    "mean_gbps": 48.1,
+    "outstanding": 0.1262,
+    "trace_bytes": 7864320,
+    "transfers": 160
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 9434546,
+   "west": 7861682
+  },
+  "header_region_ok": true,
+  "how": "trace (region kernel)",
+  "kernel": "gemm",
+  "key": "vision.gemm_1024x768x3072",
+  "ksteps": {
+   "call": 4768.0,
+   "call_dma_overlap": 2092.0,
+   "dma": 2092.0,
+   "n": 31,
+   "rest": 27.0,
+   "step": 4795.0,
+   "step_p90": 4842.0,
+   "step_sum": 152170,
+   "sync_only": 0.0
+  },
+  "measured_ns": 163473,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 1.0,
+   "idma": 0.019,
+   "redmule": 0.9333,
+   "rest": 0.0208,
+   "rm_dma": 0.0052,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.4977,
+   "sync_only": 0.0319,
+   "work": 0.9473
+  },
+  "mfu": {
+   "busy_region": 0.9333,
+   "logical_mac": 2415919104,
+   "measured": 0.902,
+   "pad": 1.0,
+   "product": 0.902,
+   "uti_call": 0.9664
+  },
+  "model": {
+   "c_0": 510.0,
+   "c_k": 538.0,
+   "c_mn": 820.0,
+   "c_mn_red": 359.0,
+   "est_ns": 177796,
+   "group": [
+    4,
+    4,
+    1
+   ],
+   "k_iter": 16,
+   "kstep_residual": 90.4,
+   "n_kstep": 32,
+   "n_mnstep": 2,
+   "padded": [
+    1024,
+    768,
+    3072
+   ],
+   "strategy": "Nosplit",
+   "t_call": 4768.0,
+   "t_dma": 2115.0,
+   "t_hbm": 18432.0,
+   "t_red": 0.0,
+   "tile": [
+    128,
+    192,
+    192
+   ]
+  },
+  "n_region": 16,
+  "phases": {
+   "first_call": 3119.0,
+   "last_call_end": 160057.0,
+   "last_event": 163473.0,
+   "n_calls": 32
+  },
+  "redmule": {
+   "call_ns_median": 4768.0,
+   "call_ns_sum": 2441216,
+   "calls": 512,
+   "padded_mac": 2415919104,
+   "uti_printed_w": 0.966,
+   "uti_w": 0.9664
+  },
+  "region": "4x4",
+  "src_run": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s7/4x4/vision.gemm_1024x768x3072/Nosplit_x4y4g1_t128x192x192",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 0,
+     "idma": [
+      [
+       12945.0,
+       13425.0
+      ],
+      [
+       13450.0,
+       13842.0
+      ],
+      [
+       13965.0,
+       14583.0
+      ],
+      [
+       14608.0,
+       15192.0
+      ],
+      [
+       17736.0,
+       18213.0
+      ],
+      [
+       18239.0,
+       18631.0
+      ],
+      [
+       18754.0,
+       19473.0
+      ],
+      [
+       19499.0,
+       20083.0
+      ],
+      [
+       22582.0,
+       23154.0
+      ],
+      [
+       23179.0,
+       23571.0
+      ],
+      [
+       23694.0,
+       24307.0
+      ],
+      [
+       24333.0,
+       24917.0
+      ]
+     ],
+     "redmule": [
+      [
+       12556.0,
+       12682.0
+      ],
+      [
+       12756.0,
+       17524.0
+      ],
+      [
+       17551.0,
+       22319.0
+      ],
+      [
+       22393.0,
+       26988.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       15242.0,
+       15320.0
+      ],
+      [
+       20157.0,
+       20256.0
+      ],
+      [
+       24967.0,
+       25042.0
+      ]
+     ]
+    },
+    "typical": {
+     "cluster": 3,
+     "idma": [],
+     "redmule": [
+      [
+       12556.0,
+       12679.0
+      ],
+      [
+       12753.0,
+       17521.0
+      ],
+      [
+       17548.0,
+       22316.0
+      ],
+      [
+       22390.0,
+       26988.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       12885.0,
+       15317.0
+      ],
+      [
+       17680.0,
+       20253.0
+      ],
+      [
+       22522.0,
+       25039.0
+      ]
+     ]
+    }
+   },
+   "hi": 26988.0,
+   "lo": 12556.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/s9/4x4/vision.gemm_1024x768x3072/Nosplit_x4y4g1_t128x192x192",
+  "traced_ns": 163473,
+  "typical_cluster": 3
+ },
+ "8x4/expert.gemm_50x2048x720": {
+  "active_in_region": 32,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.5527,
+   "west": 0.1152
+  },
+  "cand": "splitN_x8y1g4_t64x64x256",
+  "commit": "d4577248b2db0e2cca39dbce83c0e6ac6a73519b",
+  "count": 320,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 0.9111,
+   "idma": 0.6213,
+   "redmule": 0.3196,
+   "rest": 0.1682,
+   "rm_dma": 0.1836,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.0801,
+   "sync_only": 0.0745,
+   "work": 0.7573
+  },
+  "critical_cluster": 14,
+  "dma": {
+   "bcast": {
+    "bytes": 32768.0,
+    "clusters": 4,
+    "dur": 264.0,
+    "dur_minus_link": 8.0,
+    "gbps": 124.1,
+    "n": 12
+   },
+   "load:W": {
+    "bytes": 32768.0,
+    "clusters": 32,
+    "dur": 1952.0,
+    "dur_minus_link": 1696.0,
+    "gbps": 16.8,
+    "n": 96
+   },
+   "load:X": {
+    "bytes": 32768.0,
+    "clusters": 4,
+    "dur": 302.5,
+    "dur_minus_link": 46.5,
+    "gbps": 108.3,
+    "n": 12
+   },
+   "store:Z_E": {
+    "bytes": 8192.0,
+    "clusters": 32,
+    "dur": 641.0,
+    "dur_minus_link": 577.0,
+    "gbps": 12.8,
+    "n": 32
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.5529,
+    "gbps_while_outstanding": 486.6,
+    "mean_gbps": 283.1,
+    "outstanding": 0.5818,
+    "trace_bytes": 3145728,
+    "transfers": 96
+   },
+   "west": {
+    "bwu_trace": 0.1152,
+    "gbps_while_outstanding": 389.2,
+    "mean_gbps": 59.0,
+    "outstanding": 0.1515,
+    "trace_bytes": 655360,
+    "transfers": 44
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 3144567,
+   "west": 655672
+  },
+  "header_region_ok": true,
+  "how": "trace (region kernel)",
+  "kernel": "gemm",
+  "key": "expert.gemm_50x2048x720",
+  "ksteps": {
+   "call": 1184.0,
+   "call_dma_overlap": 1020.0,
+   "dma": 2005.5,
+   "n": 2,
+   "rest": 172.5,
+   "step": 2528.5,
+   "step_p90": 2524.0,
+   "step_sum": 5057,
+   "sync_only": 186.5
+  },
+  "measured_ns": 11113,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 0.9012,
+   "idma": 0.5813,
+   "redmule": 0.3196,
+   "rest": 0.1679,
+   "rm_dma": 0.1836,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.1119,
+   "sync_only": 0.1059,
+   "work": 0.7194
+  },
+  "mfu": {
+   "busy_region": 0.3196,
+   "logical_mac": 73728000,
+   "measured": 0.2025,
+   "pad": 0.7324,
+   "product": 0.2025,
+   "uti_call": 0.8649
+  },
+  "model": {
+   "c_0": 510.0,
+   "c_k": 538.0,
+   "c_mn": 820.0,
+   "c_mn_red": 359.0,
+   "est_ns": 12962,
+   "group": [
+    8,
+    1,
+    4
+   ],
+   "k_iter": 3,
+   "kstep_residual": -78.5,
+   "n_kstep": 3,
+   "n_mnstep": 1,
+   "padded": [
+    64,
+    2048,
+    768
+   ],
+   "strategy": "splitN",
+   "t_call": 1184.0,
+   "t_dma": 2745.0,
+   "t_hbm": 6144.0,
+   "t_red": 0.0,
+   "tile": [
+    64,
+    64,
+    256
+   ]
+  },
+  "n_region": 32,
+  "phases": {
+   "first_call": 2822.0,
+   "last_call_end": 9063.0,
+   "last_event": 10125.0,
+   "n_calls": 3
+  },
+  "redmule": {
+   "call_ns_median": 1184.0,
+   "call_ns_sum": 113664,
+   "calls": 96,
+   "padded_mac": 100663296,
+   "uti_printed_w": 0.865,
+   "uti_w": 0.8649
+  },
+  "region": "8x4",
+  "src_run": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s7/8x4/expert.gemm_50x2048x720/splitN_x8y1g4_t64x64x256",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 14,
+     "idma": [
+      [
+       3.0,
+       38.0
+      ],
+      [
+       341.0,
+       2446.0
+      ]
+     ],
+     "redmule": [
+      [
+       2822.0,
+       3000.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       2515.0,
+       2699.0
+      ]
+     ]
+    },
+    "typical": {
+     "cluster": 6,
+     "idma": [
+      [
+       4.0,
+       39.0
+      ],
+      [
+       342.0,
+       2334.0
+      ]
+     ],
+     "redmule": [
+      [
+       2828.0,
+       3000.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       2402.0,
+       2705.0
+      ]
+     ]
+    }
+   },
+   "hi": 3000.0,
+   "lo": 0.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/s9/8x4/expert.gemm_50x2048x720/splitN_x8y1g4_t64x64x256",
+  "traced_ns": 11113,
+  "typical_cluster": 6
+ },
+ "8x4/vision.gemm_1024x768x3072": {
+  "active_in_region": 32,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.082,
+   "west": 0.2461
+  },
+  "cand": "splitN_x4y4g2_t256x96x128",
+  "commit": "d4577248b2db0e2cca39dbce83c0e6ac6a73519b",
+  "count": 36,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 0.9913,
+   "idma": 0.5184,
+   "redmule": 0.9155,
+   "rest": 0.0217,
+   "rm_dma": 0.4588,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.0199,
+   "sync_only": 0.0032,
+   "work": 0.9751
+  },
+  "critical_cluster": 13,
+  "dma": {
+   "bcast": {
+    "bytes": 45056.0,
+    "clusters": 8,
+    "dur": 358.0,
+    "dur_minus_link": 7.0,
+    "gbps": 124.8,
+    "n": 384
+   },
+   "load:W": {
+    "bytes": 24576.0,
+    "clusters": 8,
+    "dur": 394.0,
+    "dur_minus_link": 202.0,
+    "gbps": 62.4,
+    "n": 192
+   },
+   "load:X": {
+    "bytes": 65536.0,
+    "clusters": 8,
+    "dur": 1113.5,
+    "dur_minus_link": 601.5,
+    "gbps": 58.9,
+    "n": 192
+   },
+   "store:Z_E": {
+    "bytes": 49152.0,
+    "clusters": 32,
+    "dur": 4353.5,
+    "dur_minus_link": 3969.5,
+    "gbps": 11.3,
+    "n": 32
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.082,
+    "gbps_while_outstanding": 336.8,
+    "mean_gbps": 42.0,
+    "outstanding": 0.1247,
+    "trace_bytes": 4718592,
+    "transfers": 192
+   },
+   "west": {
+    "bwu_trace": 0.2461,
+    "gbps_while_outstanding": 430.3,
+    "mean_gbps": 126.0,
+    "outstanding": 0.2928,
+    "trace_bytes": 14155776,
+    "transfers": 224
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 4717000,
+   "west": 14159360
+  },
+  "header_region_ok": true,
+  "how": "trace (region kernel)",
+  "kernel": "gemm",
+  "key": "vision.gemm_1024x768x3072",
+  "ksteps": {
+   "call": 4297.0,
+   "call_dma_overlap": 2237.0,
+   "dma": 2237.0,
+   "n": 23,
+   "rest": 22.0,
+   "step": 4323.0,
+   "step_p90": 4355.0,
+   "step_sum": 99482,
+   "sync_only": 0.0
+  },
+  "measured_ns": 112354,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 0.9886,
+   "idma": 0.0432,
+   "redmule": 0.9091,
+   "rest": 0.0202,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.6243,
+   "sync_only": 0.0275,
+   "work": 0.9523
+  },
+  "mfu": {
+   "busy_region": 0.9107,
+   "logical_mac": 2415919104,
+   "measured": 0.6562,
+   "pad": 1.0,
+   "product": 0.6562,
+   "uti_call": 0.7206
+  },
+  "model": {
+   "c_0": 510.0,
+   "c_k": 538.0,
+   "c_mn": 820.0,
+   "c_mn_red": 359.0,
+   "est_ns": 121852,
+   "group": [
+    4,
+    4,
+    2
+   ],
+   "k_iter": 24,
+   "kstep_residual": 142.2,
+   "n_kstep": 24,
+   "n_mnstep": 1,
+   "padded": [
+    1024,
+    768,
+    3072
+   ],
+   "strategy": "splitN",
+   "t_call": 4256.0,
+   "t_dma": 2307.0,
+   "t_hbm": 27648.0,
+   "t_red": 0.0,
+   "tile": [
+    256,
+    96,
+    128
+   ]
+  },
+  "n_region": 32,
+  "phases": {
+   "first_call": 3061.0,
+   "last_call_end": 106799.0,
+   "last_event": 111382.0,
+   "n_calls": 24
+  },
+  "redmule": {
+   "call_ns_median": 4256.0,
+   "call_ns_sum": 3274105,
+   "calls": 768,
+   "padded_mac": 2415919104,
+   "uti_printed_w": 0.7207,
+   "uti_w": 0.7206
+  },
+  "region": "8x4",
+  "src_run": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s7/8x4/vision.gemm_1024x768x3072/splitN_x4y4g2_t256x96x128",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 13,
+     "idma": [
+      [
+       11903.0,
+       13027.0
+      ],
+      [
+       13052.0,
+       13571.0
+      ],
+      [
+       13694.0,
+       14077.0
+      ],
+      [
+       14103.0,
+       14302.0
+      ],
+      [
+       16215.0,
+       17314.0
+      ],
+      [
+       17340.0,
+       17859.0
+      ],
+      [
+       17982.0,
+       18361.0
+      ],
+      [
+       18387.0,
+       18586.0
+      ],
+      [
+       20536.0,
+       21653.0
+      ],
+      [
+       21679.0,
+       22198.0
+      ],
+      [
+       22321.0,
+       22709.0
+      ],
+      [
+       22734.0,
+       22933.0
+      ]
+     ],
+     "redmule": [
+      [
+       11500.0,
+       11645.0
+      ],
+      [
+       11700.0,
+       16002.0
+      ],
+      [
+       16024.0,
+       20284.0
+      ],
+      [
+       20340.0,
+       24435.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       14352.0,
+       14402.0
+      ],
+      [
+       18624.0,
+       18707.0
+      ],
+      [
+       22983.0,
+       23039.0
+      ]
+     ]
+    },
+    "typical": {
+     "cluster": 20,
+     "idma": [],
+     "redmule": [
+      [
+       11500.0,
+       11634.0
+      ],
+      [
+       11689.0,
+       15945.0
+      ],
+      [
+       15967.0,
+       20223.0
+      ],
+      [
+       20278.0,
+       24435.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       11833.0,
+       14402.0
+      ],
+      [
+       16074.0,
+       18707.0
+      ],
+      [
+       20422.0,
+       23039.0
+      ]
+     ]
+    }
+   },
+   "hi": 24435.0,
+   "lo": 11500.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/s9/8x4/vision.gemm_1024x768x3072/splitN_x4y4g2_t256x96x128",
+  "traced_ns": 112354,
+  "typical_cluster": 20
+ },
+ "8x8/expert.flatattention_15x50x291x64": {
+  "active_in_region": 20,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.0684,
+   "west": 0.0342
+  },
+  "cand": "attn_s4x1_b192x384",
+  "commit": "3a24d2c4ff82ea5abdb78400582344dea7984142",
+  "count": 80,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 0.9444,
+   "idma": 0.1542,
+   "redmule": 0.2368,
+   "rest": 0.2035,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.3495,
+   "sync": 0.056,
+   "sync_only": 0.056,
+   "work": 0.7405
+  },
+  "critical_cluster": 13,
+  "dma": {
+   "bcast": {
+    "bytes": 384,
+    "clusters": 5,
+    "dur": 13.0,
+    "dur_minus_link": 8.0,
+    "gbps": 38.4,
+    "n": 15
+   },
+   "load:K": {
+    "bytes": 12288.0,
+    "clusters": 20,
+    "dur": 1086.0,
+    "dur_minus_link": 990.0,
+    "gbps": 11.3,
+    "n": 20
+   },
+   "load:Q": {
+    "bytes": 24576,
+    "clusters": 5,
+    "dur": 269.0,
+    "dur_minus_link": 77.0,
+    "gbps": 91.4,
+    "n": 5
+   },
+   "load:V": {
+    "bytes": 12288.0,
+    "clusters": 20,
+    "dur": 1086.0,
+    "dur_minus_link": 990.0,
+    "gbps": 11.3,
+    "n": 20
+   },
+   "red": {
+    "bytes": 384,
+    "clusters": 5,
+    "dur": 12.0,
+    "dur_minus_link": 9.0,
+    "gbps": 34.9,
+    "n": 15
+   },
+   "store:O_E": {
+    "bytes": 24576,
+    "clusters": 5,
+    "dur": 337.0,
+    "dur_minus_link": 145.0,
+    "gbps": 72.9,
+    "n": 5
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.0683,
+    "gbps_while_outstanding": 415.1,
+    "mean_gbps": 35.0,
+    "outstanding": 0.0842,
+    "trace_bytes": 491520,
+    "transfers": 40
+   },
+   "west": {
+    "bwu_trace": 0.0341,
+    "gbps_while_outstanding": 277.7,
+    "mean_gbps": 17.5,
+    "outstanding": 0.063,
+    "trace_bytes": 245760,
+    "transfers": 10
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 492534,
+   "west": 246267
+  },
+  "header_region_ok": true,
+  "how": "stage-1 trace",
+  "kernel": "attn",
+  "key": "expert.flatattention_15x50x291x64",
+  "measured_ns": 14056,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 0.8608,
+   "idma": 0.0878,
+   "redmule": 0.2368,
+   "rest": 0.1842,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.3495,
+   "sync": 0.142,
+   "sync_only": 0.142,
+   "work": 0.674
+  },
+  "mfu": {
+   "busy_region": 0.074,
+   "logical_mac": 27936000,
+   "measured": 0.0303,
+   "pad": 0.592,
+   "product": 0.0303,
+   "uti_call": 0.6923
+  },
+  "n_region": 64,
+  "phases": {
+   "first_call": 2264.0,
+   "last_call_end": 10755.0,
+   "last_event": 13274.0,
+   "n_calls": 2
+  },
+  "redmule": {
+   "call_ns_median": 1664.0,
+   "call_ns_sum": 66560,
+   "calls": 40,
+   "padded_mac": 47185920,
+   "uti_printed_w": 0.692,
+   "uti_w": 0.6923
+  },
+  "region": "8x8",
+  "src_run": "",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 13,
+     "idma": [
+      [
+       5.0,
+       80.0
+      ],
+      [
+       91.0,
+       96.0
+      ],
+      [
+       130.0,
+       181.0
+      ],
+      [
+       231.0,
+       653.0
+      ],
+      [
+       701.0,
+       1407.0
+      ],
+      [
+       1858.0,
+       2057.0
+      ]
+     ],
+     "redmule": [
+      [
+       2264.0,
+       3000.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       1693.0,
+       1758.0
+      ],
+      [
+       2076.0,
+       2135.0
+      ]
+     ]
+    },
+    "typical": {
+     "cluster": 19,
+     "idma": [
+      [
+       4.0,
+       79.0
+      ],
+      [
+       90.0,
+       95.0
+      ],
+      [
+       129.0,
+       180.0
+      ],
+      [
+       227.0,
+       1338.0
+      ]
+     ],
+     "redmule": [
+      [
+       2239.0,
+       3000.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       1625.0,
+       1729.0
+      ],
+      [
+       1826.0,
+       2110.0
+      ]
+     ]
+    }
+   },
+   "hi": 3000.0,
+   "lo": 0.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/attn/plan/plan_sweep/expert.flatattention_15x50x291x64@64x384/attn_s4x1_b192x384",
+  "traced_ns": 14056,
+  "typical_cluster": 19
+ },
+ "8x8/expert.gemm_50x2048x720": {
+  "active_in_region": 64,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.5057,
+   "west": 0.0579
+  },
+  "cand": "splitK_x8y2g4_t32x256x96",
+  "commit": "d4577248b2db0e2cca39dbce83c0e6ac6a73519b",
+  "count": 320,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 0.921,
+   "idma": 0.6725,
+   "redmule": 0.155,
+   "rest": 0.1593,
+   "rm_dma": 0.0653,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.0785,
+   "sync_only": 0.0785,
+   "work": 0.7621
+  },
+  "critical_cluster": 15,
+  "dma": {
+   "bcast": {
+    "bytes": 49152.0,
+    "clusters": 32,
+    "dur": 390.0,
+    "dur_minus_link": 6.0,
+    "gbps": 126.0,
+    "n": 80
+   },
+   "load:W": {
+    "bytes": 49152.0,
+    "clusters": 32,
+    "dur": 3035.5,
+    "dur_minus_link": 2651.5,
+    "gbps": 16.2,
+    "n": 64
+   },
+   "load:X": {
+    "bytes": 6144.0,
+    "clusters": 8,
+    "dur": 138.5,
+    "dur_minus_link": 90.5,
+    "gbps": 44.4,
+    "n": 16
+   },
+   "red": {
+    "bytes": 16384.0,
+    "clusters": 16,
+    "dur": 269.5,
+    "dur_minus_link": 141.5,
+    "gbps": 60.8,
+    "n": 16
+   },
+   "store:Z_E": {
+    "bytes": 16384.0,
+    "clusters": 16,
+    "dur": 930.0,
+    "dur_minus_link": 802.0,
+    "gbps": 17.6,
+    "n": 16
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.5053,
+    "gbps_while_outstanding": 493.9,
+    "mean_gbps": 258.7,
+    "outstanding": 0.5239,
+    "trace_bytes": 3145728,
+    "transfers": 64
+   },
+   "west": {
+    "bwu_trace": 0.0579,
+    "gbps_while_outstanding": 248.6,
+    "mean_gbps": 29.6,
+    "outstanding": 0.1193,
+    "trace_bytes": 360448,
+    "transfers": 32
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 3147656,
+   "west": 360688
+  },
+  "header_region_ok": true,
+  "how": "retrace (fixed kernel)",
+  "kernel": "gemm",
+  "key": "expert.gemm_50x2048x720",
+  "ksteps": {
+   "call": 956.0,
+   "call_dma_overlap": 794.0,
+   "dma": 3441.0,
+   "n": 1,
+   "rest": 149.0,
+   "step": 3969.0,
+   "step_p90": 3969.0,
+   "step_sum": 3969,
+   "sync_only": 217.0
+  },
+  "measured_ns": 12158,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 0.7515,
+   "idma": 0.335,
+   "redmule": 0.1538,
+   "rest": 0.1497,
+   "rm_dma": 0.0264,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.4288,
+   "sync_only": 0.3937,
+   "work": 0.4566
+  },
+  "mfu": {
+   "busy_region": 0.1542,
+   "logical_mac": 73728000,
+   "measured": 0.0925,
+   "pad": 0.7324,
+   "product": 0.0925,
+   "uti_call": 0.8194
+  },
+  "model": {
+   "c_0": 510.0,
+   "c_k": 538.0,
+   "c_mn": 820.0,
+   "c_mn_red": 359.0,
+   "est_ns": 12154,
+   "group": [
+    8,
+    2,
+    4
+   ],
+   "k_iter": 2,
+   "kstep_residual": 539.8,
+   "n_kstep": 2,
+   "n_mnstep": 1,
+   "padded": [
+    64,
+    2048,
+    768
+   ],
+   "strategy": "splitK",
+   "t_call": 928.0,
+   "t_dma": 3795.0,
+   "t_hbm": 6144.0,
+   "t_red": 272.0,
+   "tile": [
+    32,
+    256,
+    96
+   ]
+  },
+  "n_region": 64,
+  "phases": {
+   "first_call": 4229.0,
+   "last_call_end": 9126.0,
+   "last_event": 11197.0,
+   "n_calls": 2
+  },
+  "redmule": {
+   "call_ns_median": 933.5,
+   "call_ns_sum": 119968,
+   "calls": 128,
+   "padded_mac": 100663296,
+   "uti_printed_w": 0.8197,
+   "uti_w": 0.8194
+  },
+  "region": "8x8",
+  "src_run": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s2/plan_sweep__expert.gemm_50x2048x720@50x2048x720__splitK_x8y2g4_t32x256x96",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 15,
+     "idma": [
+      [
+       7.0,
+       74.0
+      ],
+      [
+       428.0,
+       3000.0
+      ]
+     ],
+     "redmule": [],
+     "spatz": [],
+     "sync": []
+    },
+    "typical": {
+     "cluster": 22,
+     "idma": [
+      [
+       7.0,
+       74.0
+      ],
+      [
+       428.0,
+       3000.0
+      ]
+     ],
+     "redmule": [],
+     "spatz": [],
+     "sync": []
+    }
+   },
+   "hi": 3000.0,
+   "lo": 0.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/s9/8x8/expert.gemm_50x2048x720/splitK_x8y2g4_t32x256x96",
+  "traced_ns": 12158,
+  "typical_cluster": 22
+ },
+ "8x8/vision.addi_1024x768_pIsOs": {
+  "active_in_region": 64,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.7079,
+   "west": 0.0
+  },
+  "cand": "default",
+  "commit": "3a24d2c4ff82ea5abdb78400582344dea7984142",
+  "count": 72,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 0.9589,
+   "idma": 0.5314,
+   "redmule": 0.0,
+   "rest": 0.3239,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.1295,
+   "sync": 0.0152,
+   "sync_only": 0.0152,
+   "work": 0.6609
+  },
+  "critical_cluster": 56,
+  "dma": {
+   "load:B": {
+    "bytes": 1536.0,
+    "clusters": 64,
+    "dur": 146.0,
+    "dur_minus_link": 134.0,
+    "gbps": 10.5,
+    "n": 1024
+   },
+   "load:I": {
+    "bytes": 1536.0,
+    "clusters": 64,
+    "dur": 156.0,
+    "dur_minus_link": 144.0,
+    "gbps": 9.8,
+    "n": 1024
+   },
+   "store:O_E": {
+    "bytes": 1536.0,
+    "clusters": 64,
+    "dur": 48.5,
+    "dur_minus_link": 36.5,
+    "gbps": 31.7,
+    "n": 1024
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.7078,
+    "gbps_while_outstanding": 404.2,
+    "mean_gbps": 362.4,
+    "outstanding": 0.8966,
+    "trace_bytes": 4718592,
+    "transfers": 3072
+   },
+   "west": {
+    "bwu_trace": 0.0,
+    "gbps_while_outstanding": null,
+    "mean_gbps": 0.0,
+    "outstanding": 0.0,
+    "trace_bytes": 0,
+    "transfers": 0
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 4719289,
+   "west": 199
+  },
+  "header_region_ok": true,
+  "how": "stage-1 trace",
+  "kernel": "acti",
+  "key": "vision.addi_1024x768_pIsOs",
+  "measured_ns": 13020,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 0.8587,
+   "idma": 0.4311,
+   "redmule": 0.0,
+   "rest": 0.3246,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.1295,
+   "sync": 0.1143,
+   "sync_only": 0.1143,
+   "work": 0.5606
+  },
+  "mfu": null,
+  "n_region": 64,
+  "phases": {
+   "first_call": null,
+   "last_call_end": null,
+   "last_event": 12485.0,
+   "n_calls": 0
+  },
+  "redmule": {
+   "call_ns_median": null,
+   "call_ns_sum": 0,
+   "calls": 0,
+   "padded_mac": 0,
+   "uti_printed_w": null,
+   "uti_w": null
+  },
+  "region": "8x8",
+  "src_run": "",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 56,
+     "idma": [
+      [
+       6.0,
+       254.0
+      ],
+      [
+       280.0,
+       448.0
+      ],
+      [
+       739.0,
+       871.0
+      ],
+      [
+       912.0,
+       1086.0
+      ],
+      [
+       1112.0,
+       1238.0
+      ],
+      [
+       1519.0,
+       1632.0
+      ],
+      [
+       1674.0,
+       1849.0
+      ],
+      [
+       1876.0,
+       2015.0
+      ],
+      [
+       2297.0,
+       2389.0
+      ],
+      [
+       2430.0,
+       2591.0
+      ],
+      [
+       2618.0,
+       2781.0
+      ]
+     ],
+     "redmule": [],
+     "spatz": [
+      [
+       533.0,
+       614.0
+      ],
+      [
+       1297.0,
+       1404.0
+      ],
+      [
+       2075.0,
+       2182.0
+      ],
+      [
+       2841.0,
+       2948.0
+      ]
+     ],
+     "sync": []
+    },
+    "typical": {
+     "cluster": 8,
+     "idma": [
+      [
+       0.0,
+       140.0
+      ],
+      [
+       166.0,
+       304.0
+      ],
+      [
+       595.0,
+       639.0
+      ],
+      [
+       680.0,
+       912.0
+      ],
+      [
+       938.0,
+       1104.0
+      ],
+      [
+       1385.0,
+       1455.0
+      ],
+      [
+       1496.0,
+       1713.0
+      ],
+      [
+       1740.0,
+       1903.0
+      ],
+      [
+       2185.0,
+       2212.0
+      ],
+      [
+       2254.0,
+       2479.0
+      ],
+      [
+       2506.0,
+       2665.0
+      ],
+      [
+       2947.0,
+       3000.0
+      ]
+     ],
+     "redmule": [],
+     "spatz": [
+      [
+       389.0,
+       470.0
+      ],
+      [
+       1163.0,
+       1270.0
+      ],
+      [
+       1963.0,
+       2070.0
+      ],
+      [
+       2725.0,
+       2832.0
+      ]
+     ],
+     "sync": []
+    }
+   },
+   "hi": 3000.0,
+   "lo": 0.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/acti/plan/plan_sweep/vision.addi_1024x768_pIsOs@1024x768/default",
+  "traced_ns": 13020,
+  "typical_cluster": 8
+ },
+ "8x8/vision.eltwise_bias_1024x3072": {
+  "active_in_region": 64,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.026,
+   "west": 0.8497
+  },
+  "cand": "pipeline",
+  "commit": "3a24d2c4ff82ea5abdb78400582344dea7984142",
+  "count": 36,
+  "critical": {
+   "dma_spatz": 0.1458,
+   "end": 0.9804,
+   "idma": 0.8867,
+   "redmule": 0.0,
+   "rest": 0.0984,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.154,
+   "sync": 0.0067,
+   "sync_only": 0.0067,
+   "work": 0.8949
+  },
+  "critical_cluster": 63,
+  "dma": {
+   "load:I": {
+    "bytes": 6144.0,
+    "clusters": 64,
+    "dur": 1539.5,
+    "dur_minus_link": 1491.5,
+    "gbps": 4.0,
+    "n": 1024
+   },
+   "load:Z": {
+    "bytes": 6144.0,
+    "clusters": 64,
+    "dur": 868.5,
+    "dur_minus_link": 820.5,
+    "gbps": 7.1,
+    "n": 64
+   },
+   "store:O_E": {
+    "bytes": 6144.0,
+    "clusters": 64,
+    "dur": 1539.5,
+    "dur_minus_link": 1491.5,
+    "gbps": 4.0,
+    "n": 1024
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.0265,
+    "gbps_while_outstanding": 413.5,
+    "mean_gbps": 13.6,
+    "outstanding": 0.0329,
+    "trace_bytes": 393216,
+    "transfers": 64
+   },
+   "west": {
+    "bwu_trace": 0.8492,
+    "gbps_while_outstanding": 449.4,
+    "mean_gbps": 434.8,
+    "outstanding": 0.9676,
+    "trace_bytes": 12582912,
+    "transfers": 2048
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 385020,
+   "west": 12590321
+  },
+  "header_region_ok": true,
+  "how": "stage-1 trace",
+  "kernel": "elt",
+  "key": "vision.eltwise_bias_1024x3072",
+  "measured_ns": 28940,
+  "median": {
+   "dma_spatz": 0.1457,
+   "end": 0.9185,
+   "idma": 0.8288,
+   "redmule": 0.0,
+   "rest": 0.0992,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.154,
+   "sync": 0.0683,
+   "sync_only": 0.0683,
+   "work": 0.8323
+  },
+  "mfu": null,
+  "n_region": 64,
+  "phases": {
+   "first_call": null,
+   "last_call_end": null,
+   "last_event": 28374.0,
+   "n_calls": 0
+  },
+  "redmule": {
+   "call_ns_median": null,
+   "call_ns_sum": 0,
+   "calls": 0,
+   "padded_mac": 0,
+   "uti_printed_w": null,
+   "uti_w": null
+  },
+  "region": "8x8",
+  "src_run": "",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 63,
+     "idma": [
+      [
+       13.0,
+       904.0
+      ],
+      [
+       1073.0,
+       1933.0
+      ],
+      [
+       2145.0,
+       3000.0
+      ]
+     ],
+     "redmule": [],
+     "spatz": [
+      [
+       1039.0,
+       1310.0
+      ],
+      [
+       2150.0,
+       2421.0
+      ]
+     ],
+     "sync": []
+    },
+    "typical": {
+     "cluster": 3,
+     "idma": [
+      [
+       2.0,
+       869.0
+      ],
+      [
+       1038.0,
+       1905.0
+      ],
+      [
+       2118.0,
+       3000.0
+      ]
+     ],
+     "redmule": [],
+     "spatz": [
+      [
+       1004.0,
+       1275.0
+      ],
+      [
+       2123.0,
+       2394.0
+      ]
+     ],
+     "sync": []
+    }
+   },
+   "hi": 3000.0,
+   "lo": 0.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/elt/plan/plan_sweep/vision.eltwise_bias_1024x3072@1024x3072/pipeline",
+  "traced_ns": 28940,
+  "typical_cluster": 3
+ },
+ "8x8/vision.flatattention_12x1024x1024x64": {
+  "active_in_region": 64,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.0827,
+   "west": 0.0828
+  },
+  "cand": "attn_s8x4_b1024x1024_async",
+  "commit": "3a24d2c4ff82ea5abdb78400582344dea7984142",
+  "count": 36,
+  "critical": {
+   "dma_spatz": 0.0764,
+   "end": 0.9767,
+   "idma": 0.1118,
+   "redmule": 0.4239,
+   "rest": 0.1697,
+   "rm_dma": 0.0781,
+   "rm_spatz": 0.3114,
+   "spatz": 0.4471,
+   "sync": 0.2674,
+   "sync_only": 0.2436,
+   "work": 0.5867
+  },
+  "critical_cluster": 32,
+  "dma": {
+   "bcast": {
+    "bytes": 16384.0,
+    "clusters": 16,
+    "dur": 135.0,
+    "dur_minus_link": 9.0,
+    "gbps": 120.5,
+    "n": 336
+   },
+   "load:K": {
+    "bytes": 16384.0,
+    "clusters": 16,
+    "dur": 415.0,
+    "dur_minus_link": 287.0,
+    "gbps": 39.5,
+    "n": 96
+   },
+   "load:Q": {
+    "bytes": 32768.0,
+    "clusters": 8,
+    "dur": 521.5,
+    "dur_minus_link": 265.5,
+    "gbps": 62.8,
+    "n": 48
+   },
+   "load:V": {
+    "bytes": 16384.0,
+    "clusters": 16,
+    "dur": 340.5,
+    "dur_minus_link": 212.5,
+    "gbps": 48.1,
+    "n": 96
+   },
+   "red": {
+    "bytes": 512.0,
+    "clusters": 8,
+    "dur": 16.5,
+    "dur_minus_link": 12.5,
+    "gbps": 35.4,
+    "n": 144
+   },
+   "store:O_E": {
+    "bytes": 32768.0,
+    "clusters": 8,
+    "dur": 385.5,
+    "dur_minus_link": 129.5,
+    "gbps": 85.0,
+    "n": 48
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.0827,
+    "gbps_while_outstanding": 448.9,
+    "mean_gbps": 42.4,
+    "outstanding": 0.0944,
+    "trace_bytes": 3145728,
+    "transfers": 192
+   },
+   "west": {
+    "bwu_trace": 0.0827,
+    "gbps_while_outstanding": 473.6,
+    "mean_gbps": 42.4,
+    "outstanding": 0.0895,
+    "trace_bytes": 3145728,
+    "transfers": 96
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 3145252,
+   "west": 3147648
+  },
+  "header_region_ok": true,
+  "how": "stage-1 trace",
+  "kernel": "attn",
+  "key": "vision.flatattention_12x1024x1024x64",
+  "measured_ns": 74252,
+  "median": {
+   "dma_spatz": 0.0039,
+   "end": 0.9752,
+   "idma": 0.026,
+   "redmule": 0.4146,
+   "rest": 0.1666,
+   "rm_dma": 0.0048,
+   "rm_spatz": 0.3032,
+   "spatz": 0.441,
+   "sync": 0.2834,
+   "sync_only": 0.2599,
+   "work": 0.5736
+  },
+  "mfu": {
+   "busy_region": 0.4167,
+   "logical_mac": 1610612736,
+   "measured": 0.331,
+   "pad": 1.0,
+   "product": 0.331,
+   "uti_call": 0.7943
+  },
+  "n_region": 64,
+  "phases": {
+   "first_call": 2749.0,
+   "last_call_end": 67061.0,
+   "last_event": 72519.0,
+   "n_calls": 12
+  },
+  "redmule": {
+   "call_ns_median": 2510.0,
+   "call_ns_sum": 1980301,
+   "calls": 768,
+   "padded_mac": 1610612736,
+   "uti_printed_w": 0.7943,
+   "uti_w": 0.7943
+  },
+  "region": "8x8",
+  "src_run": "",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 32,
+     "idma": [
+      [
+       19427.0,
+       19431.0
+      ],
+      [
+       19494.0,
+       19625.0
+      ],
+      [
+       19877.0,
+       20341.0
+      ],
+      [
+       20684.0,
+       21087.0
+      ],
+      [
+       21152.0,
+       21288.0
+      ],
+      [
+       21349.0,
+       21485.0
+      ],
+      [
+       24141.0,
+       24145.0
+      ],
+      [
+       24964.0,
+       24969.0
+      ],
+      [
+       24998.0,
+       25065.0
+      ],
+      [
+       29412.0,
+       29416.0
+      ],
+      [
+       29475.0,
+       29506.0
+      ]
+     ],
+     "redmule": [
+      [
+       15521.0,
+       17729.0
+      ],
+      [
+       19703.0,
+       22788.0
+      ],
+      [
+       24248.0,
+       26506.0
+      ]
+     ],
+     "spatz": [
+      [
+       15875.0,
+       15879.0
+      ],
+      [
+       15881.0,
+       16869.0
+      ],
+      [
+       16871.0,
+       17831.0
+      ],
+      [
+       17849.0,
+       17853.0
+      ],
+      [
+       19761.0,
+       23368.0
+      ],
+      [
+       23383.0,
+       23387.0
+      ],
+      [
+       24852.0,
+       24856.0
+      ],
+      [
+       24860.0,
+       24864.0
+      ],
+      [
+       24876.0,
+       24880.0
+      ],
+      [
+       24884.0,
+       24888.0
+      ],
+      [
+       24890.0,
+       26824.0
+      ],
+      [
+       26837.0,
+       26853.0
+      ]
+     ],
+     "sync": [
+      [
+       15555.0,
+       15630.0
+      ],
+      [
+       17899.0,
+       18822.0
+      ],
+      [
+       18951.0,
+       19086.0
+      ],
+      [
+       19191.0,
+       19310.0
+      ],
+      [
+       23464.0,
+       23555.0
+      ],
+      [
+       23660.0,
+       23774.0
+      ],
+      [
+       23911.0,
+       24022.0
+      ],
+      [
+       24351.0,
+       24649.0
+      ],
+      [
+       26929.0,
+       28779.0
+      ],
+      [
+       28916.0,
+       29037.0
+      ],
+      [
+       29134.0,
+       29252.0
+      ]
+     ]
+    },
+    "typical": {
+     "cluster": 43,
+     "idma": [
+      [
+       19423.0,
+       19427.0
+      ],
+      [
+       19490.0,
+       19621.0
+      ],
+      [
+       24137.0,
+       24141.0
+      ],
+      [
+       24960.0,
+       24965.0
+      ],
+      [
+       24994.0,
+       25061.0
+      ],
+      [
+       29408.0,
+       29412.0
+      ],
+      [
+       29471.0,
+       29506.0
+      ]
+     ],
+     "redmule": [
+      [
+       15517.0,
+       17725.0
+      ],
+      [
+       19699.0,
+       22620.0
+      ],
+      [
+       24244.0,
+       26502.0
+      ]
+     ],
+     "spatz": [
+      [
+       15871.0,
+       15875.0
+      ],
+      [
+       15877.0,
+       16864.0
+      ],
+      [
+       16866.0,
+       17830.0
+      ],
+      [
+       17843.0,
+       17847.0
+      ],
+      [
+       19757.0,
+       21983.0
+      ],
+      [
+       21985.0,
+       23254.0
+      ],
+      [
+       23269.0,
+       23273.0
+      ],
+      [
+       24848.0,
+       24852.0
+      ],
+      [
+       24856.0,
+       24860.0
+      ],
+      [
+       24872.0,
+       24876.0
+      ],
+      [
+       24880.0,
+       24884.0
+      ],
+      [
+       24886.0,
+       26820.0
+      ],
+      [
+       26833.0,
+       26849.0
+      ]
+     ],
+     "sync": [
+      [
+       15551.0,
+       15626.0
+      ],
+      [
+       17894.0,
+       18818.0
+      ],
+      [
+       18947.0,
+       19082.0
+      ],
+      [
+       19187.0,
+       19306.0
+      ],
+      [
+       23366.0,
+       23551.0
+      ],
+      [
+       23656.0,
+       23770.0
+      ],
+      [
+       23907.0,
+       24018.0
+      ],
+      [
+       24347.0,
+       24645.0
+      ],
+      [
+       26925.0,
+       28777.0
+      ],
+      [
+       28914.0,
+       29033.0
+      ],
+      [
+       29130.0,
+       29248.0
+      ]
+     ]
+    }
+   },
+   "hi": 29506.0,
+   "lo": 15321.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/attn/plan/plan_sweep/vision.flatattention_12x1024x1024x64@1024x1024/attn_s8x4_b1024x1024_async",
+  "traced_ns": 74252,
+  "typical_cluster": 43
+ },
+ "8x8/vision.gelu_1024x3072": {
+  "active_in_region": 64,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.0007,
+   "west": 0.6545
+  },
+  "cand": "default",
+  "commit": "3a24d2c4ff82ea5abdb78400582344dea7984142",
+  "count": 36,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 0.9871,
+   "idma": 0.6696,
+   "redmule": 0.0,
+   "rest": 0.0916,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.2339,
+   "sync": 0.0048,
+   "sync_only": 0.0048,
+   "work": 0.9036
+  },
+  "critical_cluster": 62,
+  "dma": {
+   "load:I": {
+    "bytes": 6144.0,
+    "clusters": 64,
+    "dur": 946.0,
+    "dur_minus_link": 898.0,
+    "gbps": 6.5,
+    "n": 1024
+   },
+   "store:O_E": {
+    "bytes": 6144.0,
+    "clusters": 64,
+    "dur": 536.5,
+    "dur_minus_link": 488.5,
+    "gbps": 11.5,
+    "n": 1024
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.0,
+    "gbps_while_outstanding": null,
+    "mean_gbps": 0.0,
+    "outstanding": 0.0,
+    "trace_bytes": 0,
+    "transfers": 0
+   },
+   "west": {
+    "bwu_trace": 0.6551,
+    "gbps_while_outstanding": 395.6,
+    "mean_gbps": 335.4,
+    "outstanding": 0.8479,
+    "trace_bytes": 12582912,
+    "transfers": 2048
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 12730,
+   "west": 12571503
+  },
+  "header_region_ok": true,
+  "how": "stage-1 trace",
+  "kernel": "acti",
+  "key": "vision.gelu_1024x3072",
+  "measured_ns": 37514,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 0.9325,
+   "idma": 0.6159,
+   "redmule": 0.0,
+   "rest": 0.0912,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.2339,
+   "sync": 0.0593,
+   "sync_only": 0.0593,
+   "work": 0.8498
+  },
+  "mfu": null,
+  "n_region": 64,
+  "phases": {
+   "first_call": null,
+   "last_call_end": null,
+   "last_event": 37031.0,
+   "n_calls": 0
+  },
+  "redmule": {
+   "call_ns_median": null,
+   "call_ns_sum": 0,
+   "calls": 0,
+   "padded_mac": 0,
+   "uti_printed_w": null,
+   "uti_w": null
+  },
+  "region": "8x8",
+  "src_run": "",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 62,
+     "idma": [
+      [
+       12.0,
+       865.0
+      ],
+      [
+       1578.0,
+       2404.0
+      ],
+      [
+       2443.0,
+       3000.0
+      ]
+     ],
+     "redmule": [],
+     "spatz": [
+      [
+       986.0,
+       1512.0
+      ]
+     ],
+     "sync": []
+    },
+    "typical": {
+     "cluster": 20,
+     "idma": [
+      [
+       5.0,
+       839.0
+      ],
+      [
+       1539.0,
+       2241.0
+      ],
+      [
+       2280.0,
+       3000.0
+      ]
+     ],
+     "redmule": [],
+     "spatz": [
+      [
+       947.0,
+       1473.0
+      ]
+     ],
+     "sync": []
+    }
+   },
+   "hi": 3000.0,
+   "lo": 0.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/acti/plan/plan_sweep/vision.gelu_1024x3072@1024x3072/default",
+  "traced_ns": 37514,
+  "typical_cluster": 20
+ },
+ "8x8/vision.gemm_1024x3072x768": {
+  "active_in_region": 64,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.1637,
+   "west": 0.3263
+  },
+  "cand": "Nosplit_x8y8g1_t128x192x192",
+  "commit": "3a24d2c4ff82ea5abdb78400582344dea7984142",
+  "count": 36,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 0.9823,
+   "idma": 0.6893,
+   "redmule": 0.676,
+   "rest": 0.0507,
+   "rm_dma": 0.4295,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.0227,
+   "sync_only": 0.0136,
+   "work": 0.9357
+  },
+  "critical_cluster": 63,
+  "dma": {
+   "bcast": {
+    "bytes": 61440.0,
+    "clusters": 8,
+    "dur": 490.5,
+    "dur_minus_link": 10.5,
+    "gbps": 125.2,
+    "n": 128
+   },
+   "load:W": {
+    "bytes": 73728.0,
+    "clusters": 8,
+    "dur": 1199.5,
+    "dur_minus_link": 623.5,
+    "gbps": 61.5,
+    "n": 64
+   },
+   "load:X": {
+    "bytes": 49152.0,
+    "clusters": 8,
+    "dur": 1001.5,
+    "dur_minus_link": 617.5,
+    "gbps": 49.1,
+    "n": 64
+   },
+   "store:Z_E": {
+    "bytes": 49152.0,
+    "clusters": 64,
+    "dur": 1855.5,
+    "dur_minus_link": 1471.5,
+    "gbps": 26.5,
+    "n": 128
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.1633,
+    "gbps_while_outstanding": 466.4,
+    "mean_gbps": 83.6,
+    "outstanding": 0.1792,
+    "trace_bytes": 4718592,
+    "transfers": 64
+   },
+   "west": {
+    "bwu_trace": 0.3266,
+    "gbps_while_outstanding": 445.8,
+    "mean_gbps": 167.2,
+    "outstanding": 0.3751,
+    "trace_bytes": 9437184,
+    "transfers": 192
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 4730645,
+   "west": 9427933
+  },
+  "header_region_ok": true,
+  "how": "stage-1 trace",
+  "kernel": "gemm",
+  "key": "vision.gemm_1024x3072x768",
+  "ksteps": {
+   "call": 4768.0,
+   "call_dma_overlap": 3236.0,
+   "dma": 3286.0,
+   "n": 7,
+   "rest": 231.0,
+   "step": 5467.0,
+   "step_p90": 5667.0,
+   "step_sum": 39718,
+   "sync_only": 75.0
+  },
+  "measured_ns": 56436,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 0.9754,
+   "idma": 0.1469,
+   "redmule": 0.6759,
+   "rest": 0.0374,
+   "rm_dma": 0.0335,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.6015,
+   "sync_only": 0.1735,
+   "work": 0.7891
+  },
+  "mfu": {
+   "busy_region": 0.6759,
+   "logical_mac": 2415919104,
+   "measured": 0.6532,
+   "pad": 1.0,
+   "product": 0.6532,
+   "uti_call": 0.9664
+  },
+  "model": {
+   "c_0": 510.0,
+   "c_k": 538.0,
+   "c_mn": 820.0,
+   "c_mn_red": 359.0,
+   "est_ns": 56980,
+   "group": [
+    8,
+    8,
+    1
+   ],
+   "k_iter": 4,
+   "kstep_residual": 470.1,
+   "n_kstep": 8,
+   "n_mnstep": 2,
+   "padded": [
+    1024,
+    3072,
+    768
+   ],
+   "strategy": "Nosplit",
+   "t_call": 4768.0,
+   "t_dma": 3075.0,
+   "t_hbm": 18432.0,
+   "t_red": 0.0,
+   "tile": [
+    128,
+    192,
+    192
+   ]
+  },
+  "n_region": 64,
+  "phases": {
+   "first_call": 4095.0,
+   "last_call_end": 48581.0,
+   "last_event": 55437.0,
+   "n_calls": 8
+  },
+  "redmule": {
+   "call_ns_median": 4768.0,
+   "call_ns_sum": 2441246,
+   "calls": 512,
+   "padded_mac": 2415919104,
+   "uti_printed_w": 0.966,
+   "uti_w": 0.9664
+  },
+  "region": "8x8",
+  "src_run": "",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 63,
+     "idma": [
+      [
+       13905.0,
+       14809.0
+      ],
+      [
+       14834.0,
+       15230.0
+      ],
+      [
+       15352.0,
+       16555.0
+      ],
+      [
+       16581.0,
+       17169.0
+      ],
+      [
+       23501.0,
+       24542.0
+      ],
+      [
+       24568.0,
+       24964.0
+      ],
+      [
+       25044.0,
+       26305.0
+      ],
+      [
+       26331.0,
+       26919.0
+      ],
+      [
+       27371.0,
+       30103.0
+      ],
+      [
+       30128.0,
+       30524.0
+      ],
+      [
+       30646.0,
+       31860.0
+      ],
+      [
+       31885.0,
+       32473.0
+      ]
+     ],
+     "redmule": [
+      [
+       13509.0,
+       13653.0
+      ],
+      [
+       13709.0,
+       18477.0
+      ],
+      [
+       18499.0,
+       23267.0
+      ],
+      [
+       27126.0,
+       31898.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       17218.0,
+       17293.0
+      ],
+      [
+       18682.0,
+       18809.0
+      ],
+      [
+       26956.0,
+       27064.0
+      ]
+     ]
+    },
+    "typical": {
+     "cluster": 37,
+     "idma": [],
+     "redmule": [
+      [
+       13509.0,
+       13695.0
+      ],
+      [
+       13750.0,
+       18518.0
+      ],
+      [
+       18540.0,
+       23308.0
+      ],
+      [
+       27168.0,
+       31936.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       13894.0,
+       17296.0
+      ],
+      [
+       18723.0,
+       18804.0
+      ],
+      [
+       23525.0,
+       27067.0
+      ],
+      [
+       27357.0,
+       32593.0
+      ]
+     ]
+    }
+   },
+   "hi": 32593.0,
+   "lo": 13509.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/gemm/plan/plan_sweep/vision.gemm_1024x3072x768@1024x3072x768/Nosplit_x8y8g1_t128x192x192",
+  "traced_ns": 56436,
+  "typical_cluster": 37
+ },
+ "8x8/vision.gemm_1024x768x3072": {
+  "active_in_region": 64,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.1538,
+   "west": 0.2566
+  },
+  "cand": "Nosplit_x8y8g1_t128x96x256",
+  "commit": "3a24d2c4ff82ea5abdb78400582344dea7984142",
+  "count": 36,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 1.0,
+   "idma": 0.5654,
+   "redmule": 0.8534,
+   "rest": 0.0344,
+   "rm_dma": 0.5072,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.0796,
+   "sync_only": 0.054,
+   "work": 0.9116
+  },
+  "critical_cluster": 0,
+  "dma": {
+   "bcast": {
+    "bytes": 57344.0,
+    "clusters": 8,
+    "dur": 458.5,
+    "dur_minus_link": 10.5,
+    "gbps": 125.1,
+    "n": 192
+   },
+   "load:W": {
+    "bytes": 49152.0,
+    "clusters": 8,
+    "dur": 793.5,
+    "dur_minus_link": 409.5,
+    "gbps": 61.9,
+    "n": 96
+   },
+   "load:X": {
+    "bytes": 65536.0,
+    "clusters": 8,
+    "dur": 1063.5,
+    "dur_minus_link": 551.5,
+    "gbps": 61.6,
+    "n": 96
+   },
+   "store:Z_E": {
+    "bytes": 24576.0,
+    "clusters": 64,
+    "dur": 3192.0,
+    "dur_minus_link": 3000.0,
+    "gbps": 7.7,
+    "n": 64
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.154,
+    "gbps_while_outstanding": 468.0,
+    "mean_gbps": 78.8,
+    "outstanding": 0.1685,
+    "trace_bytes": 4718592,
+    "transfers": 96
+   },
+   "west": {
+    "bwu_trace": 0.2567,
+    "gbps_while_outstanding": 467.6,
+    "mean_gbps": 131.4,
+    "outstanding": 0.281,
+    "trace_bytes": 7864320,
+    "transfers": 160
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 4713743,
+   "west": 7862644
+  },
+  "header_region_ok": true,
+  "how": "stage-1 trace",
+  "kernel": "gemm",
+  "key": "vision.gemm_1024x768x3072",
+  "ksteps": {
+   "call": 4256.0,
+   "call_dma_overlap": 2743.0,
+   "dma": 2743.0,
+   "n": 11,
+   "rest": 22.0,
+   "step": 4278.0,
+   "step_p90": 4311.0,
+   "step_sum": 47223,
+   "sync_only": 0.0
+  },
+  "measured_ns": 59843,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 1.0,
+   "idma": 0.0555,
+   "redmule": 0.8534,
+   "rest": 0.031,
+   "rm_dma": 0.0,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.6452,
+   "sync_only": 0.0601,
+   "work": 0.909
+  },
+  "mfu": {
+   "busy_region": 0.8534,
+   "logical_mac": 2415919104,
+   "measured": 0.616,
+   "pad": 1.0,
+   "product": 0.616,
+   "uti_call": 0.7218
+  },
+  "model": {
+   "c_0": 510.0,
+   "c_k": 538.0,
+   "c_mn": 820.0,
+   "c_mn_red": 359.0,
+   "est_ns": 64900,
+   "group": [
+    8,
+    8,
+    1
+   ],
+   "k_iter": 12,
+   "kstep_residual": 116.5,
+   "n_kstep": 12,
+   "n_mnstep": 1,
+   "padded": [
+    1024,
+    768,
+    3072
+   ],
+   "strategy": "Nosplit",
+   "t_call": 4256.0,
+   "t_dma": 2883.0,
+   "t_hbm": 15360.0,
+   "t_red": 0.0,
+   "tile": [
+    128,
+    96,
+    256
+   ]
+  },
+  "n_region": 64,
+  "phases": {
+   "first_call": 3634.0,
+   "last_call_end": 55113.0,
+   "last_event": 59843.0,
+   "n_calls": 12
+  },
+  "redmule": {
+   "call_ns_median": 4256.0,
+   "call_ns_sum": 3268608,
+   "calls": 768,
+   "padded_mac": 2415919104,
+   "uti_printed_w": 0.722,
+   "uti_w": 0.7218
+  },
+  "region": "8x8",
+  "src_run": "",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 0,
+     "idma": [
+      [
+       12426.0,
+       13546.0
+      ],
+      [
+       13571.0,
+       14095.0
+      ],
+      [
+       14217.0,
+       14997.0
+      ],
+      [
+       15022.0,
+       15418.0
+      ],
+      [
+       16692.0,
+       17742.0
+      ],
+      [
+       17767.0,
+       18291.0
+      ],
+      [
+       18413.0,
+       19263.0
+      ],
+      [
+       19288.0,
+       19684.0
+      ],
+      [
+       21015.0,
+       22065.0
+      ],
+      [
+       22090.0,
+       22614.0
+      ],
+      [
+       22736.0,
+       23515.0
+      ],
+      [
+       23541.0,
+       23937.0
+      ]
+     ],
+     "redmule": [
+      [
+       12023.0,
+       12168.0
+      ],
+      [
+       12223.0,
+       16479.0
+      ],
+      [
+       16501.0,
+       20757.0
+      ],
+      [
+       20812.0,
+       24890.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       15467.0,
+       15582.0
+      ],
+      [
+       19721.0,
+       19869.0
+      ],
+      [
+       23986.0,
+       24098.0
+      ]
+     ]
+    },
+    "typical": {
+     "cluster": 21,
+     "idma": [],
+     "redmule": [
+      [
+       12023.0,
+       12161.0
+      ],
+      [
+       12216.0,
+       16472.0
+      ],
+      [
+       16494.0,
+       20750.0
+      ],
+      [
+       20805.0,
+       24890.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       12360.0,
+       15575.0
+      ],
+      [
+       16601.0,
+       19862.0
+      ],
+      [
+       20949.0,
+       24091.0
+      ]
+     ]
+    }
+   },
+   "hi": 24890.0,
+   "lo": 12023.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/gemm/plan/plan_sweep/vision.gemm_1024x768x3072@1024x768x3072/Nosplit_x8y8g1_t128x96x256",
+  "traced_ns": 59843,
+  "typical_cluster": 21
+ },
+ "8x8/vision.gemm_1024x768x768_zto_pZs": {
+  "active_in_region": 64,
+  "active_outside_region": 0,
+  "bwu_measured": {
+   "south": 0.2624,
+   "west": 0.2249
+  },
+  "cand": "Nosplit_x8y8g1_t128x64x256",
+  "commit": "3a24d2c4ff82ea5abdb78400582344dea7984142",
+  "count": 72,
+  "critical": {
+   "dma_spatz": 0.0,
+   "end": 0.9637,
+   "idma": 0.6604,
+   "redmule": 0.4847,
+   "rest": 0.1125,
+   "rm_dma": 0.2906,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.039,
+   "sync_only": 0.0331,
+   "work": 0.8544
+  },
+  "critical_cluster": 63,
+  "dma": {
+   "bcast": {
+    "bytes": 49152.0,
+    "clusters": 8,
+    "dur": 394.5,
+    "dur_minus_link": 10.5,
+    "gbps": 124.4,
+    "n": 96
+   },
+   "load:W": {
+    "bytes": 32768.0,
+    "clusters": 8,
+    "dur": 645.0,
+    "dur_minus_link": 389.0,
+    "gbps": 50.8,
+    "n": 48
+   },
+   "load:X": {
+    "bytes": 65536.0,
+    "clusters": 8,
+    "dur": 1089.0,
+    "dur_minus_link": 577.0,
+    "gbps": 60.2,
+    "n": 48
+   },
+   "store:Z_E": {
+    "bytes": 16384.0,
+    "clusters": 64,
+    "dur": 809.5,
+    "dur_minus_link": 681.5,
+    "gbps": 20.2,
+    "n": 128
+   }
+  },
+  "hbm": {
+   "south": {
+    "bwu_trace": 0.2623,
+    "gbps_while_outstanding": 438.8,
+    "mean_gbps": 134.3,
+    "outstanding": 0.306,
+    "trace_bytes": 3670016,
+    "transfers": 176
+   },
+   "west": {
+    "bwu_trace": 0.2248,
+    "gbps_while_outstanding": 475.3,
+    "mean_gbps": 115.1,
+    "outstanding": 0.2422,
+    "trace_bytes": 3145728,
+    "transfers": 48
+   }
+  },
+  "hbm_bytes_measured": {
+   "south": 3672266,
+   "west": 3146662
+  },
+  "header_region_ok": true,
+  "how": "stage-1 trace",
+  "kernel": "gemm",
+  "key": "vision.gemm_1024x768x768_zto_pZs",
+  "ksteps": {
+   "call": 2208.0,
+   "call_dma_overlap": 1849.0,
+   "dma": 2540.0,
+   "n": 5,
+   "rest": 257.0,
+   "step": 3262.0,
+   "step_p90": 3272.0,
+   "step_sum": 18257,
+   "sync_only": 113.0
+  },
+  "measured_ns": 27332,
+  "median": {
+   "dma_spatz": 0.0,
+   "end": 0.9577,
+   "idma": 0.1067,
+   "redmule": 0.4847,
+   "rest": 0.0765,
+   "rm_dma": 0.0293,
+   "rm_spatz": 0.0,
+   "spatz": 0.0,
+   "sync": 0.6529,
+   "sync_only": 0.361,
+   "work": 0.5626
+  },
+  "mfu": {
+   "busy_region": 0.4847,
+   "logical_mac": 603979776,
+   "measured": 0.3372,
+   "pad": 0.75,
+   "product": 0.3372,
+   "uti_call": 0.9275
+  },
+  "model": {
+   "c_0": 510.0,
+   "c_k": 538.0,
+   "c_mn": 820.0,
+   "c_mn_red": 359.0,
+   "est_ns": 27779,
+   "group": [
+    8,
+    8,
+    1
+   ],
+   "k_iter": 3,
+   "kstep_residual": 463.5,
+   "n_kstep": 6,
+   "n_mnstep": 2,
+   "padded": [
+    1024,
+    1024,
+    768
+   ],
+   "strategy": "Nosplit",
+   "t_call": 2208.0,
+   "t_dma": 2499.0,
+   "t_hbm": 7168.0,
+   "t_red": 0.0,
+   "tile": [
+    128,
+    64,
+    256
+   ]
+  },
+  "n_region": 64,
+  "phases": {
+   "first_call": 3283.0,
+   "last_call_end": 23748.0,
+   "last_event": 26339.0,
+   "n_calls": 6
+  },
+  "redmule": {
+   "call_ns_median": 2208.0,
+   "call_ns_sum": 847872,
+   "calls": 384,
+   "padded_mac": 805306368,
+   "uti_printed_w": 0.928,
+   "uti_w": 0.9275
+  },
+  "region": "8x8",
+  "src_run": "",
+  "timeline": {
+   "clusters": {
+    "critical": {
+     "cluster": 63,
+     "idma": [
+      [
+       12092.0,
+       13185.0
+      ],
+      [
+       13211.0,
+       13735.0
+      ],
+      [
+       13820.0,
+       14475.0
+      ],
+      [
+       14501.0,
+       14769.0
+      ],
+      [
+       15218.0,
+       16331.0
+      ],
+      [
+       16357.0,
+       16881.0
+      ],
+      [
+       17002.0,
+       17647.0
+      ],
+      [
+       17673.0,
+       17941.0
+      ],
+      [
+       18491.0,
+       19581.0
+      ],
+      [
+       19606.0,
+       20130.0
+      ],
+      [
+       20251.0,
+       20902.0
+      ],
+      [
+       20928.0,
+       21196.0
+      ]
+     ],
+     "redmule": [
+      [
+       9617.0,
+       11825.0
+      ],
+      [
+       15006.0,
+       17214.0
+      ],
+      [
+       18278.0,
+       20486.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       9417.0,
+       9528.0
+      ],
+      [
+       9834.0,
+       9910.0
+      ],
+      [
+       14804.0,
+       14917.0
+      ],
+      [
+       18123.0,
+       18210.0
+      ],
+      [
+       21338.0,
+       21340.0
+      ]
+     ]
+    },
+    "typical": {
+     "cluster": 33,
+     "idma": [
+      [
+       15299.0,
+       16067.0
+      ],
+      [
+       16076.0,
+       16111.0
+      ]
+     ],
+     "redmule": [
+      [
+       9619.0,
+       11827.0
+      ],
+      [
+       15008.0,
+       17216.0
+      ],
+      [
+       18280.0,
+       20488.0
+      ]
+     ],
+     "spatz": [],
+     "sync": [
+      [
+       9417.0,
+       9534.0
+      ],
+      [
+       9836.0,
+       9913.0
+      ],
+      [
+       12076.0,
+       14923.0
+      ],
+      [
+       16188.0,
+       18216.0
+      ],
+      [
+       18497.0,
+       21340.0
+      ]
+     ]
+    }
+   },
+   "hi": 21340.0,
+   "lo": 9417.0
+  },
+  "trace_dir": "/home/haoze/.cache/softhier-vla/stage1-h1/traces/gemm/plan/plan_sweep/vision.gemm_1024x768x768_zto_pZs@1024x768x768/Nosplit_x8y8g1_t128x64x256",
+  "traced_ns": 27332,
+  "typical_cluster": 33
+ }
+}
