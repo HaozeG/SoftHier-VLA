@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Haoze <90812991+HaozeG@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 13:00:05 +0100
+Subject: [PATCH] [shvla] RedMulE model: fp16_to_float via a 64 Ki-entry table
+ (host speed)
+
+fp16_to_float runs for every operand of every MAC in matmul_fp16 and was the
+top host hotspot in callgrind profiles of stage-1 kernels on a lab server
+(2026-12-03): 16-39 % of instructions in SummaGEMM runs, 22 % in
+FlatAttention. The bit-level decoder is kept as fp16_to_float_ref; a static
+table of 65536 floats (256 KiB) is filled from it when the model library is
+loaded, and fp16_to_float reads the table. Every result is bit-identical to
+the reference by construction, so simulated time and outputs are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ soft_hier/flex_cluster/light_redmule.cpp | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/soft_hier/flex_cluster/light_redmule.cpp b/soft_hier/flex_cluster/light_redmule.cpp
+index 18287f9..44c8eb7 100644
+--- a/soft_hier/flex_cluster/light_redmule.cpp
++++ b/soft_hier/flex_cluster/light_redmule.cpp
+@@ -1286,7 +1286,8 @@ fp16 float_to_fp16(float value) {
+ }
+ 
+ // Convert FP16 to float (exact: subnormals, inf and NaN included)
+-float fp16_to_float(fp16 value) {
++// Reference decoder; fp16_to_float below reads a table filled from it.
++static float fp16_to_float_ref(fp16 value) {
+     FloatBits floatBits;
+     int32_t exponent = (value >> 10) & 0x1F;
+     uint32_t mant = value & 0x3FF;
+@@ -1301,6 +1302,23 @@ float fp16_to_float(fp16 value) {
+     return floatBits.f;
+ }
+ 
++// Host speed: fp16_to_float runs for every operand of every MAC and was the top host hotspot
++// (16-39 % of instructions in GEMM runs). The 65536-entry table (256 KiB) is filled once, when the
++// model library is loaded, from fp16_to_float_ref, so every result is bit-identical to the reference.
++namespace {
++struct Fp16ToFloatTable {
++    float v[65536];
++    Fp16ToFloatTable() {
++        for (uint32_t i = 0; i < 65536; i++) v[i] = fp16_to_float_ref((fp16)i);
++    }
++};
++const Fp16ToFloatTable fp16_to_float_table;
++}
++
++float fp16_to_float(fp16 value) {
++    return fp16_to_float_table.v[value];
++}
++
+ // Fused multiply-add for FP16
+ float fp16_fma(fp16 a, fp16 b, float c) {
+     float fa = fp16_to_float(a);
