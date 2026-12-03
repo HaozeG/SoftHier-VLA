@@ -124,6 +124,9 @@ def cmd_run(a):
     print(f"{len(todo)} rows, arch {Path(arch).name}, timeout {timeout} s", flush=True)
     t_all, done = time.time(), 0
     for k in todo:
+        if a.stop_if and Path(a.stop_if).exists():
+            print(f"stop file {a.stop_if} exists: stopping", flush=True)
+            break
         with locked(path):
             r = load(path)[k]
             d = rdir(r["run_dir"])
@@ -183,6 +186,7 @@ def main():
     ap.add_argument("manifest")
     ap.add_argument("--set", action="append")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--stop-if", help="run: stop before the next claim once this file exists")
     ap.add_argument("--check-headers", action="store_true", help="table: check REGION_* of each run's header")
     a = ap.parse_args()
     {"run": cmd_run, "table": cmd_table}[a.cmd](a)
