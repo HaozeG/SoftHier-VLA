@@ -16,6 +16,8 @@ patch, each as name NUL bytes NUL), the base commit, the expected tree and the t
 if the series files no longer match the SHA-256 in gvsoc-patches/expected, if HEAD^{tree} is not the
 expected tree, or if the base commit is not an ancestor of HEAD. `check` also fails if that value differs from $SHVLA_PWR_INTERVAL_PS
 (default 9000000000000000, as in infra/env.sh).
+A hardware variant on its own simulator tree has gvsoc-patches/expected.<arch file stem> (e.g. expected.arch_h1b,
+the series without patch 0010); `check <arch>` then uses that file instead of gvsoc-patches/expected.
 Untracked files are not covered; build products are untracked by design.
 Standard library only.
 """
@@ -70,18 +72,30 @@ def series_sha256():
     return h.hexdigest()
 
 
-def expected():
-    """gvsoc-patches/expected: BASE, TREE, SERIES_SHA256 (key=value lines)."""
+def expected_file(arch=None):
+    """The expectation a build for `arch` must meet: gvsoc-patches/expected.<arch file stem> if it exists (a hardware
+    variant on its own simulator tree, e.g. expected.arch_h1b: the series without patch 0010), else
+    gvsoc-patches/expected. The stamp records the arch path and hash, so a run with another arch file never passes
+    `check` on a variant build, and a variant run never passes on a tree that is not its expected TREE."""
+    if arch is not None:
+        v = PATCHES / f"expected.{Path(arch).stem}"
+        if v.is_file():
+            return v
+    return PATCHES / "expected"
+
+
+def expected(arch=None):
+    """gvsoc-patches/expected (or the arch's variant file): BASE, TREE, SERIES_SHA256 (key=value lines)."""
     out = {}
-    for line in (PATCHES / "expected").read_text().splitlines():
+    for line in expected_file(arch).read_text().splitlines():
         if "=" in line and not line.startswith("#"):
             k, v = line.split("=", 1)
             out[k.strip()] = v.strip()
     return out
 
 
-def series_state():
-    exp = expected()
+def series_state(arch=None):
+    exp = expected(arch)
     r = subprocess.run(["git", "-C", str(GVSOC), "merge-base", "--is-ancestor", exp["BASE"], "HEAD"])
     return {
         "series_sha256": series_sha256(),
@@ -140,7 +154,7 @@ def current(arch):
     return {
         "arch": {"path": rel, "sha256": sha256_file(arch_abs)},
         "repos": {k: repo_entry(v) for k, v in sorted(repos().items())},
-        "gvsoc_series": series_state(),
+        "gvsoc_series": series_state(arch),
         "pwr_interval_ps": pwr_interval_ps(),
         "models": {n: models_entry(n) for n in ("models_fast", "models_fix")},
         "env": {k: os.environ.get(k) for k in ("SOFTHIER_MODEL_DIR", "SOFTHIER_STOCK_MODELS")},
@@ -169,7 +183,7 @@ def cmd_check(arch):
     have = dict(flatten(current(arch)))
     diffs = [f"  {k}: stamp={want.get(k)!r} now={have.get(k)!r}"
              for k in sorted(set(want) | set(have)) if want.get(k) != have.get(k)]
-    ser, exp = series_state(), expected()
+    ser, exp = series_state(arch), expected(arch)
     if ser["series_sha256"] != exp.get("SERIES_SHA256"):
         diffs.append(f"  gvsoc series files: sha256 {ser['series_sha256']} but gvsoc-patches/expected "
                      f"says {exp.get('SERIES_SHA256')!r} (re-export: infra/softhier/README.md)")
