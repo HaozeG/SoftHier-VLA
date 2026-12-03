@@ -1,0 +1,337 @@
+{
+ "2x4/expert.flatattention_15x50x241x64/attn_s1x1_b192x128": {
+  "active_clusters": 5,
+  "busy_mean": {
+   "idma": 0.0799,
+   "redmule": 0.3289,
+   "spatz": 0.3836
+  },
+  "dir": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s6/traces/2x4/expert.flatattention_15x50x241x64/attn_s1x1_b192x128",
+  "dma": {
+   "load:K": {
+    "burst_bytes": 16384.0,
+    "bytes": 16384.0,
+    "dur": 455.0,
+    "dur_minus_link": 327.0,
+    "n": 10
+   },
+   "load:Q": {
+    "burst_bytes": 24576.0,
+    "bytes": 24576,
+    "dur": 396.0,
+    "dur_minus_link": 204.0,
+    "n": 5
+   },
+   "load:V": {
+    "burst_bytes": 16384.0,
+    "bytes": 16384.0,
+    "dur": 455.0,
+    "dur_minus_link": 327.0,
+    "n": 10
+   },
+   "store:O_E": {
+    "burst_bytes": 24576.0,
+    "bytes": 24576,
+    "dur": 235.0,
+    "dur_minus_link": 43.0,
+    "n": 5
+   }
+  },
+  "measured_ns": 22573,
+  "model_ns": 26524,
+  "traced_period_ns": 22573,
+  "why": "attention sx = 1"
+ },
+ "2x4/expert.gemm_50x720x720/splitN_x1y1g8_t64x96x256": {
+  "active_clusters": 8,
+  "busy_mean": {
+   "idma": 0.4625,
+   "redmule": 0.5846,
+   "spatz": 0.0
+  },
+  "dir": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s6/traces/2x4/expert.gemm_50x720x720/splitN_x1y1g8_t64x96x256",
+  "dma": {
+   "load:W": {
+    "burst_bytes": 49152.0,
+    "bytes": 49152.0,
+    "dur": 1379.5,
+    "dur_minus_link": 995.5,
+    "n": 24
+   },
+   "load:X": {
+    "burst_bytes": 32768.0,
+    "bytes": 32768.0,
+    "dur": 320.5,
+    "dur_minus_link": 64.5,
+    "n": 24
+   },
+   "store:Z_E": {
+    "burst_bytes": 12288.0,
+    "bytes": 12288.0,
+    "dur": 164.5,
+    "dur_minus_link": 68.5,
+    "n": 8
+   }
+  },
+  "measured_ns": 11330,
+  "model_ns": 11763,
+  "model_terms": {
+   "k_iter": 3,
+   "m_iter": 1,
+   "n_iter": 1,
+   "n_kstep": 3,
+   "n_mnstep": 1,
+   "n_mnstep_red": 0,
+   "t_call": 2208.0,
+   "t_dma": 1915.8,
+   "t_hbm": 3686.4,
+   "t_pipe0": 8819.3,
+   "t_red": 0.0
+  },
+  "rho": 1,
+  "traced_period_ns": 11330,
+  "why": "1-cluster groups, small group"
+ },
+ "2x4/prefix.gemm_241x2560x960/splitN_x1y1g8_t256x64x192": {
+  "active_clusters": 8,
+  "busy_mean": {
+   "idma": 0.5753,
+   "redmule": 0.8148,
+   "spatz": 0.0
+  },
+  "dir": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s6/traces/2x4/prefix.gemm_241x2560x960/splitN_x1y1g8_t256x64x192",
+  "dma": {
+   "load:W": {
+    "burst_bytes": 24576.0,
+    "bytes": 24576.0,
+    "dur": 609.0,
+    "dur_minus_link": 417.0,
+    "n": 200
+   },
+   "load:X": {
+    "burst_bytes": 98304.0,
+    "bytes": 98304.0,
+    "dur": 1529.5,
+    "dur_minus_link": 761.5,
+    "n": 200
+   },
+   "store:Z_E": {
+    "burst_bytes": 32768.0,
+    "bytes": 32768.0,
+    "dur": 644.0,
+    "dur_minus_link": 388.0,
+    "n": 40
+   }
+  },
+  "measured_ns": 99167,
+  "model_ns": 111086,
+  "model_terms": {
+   "k_iter": 5,
+   "m_iter": 1,
+   "n_iter": 5,
+   "n_kstep": 25,
+   "n_mnstep": 5,
+   "n_mnstep_red": 0,
+   "t_call": 3232.0,
+   "t_dma": 2325.4,
+   "t_hbm": 40960.0,
+   "t_pipe0": 93026.5,
+   "t_red": 0.0
+  },
+  "rho": 1,
+  "traced_period_ns": 99167,
+  "why": "1-cluster groups, small group, 2nd shape"
+ },
+ "4x4/expert.gemm_50x32x720/splitK_x1y2g8_t32x32x96": {
+  "active_clusters": 16,
+  "busy_mean": {
+   "idma": 0.1286,
+   "redmule": 0.0993,
+   "spatz": 0.0
+  },
+  "dir": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s6/traces/4x4/expert.gemm_50x32x720/splitK_x1y2g8_t32x32x96",
+  "dma": {
+   "bcast": {
+    "burst_bytes": 6144.0,
+    "bytes": 6144.0,
+    "dur": 54.0,
+    "dur_minus_link": 6.0,
+    "n": 8
+   },
+   "load:W": {
+    "burst_bytes": 6144.0,
+    "bytes": 6144.0,
+    "dur": 266.0,
+    "dur_minus_link": 218.0,
+    "n": 8
+   },
+   "load:X": {
+    "burst_bytes": 6144.0,
+    "bytes": 6144.0,
+    "dur": 284.5,
+    "dur_minus_link": 236.5,
+    "n": 16
+   },
+   "red": {
+    "burst_bytes": 2048.0,
+    "bytes": 2048.0,
+    "dur": 44.5,
+    "dur_minus_link": 28.5,
+    "n": 2
+   },
+   "store:Z_E": {
+    "burst_bytes": 2048.0,
+    "bytes": 2048.0,
+    "dur": 84.0,
+    "dur_minus_link": 68.0,
+    "n": 2
+   }
+  },
+  "measured_ns": 3545,
+  "model_ns": 3251,
+  "model_terms": {
+   "k_iter": 1,
+   "m_iter": 1,
+   "n_iter": 1,
+   "n_kstep": 1,
+   "n_mnstep": 1,
+   "n_mnstep_red": 1,
+   "t_call": 352.0,
+   "t_dma": 521.0,
+   "t_hbm": 200.0,
+   "t_pipe0": 1024.5,
+   "t_red": 48.0
+  },
+  "rho": 2,
+  "traced_period_ns": 3545,
+  "why": "splitK rho > 1"
+ },
+ "4x4/expert.gemm_50x720x720/splitN_x4y1g2_t50x96x128": {
+  "active_clusters": 50,
+  "busy_mean": {
+   "idma": 0.0473,
+   "redmule": 0.1024,
+   "spatz": 0.0
+  },
+  "dir": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s6/traces/4x4/expert.gemm_50x720x720/splitN_x4y1g2_t50x96x128",
+  "dma": {
+   "bcast": {
+    "burst_bytes": 12800.0,
+    "bytes": 12800.0,
+    "dur": 106.0,
+    "dur_minus_link": 6.0,
+    "n": 12
+   },
+   "load:W": {
+    "burst_bytes": 24576.0,
+    "bytes": 24576.0,
+    "dur": 380.5,
+    "dur_minus_link": 188.5,
+    "n": 48
+   },
+   "load:X": {
+    "burst_bytes": 12800.0,
+    "bytes": 12800.0,
+    "dur": 206.0,
+    "dur_minus_link": 106.0,
+    "n": 12
+   },
+   "load:Z_E": {
+    "burst_bytes": 1472.0,
+    "bytes": 1440.0,
+    "dur": 272.0,
+    "dur_minus_link": 260.5,
+    "n": 50
+   },
+   "load:Z_G": {
+    "burst_bytes": 1472.0,
+    "bytes": 1440.0,
+    "dur": 272.0,
+    "dur_minus_link": 260.5,
+    "n": 50
+   },
+   "store:Z_E": {
+    "burst_bytes": 9600.0,
+    "bytes": 9600.0,
+    "dur": 329.5,
+    "dur_minus_link": 254.5,
+    "n": 8
+   }
+  },
+  "measured_ns": 10972,
+  "model_ns": 12668,
+  "model_terms": {
+   "k_iter": 6,
+   "m_iter": 1,
+   "n_iter": 1,
+   "n_kstep": 6,
+   "n_mnstep": 1,
+   "n_mnstep_red": 0,
+   "t_call": 1184.0,
+   "t_dma": 769.0,
+   "t_hbm": 2304.0,
+   "t_pipe0": 8110.5,
+   "t_red": 0.0
+  },
+  "rho": 1,
+  "traced_period_ns": 10972,
+  "why": "1-row groups, small group"
+ },
+ "4x4/expert.gemm_50x720x720/splitN_x4y2g2_t32x96x256": {
+  "active_clusters": 16,
+  "busy_mean": {
+   "idma": 0.235,
+   "redmule": 0.3649,
+   "spatz": 0.0
+  },
+  "dir": "/home/haoze/.cache/softhier-vla/stage1-h1/region-s6/traces/4x4/expert.gemm_50x720x720/splitN_x4y2g2_t32x96x256",
+  "dma": {
+   "bcast": {
+    "burst_bytes": 49152.0,
+    "bytes": 49152.0,
+    "dur": 390.0,
+    "dur_minus_link": 6.0,
+    "n": 36
+   },
+   "load:W": {
+    "burst_bytes": 49152.0,
+    "bytes": 49152.0,
+    "dur": 726.5,
+    "dur_minus_link": 342.5,
+    "n": 24
+   },
+   "load:X": {
+    "burst_bytes": 16384.0,
+    "bytes": 16384.0,
+    "dur": 160.0,
+    "dur_minus_link": 32.0,
+    "n": 12
+   },
+   "store:Z_E": {
+    "burst_bytes": 6144.0,
+    "bytes": 6144.0,
+    "dur": 223.5,
+    "dur_minus_link": 175.5,
+    "n": 16
+   }
+  },
+  "measured_ns": 9734,
+  "model_ns": 9216,
+  "model_terms": {
+   "k_iter": 3,
+   "m_iter": 1,
+   "n_iter": 1,
+   "n_kstep": 3,
+   "n_mnstep": 1,
+   "n_mnstep_red": 0,
+   "t_call": 1184.0,
+   "t_dma": 1603.0,
+   "t_hbm": 2304.0,
+   "t_pipe0": 6272.5,
+   "t_red": 0.0
+  },
+  "rho": 2,
+  "traced_period_ns": 9734,
+  "why": "contrast: not small group, same shape"
+ }
+}
