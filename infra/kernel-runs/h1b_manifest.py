@@ -2,6 +2,7 @@
 """Build the H1b run manifest (results/runs_h1b.csv) and a tarball of the configs it runs (H1b step).
 
     h1b_manifest.py [--tar /tmp/h1b_cfgs.tar]
+    h1b_manifest.py --pilot [--tar /tmp/h1b_pilot.tar]   (results/runs_h1b_pilot.csv, see pilot())
 
 Sets (every config is an existing H1 run's kernel_cfg.py, run unchanged on H1b; ref_ns = the H1 time of that run):
   smoke88  the 52 h1_psweep W1 picks at 8 x 8 (the S2b overlay: the fixed-kernel rerun folder of each pick), plus the
@@ -47,8 +48,11 @@ def tail(run_dir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tar", default="/tmp/h1b_cfgs.tar")
+    ap.add_argument("--pilot", action="store_true", help="write the pilot manifest (results/runs_h1b_pilot.csv) instead")
     a = ap.parse_args()
     out = []
+    if a.pilot:
+        return pilot(a)
 
     def add(set_, name, kernel, region, src_dir, ref_ns, note=""):
         cfg = Path(src_dir) / "kernel_cfg.py"
@@ -97,6 +101,41 @@ def main():
             t.add(x["_cfg"], arcname=f"stage1-h1b/{x['set']}/{x['name']}/{x['kernel']}_cfg.py")
     print(f"{OUT.relative_to(HERE)}: {len(out)} rows " +
           str({s: sum(x['set'] == s for x in out) for s in ('smoke88', 'smoke44', 'fit')}) + f"; configs in {a.tar}")
+    return 0
+
+
+def pilot(a):
+    """Set pilot: the S6 pilot runs (results/region_pilot_h1.csv set pilot, 4x4 and 2x4: S5 top 20 + random sample +
+    seeds per key), rerun on H1b as the held-out check of the refit's region ranking; ref_ns = the H1 time (empty for
+    the 13 runs that failed on H1 before S1b). Attention settings illegal on H1b (Br / sy not a multiple of the Spatz
+    count 8) are left out. Written to results/runs_h1b_pilot.csv (a separate file, so the running main manifest is not
+    touched)."""
+    import re
+    out, skipped = [], 0
+    for r in rows("region_pilot_h1.csv"):
+        if r["set"] != "pilot":
+            continue
+        m = re.match(r"attn_s(\d+)x(\d+)_b(\d+)x(\d+)", r["cand"])
+        if m and (int(m.group(3)) // int(m.group(2))) % 8:
+            skipped += 1
+            continue
+        cfg = Path(r["run_dir"]) / "kernel_cfg.py"
+        assert cfg.exists(), cfg
+        name = f"{r['region']}/{r['key']}/{r['cand']}"
+        out.append(dict(set="pilot", name=name, kernel=r["kernel"], region=r["region"],
+                        run_dir=f"$SHVLA_DATA/stage1-h1b/pilot/{name}", ref_ns=r["measured_ns"] if r["status"] == "ok" else "",
+                        ref_run_dir=r["run_dir"], note=f"S6 {r['sel']}, H1 {r['status']}", _cfg=cfg))
+    path = RES / "runs_h1b_pilot.csv"
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
+        w.writeheader()
+        for x in out:
+            w.writerow({k: x.get(k, "") for k in FIELDS})
+    with tarfile.open(a.tar, "w") as t:
+        for x in out:
+            t.add(x["_cfg"], arcname=f"stage1-h1b/{x['set']}/{x['name']}/{x['kernel']}_cfg.py")
+    print(f"{path.relative_to(HERE)}: {len(out)} rows ({skipped} attention settings illegal on H1b left out); "
+          f"configs in {a.tar}")
     return 0
 
 

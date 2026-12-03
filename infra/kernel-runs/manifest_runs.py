@@ -15,7 +15,8 @@ reference time of the same config (H1), ref_run_dir its run folder.
 (claim file <run_dir>/.claim with the pid; a claim whose pid is gone is taken over), runs run_kernel.sh with --arch
 $SHVLA_ARCH (default arch_h1.py) on its own simulator tree ($SOFTHIER_HOME) and kernel checkout ($KREPO), and merges the
 result into the manifest under the same lock. A folder whose run.log already has a time and checks is parsed, not
-rerun. Status: ok, wrong (bad > 0), no check, run failed, timeout, build failed. Measured times are `measured`.
+rerun. Status: ok, wrong (bad > 0), no check, run failed, timeout, build failed, region mismatch (the generated
+header's REGION_* differ from the row's region; 8x8: no REGION_* defines). Measured times are `measured`.
 """
 import argparse
 import contextlib
@@ -102,6 +103,13 @@ def status_of(t, bad, n, out, wall, timeout):
     return "ok" if bad == 0 else "wrong"
 
 
+def header_ok(d: Path, kernel: str, region: str):
+    """workload_modeling.region.header_region_ok: the generated kernel header was built for the row's region (8x8:
+    no REGION_* defines); None if there is nothing to check."""
+    from workload_modeling.region import Region, header_region_ok
+    return header_region_ok(d, kernel, Region.parse(region))
+
+
 def cmd_run(a):
     path = Path(a.manifest).resolve()
     rows = load(path)
@@ -135,8 +143,11 @@ def cmd_run(a):
             (d / "run_kernel.out").write_text(out)
             t, bad, mu, n = parse_log(d)
         cf = d / "kernel_repo_commit.txt"
+        st = status_of(t, bad, n, out, wall, timeout)
+        if r.get("region") and header_ok(d, r["kernel"], r["region"]) is False:   # REGION_* of the header != region
+            st = "region mismatch"
         res = dict(measured_ns="" if t is None else t, bad="" if bad is None else bad,
-                   max_ulp="" if mu is None else mu, status=status_of(t, bad, n, out, wall, timeout),
+                   max_ulp="" if mu is None else mu, status=st,
                    wall_s=f"{wall:.0f}" if wall else r.get("wall_s", ""),
                    commit=cf.read_text().split()[0][:7] if cf.exists() else "")
         with locked(path):
@@ -153,6 +164,10 @@ def cmd_table(a):
     rows = [r for r in load(Path(a.manifest)).values() if not a.set or r["set"] in a.set]
     for r in rows:
         x = (f"{int(r['measured_ns']) / int(r['ref_ns']):.3f}" if r["measured_ns"] and r["ref_ns"] else "-")
+        if a.check_headers and r["status"] and r.get("region"):
+            h = header_ok(rdir(r["run_dir"]), r["kernel"], r["region"])
+            if h is not True:
+                print(f"HEADER {'MISMATCH' if h is False else 'not found'}: {r['set']} {r['name']}")
         print(f"{r['set']:<8} {r['name']:<72} {r['kernel']:<5} {r['measured_ns'] or '-':>8} {r['ref_ns'] or '-':>8} "
               f"x{x:<6} {r['status'] or 'pending':<10} bad {r['bad'] or '-'} ulp {r['max_ulp'] or '-'} {r['wall_s']} s")
     st = {}
@@ -167,6 +182,7 @@ def main():
     ap.add_argument("manifest")
     ap.add_argument("--set", action="append")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--check-headers", action="store_true", help="table: check REGION_* of each run's header")
     a = ap.parse_args()
     {"run": cmd_run, "table": cmd_table}[a.cmd](a)
     return 0
