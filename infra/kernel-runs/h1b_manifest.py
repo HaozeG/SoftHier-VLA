@@ -104,12 +104,22 @@ def main():
     return 0
 
 
+def pilot_order(out: list[dict]) -> list[dict]:
+    """Cheapest (region, key) group first (sum of H1 times), rows of a group together: the runners take rows in file
+    order, so the groups complete one by one and a pilot cut short still holds whole groups for the regret check."""
+    cost = {}
+    for x in out:
+        g = tuple(x["name"].split("/")[:2])
+        cost[g] = cost.get(g, 0) + int(x["ref_ns"] or 0)
+    return sorted(out, key=lambda x: (cost[tuple(x["name"].split("/")[:2])], x["name"].split("/")[:2]))
+
+
 def pilot(a):
     """Set pilot: the S6 pilot runs (results/region_pilot_h1.csv set pilot, 4x4 and 2x4: S5 top 20 + random sample +
     seeds per key), rerun on H1b as the held-out check of the refit's region ranking; ref_ns = the H1 time (empty for
     the 13 runs that failed on H1 before S1b). Attention settings illegal on H1b (Br / sy not a multiple of the Spatz
     count 8) are left out. Written to results/runs_h1b_pilot.csv (a separate file, so the running main manifest is not
-    touched)."""
+    touched). Row order: pilot_order."""
     import re
     out, skipped = [], 0
     for r in rows("region_pilot_h1.csv"):
@@ -125,6 +135,7 @@ def pilot(a):
         out.append(dict(set="pilot", name=name, kernel=r["kernel"], region=r["region"],
                         run_dir=f"$SHVLA_DATA/stage1-h1b/pilot/{name}", ref_ns=r["measured_ns"] if r["status"] == "ok" else "",
                         ref_run_dir=r["run_dir"], note=f"S6 {r['sel']}, H1 {r['status']}", _cfg=cfg))
+    out = pilot_order(out)
     path = RES / "runs_h1b_pilot.csv"
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
