@@ -209,8 +209,12 @@ def main() -> int:
     ap.add_argument("--force", action="store_true", help="re-parse every folder")
     ap.add_argument("--only", action="append", default=[], help="only folders containing this text")
     ap.add_argument("--print", action="store_true", help="print the rows parsed in this call")
+    ap.add_argument("--out", help="output table instead of results/hbm_bytes_h1.csv (H1b: results/hbm_bytes_h1b.csv with --only stage1-h1b)")
     a = ap.parse_args()
-    old = {} if a.force else load()
+    global OUT
+    if a.out:
+        OUT = Path(a.out).resolve()
+    old = {} if a.force else load(OUT)
     rows, n_new = {}, 0
     for d in result_dirs():
         if a.only and not any(s in d for s in a.only):

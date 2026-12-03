@@ -216,7 +216,7 @@ def attn_cands(plan, key, run, top, old, region=FULL):
     h, hkv, q, kv = attn_heads(plan, *so)
     cfg = run["cfg"]
     name = f"{h}x{q}x{kv}x64"
-    if region.is_full:
+    if region.is_full and RG.HW == "h1":      # H1b: the region path on the full chip too (no H1 attn_sweep times)
         space = [c for c in attn_space(h, hkv, q, kv) if (c["q_pad"], c["kv_pad"]) == (cfg["q_pad"], cfg["kv_pad"])]
         space.sort(key=lambda c: old.get((name, c["q_pad"], c["kv_pad"], c["cand"]), 10 ** 12))
     else:

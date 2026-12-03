@@ -39,11 +39,14 @@ type fitted to the S3 runs (row_ns).
 
 from __future__ import annotations
 
+import dataclasses
+import json
 from dataclasses import dataclass
 from math import gcd
+from pathlib import Path
 
 from . import constants, kernel_model as KM
-from .region import FULL, Region, attn_group_heads
+from .region import FULL, HW, Region, attn_group_heads
 
 EDGES_GEMM = ("west", "south", "west")             # X, W, Z of the stage-1 sweeps (preload.h of every sweep run)
 EDGES_ATTN = ("west", "south", "south", "west")    # Q, K, V, O
@@ -71,7 +74,21 @@ class Params:
     row: dict | None = None     # row-kernel type -> (const ns, ns per row element) (estimate)
 
 
+# H1b (SHVLA_HW=h1b): the fitted values come from this file (workload_modeling.cost_fit_h1b), the measured ones (link,
+# edge peaks) stay H1's; until the refit exists H1's fitted values are used.
+H1B_PARAMS = Path(__file__).resolve().parents[3] / "infra" / "kernel-runs" / "results" / "cost_params_h1b.json"
+
+
 def params(c: constants.Constants | None = None, name: str = "h1") -> Params:
+    P = _params(c, name)
+    if name == "h1" and HW == "h1b" and H1B_PARAMS.exists():
+        fit = json.loads(H1B_PARAMS.read_text())["params"]
+        row = {t: tuple(v) for t, v in fit.pop("row").items()} if "row" in fit else P.row
+        P = dataclasses.replace(P, row=row, **fit)
+    return P
+
+
+def _params(c: constants.Constants | None = None, name: str = "h1") -> Params:
     c = c or constants.load()
     a = f"arch.{name}."
     v = lambda k: c.value(a + k)  # noqa: E731

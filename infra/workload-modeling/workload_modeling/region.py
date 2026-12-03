@@ -31,6 +31,7 @@ Config writers and drivers (S4c): `apply_region_cfg` inserts the region fields (
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +46,13 @@ def _is_pow2(n: int) -> bool:
 
 _A = KM.arch()
 CHIP_X, CHIP_Y = _A.clusters_x, _A.clusters_y
+
+# Hardware variant the legality rules follow, from $SHVLA_HW (default h1): "h1" (stage-1 H1, 4 Spatz units per
+# cluster) or "h1b" (H1b step, owner 2026-12-03: 8 Spatz units, simulator without patch 0010; arch_h1b.py). Only the
+# rules that depend on the Spatz count change (ATTN_ROW_TILE) and, on h1b, the full chip follows the region-kernel
+# rules (every h1b run uses the region kernels); with SHVLA_HW unset everything is as before.
+HW = os.environ.get("SHVLA_HW", "h1")
+SPATZ_CORES = {"h1": 4, "h1b": 8}[HW]
 
 
 @dataclass(frozen=True)
@@ -288,17 +296,19 @@ def gemm_legal(c: dict, region: Region, filters=DEFAULT_FILTERS) -> bool:
 # ------------------------------------------------------------------------------------------- attention legality
 ATTN_KERNELS = ("stage1", "region")
 # Row tile Br / sy must be a multiple of this.
-# region (L5): whole rows per Spatz core, Br / sy = 4 * rows; the row helpers handle rows % 16 since R-C9a
+# region (L5): whole rows per Spatz core, Br / sy = SPATZ_CORES * rows (FlatAttention.h: Br_s / ARCH_SPATZ_ATTACED_CORES
+#   rows per core; 4 on H1, 8 on H1b); the row helpers handle rows % 16 since R-C9a
 #   (FlatAttentionUtil.h ATTN_SPATZ_ROWS_REM; kernel commit 3eb5bb0), RedMulE handles M / N / K remainders.
 # stage1 (C9): Br / sy = 96 failed the output check (rows % 16 skipped), every passing run had a multiple of 64.
-ATTN_ROW_TILE = 4
+ATTN_ROW_TILE = SPATZ_CORES
 ATTN_ROW_TILE_STAGE1 = 64
 
 
 def attn_kernels(region: Region, kernels: str | None = None) -> str:
     """The FlatAttention build the rules follow: `kernels` if given, else "stage1" on the full chip (the baseline
-    plans were measured with it) and "region" on a smaller region (the kernel branch of S1)."""
-    k = kernels or ("stage1" if region.is_full else "region")
+    plans were measured with it) and "region" on a smaller region (the kernel branch of S1); on H1b (HW) "region"
+    everywhere."""
+    k = kernels or ("stage1" if region.is_full and HW == "h1" else "region")
     if k not in ATTN_KERNELS:
         raise ValueError(f"unknown FlatAttention kernels {k!r}")
     return k

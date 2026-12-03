@@ -6,6 +6,7 @@
     region_sweep.py run    [--set ...] [--key K]... [--region R]... [--limit N]
     region_sweep.py table  [--csv results/region_pilot_h1.csv]
     region_sweep.py s7table [--set s7|s7b]
+    region_sweep.py h1btable                         (set h1b: picks, composed W1 vs H1, MFU, BWU_traffic)
     region_sweep.py traces [--run]
 
 Per (W1 run key, region R): the legal candidate pool on R, built from the h1_psweep W1 variant of the key (results/
@@ -105,7 +106,17 @@ S7_TOP = 4
 # completed; the incomplete ones (1x4 18 of 180 runs, 1x1 4 probes, 2x1 and 1x2 none) were dropped, so the set
 # covers the four completed regions only.
 S7B_REGIONS = ["2x4", "8x1", "1x8", "4x1"]
-SWEEPS = {"s7": S7_REGIONS, "s7b": S7B_REGIONS}
+# H1b set (owner, 2026-12-03): the same method as S7 on hardware H1b (arch_h1b.py: 8 Spatz units per cluster, simulator
+# without patch 0010), regions in priority order, the full chip first (8 x 8 is a region here, not the S2 reference:
+# its pool is built like every other region's, with the region-kernel rules, workload_modeling.region HW). Needs
+# SHVLA_HW=h1b (legality rules, the refit S5 parameters results/cost_params_h1b.json). Seeds as S7 plus the H1 pick of
+# the key on that region (results/region_pick_h1.csv; 8 x 8: the S2b overlay pick). Parallel-safe like s7b; runs
+# $SHVLA_DATA/stage1-h1b/region-h1b/<R>/<key>/<cand>; results region_sweep_h1b.csv, region_pick_h1b.csv,
+# region_sweep_summary_h1b.csv (h1btable).
+H1B_REGIONS = ["8x8", "8x4", "4x8", "4x4", "2x2"]
+DATA_H1B = DATA.parent / "stage1-h1b"
+SWEEPS = {"s7": S7_REGIONS, "s7b": S7B_REGIONS, "h1b": H1B_REGIONS}
+PARALLEL = ("s7b", "h1b")                           # sets whose `run` is parallel-safe and run_dir portable
 # S6 runs reused in S7: same (key, region, cand) with an identical config file, status ok, not async (S1b changed only
 # async attention builds with Tc > 1 or sx = 1, and the templates; GEMM and synchronous attention binaries unchanged)
 S6_CSV = RES / "region_pilot_h1.csv"
@@ -139,6 +150,8 @@ def outputs(set_):
         return RES / "region_sweep_h1.csv", DATA / "region-s7", S7_FIELDS
     if set_ == "s7b":
         return RES / "region_sweep_s7b_h1.csv", DATA / "region-s7b", S7_FIELDS
+    if set_ == "h1b":
+        return RES / "region_sweep_h1b.csv", DATA_H1B / "region-h1b", S7_FIELDS
     return OUT_CSV, RUNS, FIELDS
 
 
@@ -265,8 +278,8 @@ def pool(key, rs, vs, pick, allow_async=ASYNC_ON_REGION):
     return run["kernel"], run, plan, logical, cs
 
 
-def select(key, rs, cs, mode, top, pick):
-    """{cand: sel tags} of the candidates to run."""
+def select(key, rs, cs, mode, top, pick, extra=None):
+    """{cand: sel tags} of the candidates to run. extra: {cand: tag} of further seeds (set h1b: the H1 pick)."""
     sel = {}
 
     def tag(c, t):
@@ -291,7 +304,21 @@ def select(key, rs, cs, mode, top, pick):
             tag(c, "seed:8x8pick")
         if c["base_rank"] == 1:
             tag(c, "seed:base1")
+        if extra and c["cand"] in extra:
+            tag(c, extra[c["cand"]])
     return sel
+
+
+def h1_picks():
+    """{(key, region): cand} of the H1 picks: S7 regions (results/region_pick_h1.csv), S7b regions
+    (region_pick_s7b_h1.csv if present) and 8 x 8 (the S2b overlay, s2_times)."""
+    out = {(k, "8x8"): v[1] for k, v in s2_times().items()}
+    for f in ("region_pick_h1.csv", "region_pick_s7b_h1.csv"):
+        if (RES / f).exists():
+            for r in csv.DictReader(open(RES / f, newline="")):
+                if r.get("cand"):
+                    out[(r["key"], r["region"])] = r["cand"]
+    return out
 
 
 # ------------------------------------------------------------------------------------------- csv
@@ -399,6 +426,7 @@ def cmd_gen(a):
     rows = load(a.set)
     out_csv, runs_root, _ = outputs(a.set)
     s6 = s6_reusable() if a.set == "s7" else {}
+    h1p = h1_picks() if a.set == "h1b" else {}
     for key, rs in targets(a):
         kern, run, plan, logical, cs = pool(key, rs, vs, pick, allow_async=a.set == "gap" or ASYNC_ON_REGION)
         R = Region.parse(rs)
@@ -419,7 +447,18 @@ def cmd_gen(a):
             sel = {c["cand"]: ["gap:" + ("named" if "|" in what else what)] for c in
                    (m if what not in ("async", "nosplit_span") else m[:1])}
         else:
-            sel = select(key, rs, cs, "top" if a.set in SWEEPS else a.mode, a.top, pick)
+            extra = None
+            if a.set == "h1b":
+                # seeds: the H1 pick on this region, and the 8 x 8 pick as revised by S2b (the stage-1 pick of
+                # plan_sweep_pick_w1_h1.csv is tagged seed:8x8pick by select as in S7)
+                extra = {}
+                for c_, t_ in ((h1p.get((key, "8x8")), "seed:8x8pick"), (h1p.get((key, rs)), "seed:h1pick")):
+                    if c_:
+                        extra[c_] = "+".join(x for x in (extra.get(c_), t_) if x)
+                miss = [c_ for c_ in extra if c_ not in {c["cand"] for c in cs}]
+                if miss:
+                    print(f"{key} {rs}: H1 seed(s) not in the H1b pool: {', '.join(miss)}")
+            sel = select(key, rs, cs, "top" if a.set in SWEEPS else a.mode, a.top, pick, extra)
         byname = {c["cand"]: c for c in cs}
         for name, tags in sel.items():
             c = byname[name]
@@ -463,8 +502,8 @@ def cmd_gen(a):
                             source=c.get("source", ""), pool=len(cs), model_rank=c["model_rank"],
                             model_ns=c["model_ns"], base_rank=c["base_rank"], base_ns=c["base_ns"],
                             small_group=int(small_group(kern, c)), status="pending",
-                            run_dir=portable(out) if a.set == "s7b" else str(out),
-                            note=(old or {}).get("note", "") or ("" if a.set in ("pilot", "s7", "s7b") else
+                            run_dir=portable(out) if a.set in PARALLEL else str(out),
+                            note=(old or {}).get("note", "") or ("" if a.set in ("pilot", "s7", "s7b", "h1b") else
                                                                   next(y for k, r, _, y in GAP if (k, r) == (key, rs))))
         n = sum(1 for k in rows if k[:2] == (key, rs))
         nr = sum(1 for k in rows if k[:2] == (key, rs) and rows[k].get("reused"))
@@ -521,10 +560,13 @@ def cmd_run(a):
     env = dict(os.environ)
     env.setdefault("SHVLA_SIM_TIMEOUT", "2400")
     timeout = int(env["SHVLA_SIM_TIMEOUT"])
-    arch = env.get("SHVLA_ARCH") or str(Path(env["SHVLA_ROOT"]) / "infra/kernel-runs/arch/arch_h1.py")
-    print(f"{len(todo)} runs, timeout {timeout} s", flush=True)
+    arch = env.get("SHVLA_ARCH") or str(Path(env["SHVLA_ROOT"]) / "infra/kernel-runs/arch" /
+                                        ("arch_h1b.py" if a.set == "h1b" else "arch_h1.py"))
+    if (a.set == "h1b") != (Path(arch).name == "arch_h1b.py"):
+        sys.exit(f"set {a.set} with arch {arch}: set h1b runs on arch_h1b.py only, the other sets never")
+    print(f"{len(todo)} runs, timeout {timeout} s, arch {Path(arch).name}", flush=True)
     t_all = time.time()
-    par = a.set == "s7b"                            # parallel-safe: claim under the lock, merge results under it
+    par = a.set in PARALLEL                         # parallel-safe: claim under the lock, merge results under it
     for i, k in enumerate(todo):
         r = rows[k]
         d = rdir(r["run_dir"])
@@ -853,6 +895,173 @@ def cmd_s7table(a):
               f"max {max(walls)} s, total {sum(walls) / 3600:.2f} h")
 
 
+# ------------------------------------------------------------------------------------------- H1b table
+H1B_PICK_FIELDS = PICK_FIELDS + ["h1_cand", "h1_ns", "x_h1"]
+
+
+def key_flop(key):
+    """FLOP of one call from the key's logical shape (estimate of the D8 op-model FLOP): GEMM 2 M N K, FlatAttention
+    4 h q kv d (score and output products); row kernels 0 (they run on the vector cores, no MFU)."""
+    m = re.search(r"gemm_(\d+)x(\d+)x(\d+)", key)
+    if m:
+        M, N, K = map(int, m.groups())
+        return 2 * M * N * K
+    m = re.search(r"flatattention_(\d+)x(\d+)x(\d+)x(\d+)", key)
+    if m:
+        h, q, kv, d = map(int, m.groups())
+        return 4 * h * q * kv * d
+    return 0
+
+
+def hbm_kernel_bytes(path):
+    """{run_dir: kernel HBM bytes west + south} of an hbm_bytes table (status ok)."""
+    if not path.exists():
+        return {}
+    return {r["run_dir"]: int(r["kernel_west"]) + int(r["kernel_south"])
+            for r in csv.DictReader(open(path, newline="")) if r["status"] == "ok"}
+
+
+def cmd_h1btable(a):
+    """Set h1b: per (key, region) pick (fastest checked run), composed W1 per completed region (D1 (a): sum of count x
+    measured pick ns, estimate) next to H1's for the same region, MFU against the region's RedMulE peak (D8; FLOP from
+    the key shapes) and BWU_traffic (D9: measured kernel HBM bytes / (time x both edges' peak), hbm_bytes_h1b.csv /
+    hbm_bytes_h1.csv) of the composed call. Writes region_pick_h1b.csv and region_sweep_summary_h1b.csv."""
+    from workload_modeling import baseline_rev as BR
+    rows = load("h1b")
+    keys = w1_keys()
+    pk = {r["key"]: r for r in csv.DictReader(open(RES / "plan_sweep_pick_w1_h1.csv", newline=""))}
+    cnt = {k: int(pk[k]["count"]) for k in keys}
+    picks = s7_picks(rows)
+    h1c = h1_picks()
+    s2 = s2_times()
+    h1ns, h1dir = {}, {}
+    for p in BR.picks("h1_psweep"):
+        h1ns[(p["key"], "8x8")] = int(p["time_ns"])
+        h1dir[(p["key"], "8x8")] = p.get("run_dir_fixed") or p["run_dir"]
+    for f in ("region_pick_h1.csv", "region_pick_s7b_h1.csv"):
+        if (RES / f).exists():
+            for r in csv.DictReader(open(RES / f, newline="")):
+                if r.get("measured_ns"):
+                    h1ns[(r["key"], r["region"])] = int(r["measured_ns"])
+                    h1dir[(r["key"], r["region"])] = r["run_dir"]
+    for (k, rs), p in picks.items():
+        ref = picks.get((k, "8x8"), {})
+        t8 = ref.get("measured_ns")
+        p.update(ref_8x8_cand=ref.get("cand", ""), ref_8x8_ns=t8 or "",
+                 x_8x8=round(p["measured_ns"] / t8, 3) if p.get("measured_ns") and t8 else "",
+                 h1_cand=h1c.get((k, rs), ""), h1_ns=h1ns.get((k, rs), ""),
+                 x_h1=round(p["measured_ns"] / h1ns[(k, rs)], 3) if p.get("measured_ns") and (k, rs) in h1ns else "")
+    regions = [r for r in H1B_REGIONS if any(k[1] == r for k in picks)]
+    with open(RES / "region_pick_h1b.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=H1B_PICK_FIELDS, lineterminator="\n")
+        w.writeheader()
+        for rs in regions:
+            for key in keys:
+                if (key, rs) in picks:
+                    w.writerow({x: picks[(key, rs)].get(x, "") for x in H1B_PICK_FIELDS})
+    A, Pm = G.ARCH, params()
+    peak_cl = 2 * A.mac_per_ns                        # FLOP per ns per cluster (RedMulE)
+    edge_peak = sum(Pm.edge_bpns.values())            # bytes per ns, both edges (the chip's channels, D9)
+    b1b, b1 = hbm_kernel_bytes(RES / "hbm_bytes_h1b.csv"), hbm_kernel_bytes(RES / "hbm_bytes_h1.csv")
+    summ = []
+    print("## Composed W1 per region, H1b vs H1 (estimate = sum over keys of count x measured pick ns, D1 (a))")
+    print("| region | " + " | ".join(f"{st} ms H1b / H1" for st in STAGES) +
+          " | W1 ms H1b | W1 ms H1 | H1b / H1 | x H1b 8x8 | MFU % H1b / H1 | BWU_traffic % H1b / H1 | keys | runs ok / fail |")
+    print("|" + "---|" * (len(STAGES) + 9))
+    w1_8 = None
+    for rs in regions:
+        rx, ry = map(int, rs.split("x"))
+        cells, tb, th, fl, by, byh, nb, nh = [], 0, 0, 0, 0, 0, 0, 0
+        for st in STAGES:
+            ks = [k for k in keys if k.startswith(st + ".")]
+            vb = [picks.get((k, rs), {}).get("measured_ns") for k in ks]
+            vh = [h1ns.get((k, rs)) for k in ks]
+            sb = sum(cnt[k] * x for k, x in zip(ks, vb) if x)
+            sh = sum(cnt[k] * x for k, x in zip(ks, vh) if x)
+            fs = sum(cnt[k] * key_flop(k) for k in ks)
+            nbs, nhs = sum(bool(x) for x in vb), sum(bool(x) for x in vh)
+            cells.append(f"{sb / 1e6:.3f}{'' if nbs == len(ks) else ' partial'} / "
+                         f"{sh / 1e6:.3f}{'' if nhs == len(ks) else ' partial'}")
+            mb = fs / (sb * peak_cl * rx * ry) if sb and nbs == len(ks) else None
+            mh = fs / (sh * peak_cl * rx * ry) if sh and nhs == len(ks) else None
+            summ.append(dict(region=rs, stage=st, composed_ns=sb, h1_composed_ns=sh if nhs == len(ks) else "",
+                             x_h1=round(sb / sh, 3) if sh and nhs == len(ks) and nbs == len(ks) else "",
+                             mfu_pct=round(100 * mb, 2) if mb else "", h1_mfu_pct=round(100 * mh, 2) if mh else "",
+                             keys=len(ks), picked=nbs))
+            tb, th, fl, nb, nh = tb + sb, th + sh, fl + fs, nb + nbs, nh + nhs
+            for k in ks:
+                pb = picks.get((k, rs), {})
+                by += cnt[k] * b1b[pb["run_dir"]] if pb.get("run_dir") in b1b else 0
+                byh += cnt[k] * b1[h1dir[(k, rs)]] if h1dir.get((k, rs)) in b1 else 0
+        full_b, full_h = nb == len(keys), nh == len(keys)
+        if rs == "8x8" and full_b:
+            w1_8 = tb
+        mfu_b = 100 * fl / (tb * peak_cl * rx * ry) if full_b else None
+        mfu_h = 100 * fl / (th * peak_cl * rx * ry) if full_h else None
+        bwu_b = 100 * by / (tb * edge_peak) if full_b else None
+        bwu_h = 100 * byh / (th * edge_peak) if full_h else None
+        rr = [r for r in rows.values() if r["region"] == rs]
+        print(f"| {rs} | " + " | ".join(cells) + f" | {tb / 1e6:.3f}{'' if full_b else ' partial'} | "
+              f"{th / 1e6:.3f}{'' if full_h else ' partial'} | {tb / th if th and full_b and full_h else float('nan'):.3f} | "
+              f"{tb / w1_8 if w1_8 and full_b else float('nan'):.2f}x | {fmt_pct(mfu_b)} / {fmt_pct(mfu_h)} | "
+              f"{fmt_pct(bwu_b)} / {fmt_pct(bwu_h)} | {nb}/{len(keys)} | "
+              f"{sum(r['status'] == 'ok' for r in rr)} / {sum(r['status'] not in ('ok', 'pending') for r in rr)} |")
+        summ.append(dict(region=rs, stage="W1", composed_ns=tb, h1_composed_ns=th if full_h else "",
+                         x_h1=round(tb / th, 3) if th and full_b and full_h else "",
+                         mfu_pct=round(mfu_b, 2) if mfu_b else "", h1_mfu_pct=round(mfu_h, 2) if mfu_h else "",
+                         bwu_traffic_pct=round(bwu_b, 2) if bwu_b else "", h1_bwu_traffic_pct=round(bwu_h, 2) if bwu_h else "",
+                         keys=len(keys), picked=nb))
+    if summ:
+        fields = ["region", "stage", "composed_ns", "h1_composed_ns", "x_h1", "mfu_pct", "h1_mfu_pct",
+                  "bwu_traffic_pct", "h1_bwu_traffic_pct", "keys", "picked"]
+        with open(RES / "region_sweep_summary_h1b.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
+            w.writeheader()
+            w.writerows(summ)
+    print("\nMFU: FLOP from the key shapes (GEMM 2MNK, attention 4 h q kv d) / (composed time x region RedMulE peak); "
+          "BWU_traffic: kernel HBM bytes of the picks / (composed time x both edges' peak). Both estimate, D8 / D9.")
+    print("\n## Per key: H1b pick vs the H1 pick on the same region (measured ns; via = how the H1b pick was found)")
+    print("| key | count | " + " | ".join(f"{rs} H1b / H1 (x)" for rs in regions) + " |")
+    print("|" + "---|" * (2 + len(regions)))
+    for key in keys:
+        cells = []
+        for rs in regions:
+            p = picks.get((key, rs))
+            cells.append("-" if not p or not p.get("measured_ns") else
+                         f"{p['measured_ns']} / {p['h1_ns'] or '-'} ({p['x_h1'] or '-'})"
+                         + ("" if p["via"] in ("row", "s5 #1") else f" [{p['via']}, r{p['s5_rank']}]"))
+        print(f"| {key} | {cnt[key]} | " + " | ".join(cells) + " |")
+    print("\n## Where the fastest came from (GEMM and attention keys)")
+    for rs in regions + ["all"]:
+        ps = [p for (k, r), p in picks.items() if (rs == "all" or r == rs) and p.get("via") not in (None, "row")]
+        if not ps:
+            continue
+        g1 = [p["gap_s5_1_pct"] for p in ps if p["gap_s5_1_pct"] != ""]
+        print(f"{rs:<4}: {len(ps)} keys; S5 #1 {sum(p['via'] == 's5 #1' for p in ps)}, within top {S7_TOP} "
+              f"{sum(p['via'] in ('s5 #1', f's5 top {S7_TOP}') for p in ps)}, seed only "
+              f"{sum(p['via'] == 'seed' for p in ps)}; S5 #1 gap median {statistics.median(g1) if g1 else float('nan'):.1f} %, "
+              f"max {max(g1) if g1 else float('nan'):.1f} %")
+        for p in ps:
+            if p["via"] == "seed":
+                print(f"      seed pick: {p['key']} {p['region']} {p['cand']} (S5 rank {p['s5_rank']}, {p['sel']})")
+    print("\n## Failures")
+    for r in rows.values():
+        if r["status"] not in ("ok", "pending"):
+            print(f"{r['region']:<4} {r['key']:<42} {r['cand']:<34} {r['status']:<14} {r['measured_ns'] or '-':>8} ns "
+                  f"bad {r['bad'] or '-'}  {r['run_dir']}")
+    for p in picks.values():
+        if not p.get("measured_ns"):
+            print(f"NO PICK {p['region']} {p['key']}: {p.get('note', '')}")
+    walls = [int(r["wall_s"]) for r in rows.values() if r.get("wall_s")]
+    if walls:
+        print(f"\nwall per run: n {len(walls)}, median {statistics.median(walls):.0f} s, max {max(walls)} s, "
+              f"total {sum(walls) / 3600:.2f} h")
+
+
+def fmt_pct(v):
+    return "-" if v is None else f"{v:.1f}"
+
+
 # ------------------------------------------------------------------------------------------- traces
 def trace_targets(rows):
     """~6 traced runs: GEMM small-group (one-cluster and one-row groups), a splitK with rho > 1, a larger-group
@@ -967,8 +1176,8 @@ def PR_cfg(d: Path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["pools", "gen", "run", "table", "traces", "s7table"])
-    ap.add_argument("--set", choices=["pilot", "gap", "s7", "s7b"], default="pilot")
+    ap.add_argument("cmd", choices=["pools", "gen", "run", "table", "traces", "s7table", "h1btable"])
+    ap.add_argument("--set", choices=["pilot", "gap", "s7", "s7b", "h1b"], default="pilot")
     ap.add_argument("--mode", choices=["pilot", "top"], default="pilot")
     ap.add_argument("--top", type=int, default=4, help="--mode top: the S5 top N per (key, region)")
     ap.add_argument("--key", action="append")
@@ -976,8 +1185,12 @@ def main():
     ap.add_argument("--limit", type=int)
     ap.add_argument("--run", action="store_true", help="traces: run the traced simulations (else parse only)")
     a = ap.parse_args()
+    if a.cmd == "h1btable":
+        a.set = "h1b"
+    if (a.set == "h1b") != (RG.HW == "h1b") and a.cmd not in ("table", "traces"):
+        sys.exit(f"set {a.set} needs SHVLA_HW={'h1b' if a.set == 'h1b' else 'h1 (or unset)'}, got {RG.HW}")
     {"pools": cmd_pools, "gen": cmd_gen, "run": cmd_run, "table": cmd_table, "traces": cmd_traces,
-     "s7table": cmd_s7table}[a.cmd](a)
+     "s7table": cmd_s7table, "h1btable": cmd_h1btable}[a.cmd](a)
     return 0
 
 
