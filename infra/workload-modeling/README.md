@@ -34,6 +34,7 @@ Drift check: `uv run python -m workload_modeling.build && git diff --exit-code` 
 | `workload_modeling/render.py`, `templates/op_graph.md.j2` | the operator-graph page and CSV |
 | `workload_modeling/md_to_html.py` | Markdown to a standalone HTML page (light and dark, pinned mermaid@10.9.1) |
 | `workload_modeling/kernel_explorer.py`, `templates/kernel_explorer.html` | the kernel mapping page: joins operators with the kernel runs (`infra/kernel-runs/results/`), checks picks, constants, placement vs traces and sums; writes `docs/analysis/kernel-mapping-h1.md` and `build/kernel-explorer.html` (serve with `infra/kernel-runs/serve_traces.py`) |
+| `workload_modeling/region_plan.py` | the region plan results (stage1-submesh-mapping.md): per W1 run key and region the pick (`constants.yaml` `h1_region`) next to the 8 x 8 reference, composed times, S5 ranking, region checks; writes `docs/analysis/region-mapping-h1.md` and the explorer's *Region plan* section |
 | `workload_modeling/build.py` | the page generator |
 | `tests/fixtures/` | `config.json` and `header.json` per pinned revision |
 

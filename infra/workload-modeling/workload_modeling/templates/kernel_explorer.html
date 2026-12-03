@@ -147,6 +147,20 @@ details summary { cursor: pointer; color: var(--text-secondary); }
 
   <div class="panes" id="panes"></div>
 
+  <div class="card" id="regionCard">
+    <h2>Region plan <span class="muted" style="font-weight:400">(stage1-submesh-mapping.md, W1)</span></h2>
+    <p class="sec" style="margin-top:0">Each operator alone on a cluster region R = Rx x Ry at (0, 0), the other clusters idle; h1_psweep's run keys, padding and HBM layout on every region. Per key the fastest checked run of the region sweep (<code>constants.yaml h1_region.&lt;R&gt;</code>) next to the 8 x 8 reference (the S2 rerun of the h1_psweep pick on the region kernels, <code>h1_region.ref_8x8</code>). Times measured; composed times are sums (estimate, no overlap). MFU against the region's peak (Rx x Ry clusters); BWU_traffic against the chip's edge peak. Results page: <code>docs/analysis/region-mapping-h1.md</code>.</p>
+    <div class="seg chips" id="regionSeg"></div>
+    <div class="scroll" style="margin-top:10px"><table id="regionStages"></table></div>
+    <div class="row" style="align-items:flex-start;gap:16px;margin-top:12px">
+      <div class="grow" style="min-width:0;flex-basis:560px">
+        <div class="row"><h3 class="grow" style="margin:0">Run keys on this region</h3><div class="seg" id="regionKindSeg"></div></div>
+        <p class="sec">Click a header to sort, a row for its mapping on both meshes.</p>
+        <div class="scroll" style="max-height:560px"><table id="regionKeys"></table></div></div>
+      <div style="min-width:0;flex-basis:400px" class="grow"><div id="regionDetail"></div></div>
+    </div>
+  </div>
+
   <div class="card" id="checkLine"></div>
 
   <div class="card">
@@ -251,7 +265,11 @@ function renderChecks() {
   const c = DATA.checks; const bad = c.filter(x => !x.ok);
   const kinds = {}; c.forEach(x => { kinds[x.kind] = kinds[x.kind] || [0, 0]; kinds[x.kind][x.ok ? 0 : 1]++; });
   const desc = { pick: "selected = fastest run that passed the output check; among the plan runs of the key (upstream's candidates and recorded fixes), = constants.yaml h1_plan / h1_plan_w1b", "own runs": "every plan-constrained pick is a passing run of its own sweep (plan_sweep_h1.csv), for the key and padded sizes it names; the plans share no runs", "reproducible": "a run both drivers made (same run variant and setting) has the same status and time in plan_runs_h1.csv and plan_sweep_h1.csv", constants: "sweep preset: final re-run time = constants.yaml h1_kernels",
-    placement: "mesh placement computed from the kernel source = clusters with RedMulE activity in the trace. Covers square groups (1x1, 2x2) and attention only: selected non-square / splitK expert mappings and scale-8 picks have no trace, their diagrams rest on the source", sum: "sum of kernel times = operator-graph total" };
+    placement: "mesh placement computed from the kernel source = clusters with RedMulE activity in the trace. Covers square groups (1x1, 2x2) and attention only: selected non-square / splitK expert mappings and scale-8 picks have no trace, their diagrams rest on the source", sum: "sum of kernel times = operator-graph total",
+    "region pick": "region plan: every key x region has a pick = the fastest passing run of region_sweep_h1.csv (= constants h1_region.<R>), built for that region",
+    "region ref": "region plan: the 8 x 8 reference of each key = the S2 rerun of the h1_psweep pick's run folder, check passed",
+    "region sum": "region plan: per region and stage, op graph x h1_region.<R> = constants composed = region_sweep_summary_h1.csv",
+    "hbm >= 0": "every pick (both plans, both pages, region plan) has measured kernel HBM bytes, none below zero beyond the counter resolution" };
   $("#checkSummary").innerHTML = Object.entries(kinds).map(([k, [ok, f]]) =>
     `<div style="margin:3px 0"><span class="badge ${f ? "fail" : "ok"}">${k}: ${ok} of ${ok + f}</span> <span class="sec">${desc[k] || ""}</span></div>`).join("")
     + (bad.length ? `<div class="note warn">${bad.length} check(s) fail: ${bad.map(x => esc(x.what)).join(", ")}</div>` : "");
@@ -588,7 +606,7 @@ function candTip(k, c) {
 }
 
 // ------------------------------------------------------------------ mesh
-function meshSvg(k, c, overlayTrace, overlay) {
+function meshSvg(k, c, overlayTrace, overlay, region) {
   const N = 8, cell = 40, pad = 30; const W = pad + N * cell + 10, H = N * cell + pad + 24;
   const svg = sv("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
   const mesh = c ? c.mesh : null; const busy = overlayTrace ? overlayTrace.busy_frac[overlay] : null;
@@ -604,8 +622,8 @@ function meshSvg(k, c, overlayTrace, overlay) {
       info += `<br>${overlay} busy ${pct(b)} % of the kernel window`;
     }
     if (mesh) { const m = mesh[id];
-      if (!busy) { if (m.g >= 0) { fill = css(m.g % 2 ? "--g-b" : "--g-a"); ink = css("--text-primary"); label = "g" + m.g; } }
-      info += m.g >= 0 ? `<br>group ${m.g}, position in group (${m.cx}, ${m.cy})` + gemmCellInfo(k, c, m) : `<br>idle in this mapping`;
+      if (!busy) { if (m.g >= 0) { fill = css(m.g % 2 ? "--g-b" : "--g-a"); ink = css("--text-primary"); label = m.label ?? "g" + m.g; } }
+      info += m.g >= 0 ? (m.info ?? `<br>group ${m.g}, position in group (${m.cx}, ${m.cy})` + (c.setting && c.setting.mt != null || k.kind === "attn" && c.setting && c.setting.Br_s != null ? gemmCellInfo(k, c, m) : "")) : `<br>idle in this mapping`;
     }
     const r = sv("rect", { x: px + 1, y: py + 1, width: cell - 2, height: cell - 2, rx: 4, fill });
     if (mesh && mesh[id].g >= 0 && busy) r.setAttribute("stroke", css("--sel")), r.setAttribute("stroke-width", 1.2);
@@ -617,6 +635,11 @@ function meshSvg(k, c, overlayTrace, overlay) {
     const ty = sv("text", { x: pad - 8, y: (N - 1 - i) * cell + 4 + cell / 2 + 4, "text-anchor": "end" }); ty.textContent = i; svg.append(ty);
   }
   const lx = sv("text", { x: pad + N * cell / 2, y: H - 2, "text-anchor": "middle" }); lx.textContent = "x"; svg.append(lx);
+  if (region) {   // the cluster region R = (0, 0, rx, ry) the operator may use: y = 0 at the bottom
+    const [rx, ry] = region;
+    svg.append(sv("rect", { x: pad - 1, y: (N - ry) * cell + 3, width: rx * cell + 2, height: ry * cell + 2, rx: 6, fill: "none",
+      stroke: css("--s2"), "stroke-width": 2.5, "pointer-events": "none" }));
+  }
   return svg;
 }
 function gemmCellInfo(k, c, m) {
@@ -738,10 +761,80 @@ function renderDetail(P, keepScroll) {
   if (!keepScroll) d.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+// ------------------------------------------------------------------ region plan (DATA.regions; one card, own state)
+const RS = { region: null, key: null, kind: "all", sort: "order", sortRev: false };
+// group of each cluster on a region R = (0, 0, rx, ry): the SDK grid, then ids row-major over R from the region-relative
+// position (region.h region_group_fix: grid_x_num = Rx / gx); clusters outside R idle. At 8 x 8 this is placement().
+function regionPlacement(gx, gy, groups, rx, ry) {
+  const NX = DATA.arch.mesh[0], NY = DATA.arch.mesh[1], nx = Math.ceil(rx / gx), out = [];
+  for (let id = 0; id < NX * NY; id++) { const x = id % NX, y = Math.floor(id / NX);
+    if (x >= rx || y >= ry) { out.push({ g: -1, cx: 0, cy: 0 }); continue; }
+    const g = nx * Math.floor(y / gy) + Math.floor(x / gx); out.push({ g: g < groups ? g : -1, cx: x % gx, cy: y % gy }); }
+  return out;
+}
+function regionMesh(kind, p, rx, ry) {
+  if (!p || p.ns == null) return null;
+  if (!p.setting) return regionPlacement(rx, ry, 1, rx, ry).map(m => m.g < 0 ? m : { ...m, label: "", info: "<br>rows of this row kernel (default parameters, rows spread over R)" });
+  return regionPlacement(p.setting.gx, p.setting.gy, p.setting.groups, rx, ry);
+}
+function renderRegion() {
+  const R = DATA.regions, card = $("#regionCard");
+  if (!R) { card.style.display = "none"; return; }
+  if (!RS.region || !R.regions.find(r => r.name === RS.region)) RS.region = R.regions[0].name;
+  const reg = R.regions.find(r => r.name === RS.region), ref = R.ref;
+  const seg = $("#regionSeg"); seg.innerHTML = "";
+  R.regions.forEach(r => { const b = el("button", { title: `${r.clusters} clusters` }, `${r.rx} x ${r.ry} <span class="muted">${fmt(r.stages.W1.ns / 1e6, 2)} ms · ${r.x.W1.toFixed(2)}x</span>`);
+    if (r.name === RS.region) b.className = "on"; b.onclick = () => { RS.region = r.name; renderRegion(); writeHash(); }; seg.append(b); });
+  const n = (x, d) => `<td class="n">${x == null ? "–" : fmt(x, d)}</td>`;
+  $("#regionStages").innerHTML = `<tr><th>stage</th><th class="n">8 x 8, ms</th><th class="n">${reg.rx} x ${reg.ry}, ms</th><th class="n">x 8x8</th><th class="n" title="all FLOP of the stage at the 8 x 8 peak / time">MFU 8 x 8, %</th><th class="n" title="all FLOP of the stage at the region's peak (${reg.clusters} clusters) / time">MFU ${reg.rx} x ${reg.ry}, %</th></tr>` +
+    R.stages.concat(["W1"]).map(st => `<tr${st === "W1" ? ' style="font-weight:600"' : ""}><td>${st === "W1" ? "W1 (call)" : st}</td>${n(ref.stages[st].ns / 1e6, 3)}${n(reg.stages[st].ns / 1e6, 3)}<td class="n">${reg.x[st].toFixed(2)}x</td>${n(100 * ref.stages[st].mfu, 1)}${n(100 * reg.stages[st].mfu, 1)}</tr>`).join("");
+  const ks = $("#regionKindSeg"); ks.innerHTML = "";
+  [["all", "All"], ["gemm", "GEMM"], ["attn", "Attention"], ["row", "Row ops"]].forEach(([k, l]) => {
+    const b = el("button", {}, l); if (k === RS.kind) b.className = "on"; b.onclick = () => { RS.kind = k; renderRegion(); }; ks.append(b); });
+  const NA = 1e18, at = k => k.by[RS.region] || {};
+  const key = { order: (k, i) => i, name: k => k.key, calls: k => -k.calls, ai: k => -k.ai, act: k => -k.act, wt: k => -k.wt,
+    ref: k => -(k.ref.ns || 0), ns: k => -(at(k).ns || 0), x: k => -(at(k).x || 0), add: k => -k.calls * ((at(k).ns || 0) - (k.ref.ns || 0)),
+    mfu: k => at(k).mfu == null ? NA : -at(k).mfu, bwu: k => at(k).bwu ? -at(k).bwu.total : NA, rank: k => at(k).s5_rank ?? NA }[RS.sort];
+  let rows = R.keys.map((k, i) => [k, key(k, i)]).filter(([k]) => RS.kind === "all" || k.kind === RS.kind);
+  const dir = RS.sortRev ? -1 : 1;
+  rows.sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) * dir);
+  const th = (k, l, num, title) => `<th class="sort ${num ? "n" : ""}" data-s="${k}"${title ? ` title="${title}"` : ""}>${l}${RS.sort === k ? (RS.sortRev ? " ▴" : " ▾") : ""}</th>`;
+  const t = $("#regionKeys");
+  t.innerHTML = `<tr>${th("name", "run key")}${th("calls", "calls", 1)}${th("ai", "AI", 1, "FLOP / (activation + weight bytes), op model")}${th("act", "act., MB", 1)}${th("wt", "weight, MB", 1)}${th("ref", "8x8, µs", 1, "S2 rerun of the h1_psweep pick")}${th("ns", `${reg.rx}x${reg.ry}, µs`, 1)}${th("x", "x 8x8", 1)}${th("add", "+ms / call", 1, "calls x (region time - 8 x 8 time): what this key adds to the call")}${th("mfu", "MFU, %", 1, "against the region's peak")}${th("bwu", "BWU, % W / S", 1, "BWU_traffic per edge, measured bytes; diagnostic")}<th>pick</th>${th("rank", "S5 rank", 1, "place of the pick in the S5 model's order; seed = outside the top " + R.s5_top)}</tr>`;
+  t.querySelectorAll("th.sort").forEach(h => h.onclick = () => { RS.sortRev = RS.sort === h.dataset.s ? !RS.sortRev : false; RS.sort = h.dataset.s; renderRegion(); });
+  const bw = b => b ? `${pct(Math.max(0, b.west))} / ${pct(Math.max(0, b.south))}` : "–";
+  for (const [k] of rows) {
+    const p = at(k); const tr = el("tr", { class: "click" + (RS.key === k.key ? " on" : "") });
+    tr.innerHTML = `<td class="mono">${esc(k.key)}</td><td class="n">${k.calls}</td><td class="n">${fmt(k.ai, 1)}</td><td class="n">${fmt(k.act / 1e6, 3)}</td><td class="n">${fmt(k.wt / 1e6, 3)}</td>
+      <td class="n">${k.ref.ns ? us(k.ref.ns) : "–"}</td><td class="n">${p.ns ? us(p.ns) : "–"}</td><td class="n">${p.x ? p.x.toFixed(2) + "x" : "–"}</td>
+      <td class="n">${p.ns && k.ref.ns ? fmt(k.calls * (p.ns - k.ref.ns) / 1e6, 3) : "–"}</td><td class="n">${p.mfu == null ? "–" : pct(p.mfu)}</td><td class="n">${bw(p.bwu)}</td>
+      <td class="mono">${esc(p.cand || "no passing pick")}</td><td class="n">${p.via === "row" ? "row" : p.s5_rank == null ? "–" : p.s5_rank + (p.via === "seed" ? " (seed)" : "")}</td>`;
+    tr.onclick = () => { RS.key = k.key; renderRegion(); writeHash(); };
+    t.append(tr);
+  }
+  renderRegionDetail(reg);
+}
+function renderRegionDetail(reg) {
+  const d = $("#regionDetail"); const R = DATA.regions; const k = R.keys.find(x => x.key === RS.key);
+  if (!k) { d.innerHTML = `<h3 style="margin-top:0">Mapping</h3><p class="sec">Pick a run key in the table.</p>`; return; }
+  const p = k.by[RS.region] || {}, ref = k.ref;
+  const line = (name, q, rx, ry) => `<tr><td>${name}</td><td class="mono">${esc(q.cand || "–")}</td><td class="n">${q.ns ? us(q.ns) : "–"}</td><td class="n">${q.setting ? q.setting.active : rx * ry}</td><td class="n">${q.mfu == null ? "–" : pct(q.mfu)}</td><td class="n">${q.bwu ? `${pct(Math.max(0, q.bwu.total))} (${pct(Math.max(0, q.bwu.west))} / ${pct(Math.max(0, q.bwu.south))})` : "–"}</td></tr>`;
+  d.innerHTML = `<h3 class="mono" style="margin-top:0">${esc(k.key)}</h3>
+    <p class="sec">${k.calls} calls · AI ${fmt(k.ai, 1)} FLOP/B · activation ${fmt(k.act / 1e6, 3)} MB · weight ${fmt(k.wt / 1e6, 3)} MB per call (op model)${p.x ? ` · <b>${p.x.toFixed(2)}x</b> the 8 x 8 time` : ""}</p>
+    <table><tr><th>region</th><th>pick</th><th class="n">µs</th><th class="n">active</th><th class="n">MFU, %</th><th class="n">BWU, % (W / S)</th></tr>${line("8 x 8", ref, R.ref.rx, R.ref.ry)}${line(`${reg.rx} x ${reg.ry}`, p, reg.rx, reg.ry)}</table>
+    <p class="sec" style="margin:6px 0">${p.setting ? esc(p.setting.text) : "row kernel at default parameters: the rows spread over the region's clusters"}${p.via && p.via !== "row" ? `; S5 rank ${p.s5_rank}${p.via === "seed" ? ` (seed: ${esc(p.sel)})` : ""}, S5 #1 ${esc(p.s5_1_cand)} ${p.gap_s5_1 ? "+" + fmt(p.gap_s5_1, 1) + " %" : "(the pick)"}; ${p.ok} of ${p.sim} simulated runs passed` : ""}</p>
+    <div class="row" style="align-items:flex-start;gap:8px"><div><div class="sec">8 x 8 reference</div><div class="rm0"></div></div><div><div class="sec">${reg.rx} x ${reg.ry} (outlined)</div><div class="rm1"></div></div></div>
+    <p class="sec" style="font-size:12.5px">Group placement from the generated kernel header and <code>region.h</code> (groups row-major over R from the region-relative position); y = 0 at the bottom, HBM on the west and south edges.</p>`;
+  const draw = (host, q, rx, ry, region) => { const mesh = regionMesh(k.kind, q, rx, ry); if (!mesh) return;
+    const s = meshSvg({ kind: k.kind }, { mesh, setting: null }, null, null, region); s.style.width = "100%"; s.style.maxWidth = "300px"; s.style.height = "auto"; d.querySelector(host).append(s); };
+  draw(".rm0", ref, R.ref.rx, R.ref.ry, null);
+  draw(".rm1", p, reg.rx, reg.ry, [reg.rx, reg.ry]);
+}
+
 function renderPane(P) { renderPaneHead(P); renderStages(P); renderStageCharts(P); renderBudget(P); renderKinds(P); renderKernels(P); renderDetail(P, true); }
 function renderAll() {
   renderSegs(); buildPanes(); renderContext(); renderChecks();
-  panes().forEach(renderPane); writeHash();
+  panes().forEach(renderPane); renderRegion(); writeHash();
 }
 // loading more plans: a bundle (build/plans/<id>.json, kernel_explorer.write) or a file with {plans: [...]}
 $("#loadPlan").onchange = async e => {
@@ -769,10 +862,12 @@ function readHash() {
   state.views.forEach((id, j) => { const st = state.panes[j], P = planById(id);
     const kk = h.get("k" + j) || (j === 0 ? h.get("k") : null); if (kk && P.kernels[kk]) st.kernel = kk;
     if (h.get("c" + j)) st.cand = h.get("c" + j); if (h.get("m" + j)) st.meshMode = h.get("m" + j); });
+  if (h.get("r")) RS.region = h.get("r"); if (h.get("rk")) RS.key = h.get("rk");
 }
 function writeHash() {
   const h = new URLSearchParams({ v: state.views.filter(id => !planById(id).loaded).join(",") });
   state.panes.forEach((st, j) => { if (st.kernel) h.set("k" + j, st.kernel); if (st.cand) h.set("c" + j, st.cand); if (st.meshMode) h.set("m" + j, st.meshMode); });
+  if (DATA.regions && RS.region) h.set("r", RS.region); if (RS.key) h.set("rk", RS.key);
   history.replaceState(null, "", "#" + h.toString());
 }
 readHash();

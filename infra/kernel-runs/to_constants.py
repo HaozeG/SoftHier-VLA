@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Write the `h1_kernels` section of infra/workload-modeling/constants.yaml from the H1 results.
+"""Write the `h1_kernels` section of infra/workload-modeling/constants.yaml from the H1 results (and the plan groups
+h1_plan*, h1_psweep* and the region plan h1_region, each between its own BEGIN/END markers).
 
     to_constants.py            # rewrite the section between the BEGIN/END markers in place
     to_constants.py --print    # print it only
@@ -150,6 +151,8 @@ def main():
     lines.append(END)
     block = "\n".join(lines) + "\n"
     groups = [(g, *plan_block(g)) for g in PLAN_GROUPS if (HERE / "results" / PLAN_GROUPS[g][0]).exists()]
+    if (HERE / "results" / REGION_PICK).exists():
+        groups.append((REGION_GROUP, *region_block()))
     if "--print" in sys.argv:
         print(block)
         for _, pblock, _ in groups:
@@ -230,6 +233,117 @@ def plan_block(group):
                      f"source: {json.dumps(src, ensure_ascii=False)}, note: {json.dumps(note, ensure_ascii=False)}}}")
     lines.append(f"# END {group}")
     return "\n".join(lines) + "\n", len(pick)
+
+
+# ------------------------------------------------------------------------------------------- region plan (S8)
+# docs/designs/stage1-submesh-mapping.md: per run key of the W1 deployment plan (h1_psweep keys and padding) and
+# region R = Rx x Ry at (0, 0), the fastest checked run of the region sweep (region_sweep.py s7table); the 8 x 8
+# reference = the S2 rerun of each h1_psweep W1 pick on the region kernels (region_regress.py); composed times per
+# stage and W1 = sum over run keys of count x ns (D1 (a): one operator at a time, no overlap).
+REGION_GROUP = "h1_region"
+REGION_PICK = "region_pick_h1.csv"
+REGION_REGRESS = "region_regress_h1.csv"
+REF = "ref_8x8"
+STAGES = ("vision", "connector", "prefix", "expert")
+
+
+def csv_commit(fname):
+    """Repo commit that last changed results/<fname>; refuses a file with uncommitted changes."""
+    import subprocess
+    rel = f"infra/kernel-runs/results/{fname}"
+    dirty = subprocess.run(["git", "-C", str(REPO), "status", "--porcelain", "--", rel], capture_output=True,
+                           text=True, check=True).stdout.strip()
+    if dirty:
+        raise SystemExit(f"{rel} has uncommitted changes; commit it first (its commit goes into source)")
+    return subprocess.run(["git", "-C", str(REPO), "log", "-1", "--format=%h", "--", rel], capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+
+def kernel_commit(run_dir):
+    return (Path(run_dir) / "kernel_repo_commit.txt").read_text().split("\n")[0][:7]
+
+
+def region_ref():
+    """Per W1 run key: (h1_psweep pick row, S2 rerun row of its run folder), as region_sweep.s2_times matches them."""
+    rr = {r["old_run_dir"]: r for r in rd(REGION_REGRESS)}
+    return {p["key"]: (p, rr[p["run_dir"]]) for p in rd("plan_sweep_pick_w1_h1.csv")}
+
+
+def region_block():
+    """The h1_region group: per region (and the 8 x 8 reference) the time of every W1 run key, and the composed
+    times per stage and W1."""
+    pick, ref = rd(REGION_PICK), region_ref()
+    c_pick, c_reg = csv_commit(REGION_PICK), csv_commit(REGION_REGRESS)
+    # largest region first (area, then wider first)
+    regions = sorted(dict.fromkeys(p["region"] for p in pick),
+                     key=lambda r: (-int(r.split("x")[0]) * int(r.split("x")[1]), -int(r.split("x")[0])))
+    keys = sorted(ref, key=lambda k: (STAGES.index(k.split(".")[0]), k))
+    count = {k: int(ref[k][0]["count"]) for k in keys}
+    entry = lambda v, label, src, note: (f"{{value: {v}, unit: ns, label: {label}, workload: vlabench-3cam, arch: h1, "
+                                         f"source: {json.dumps(src, ensure_ascii=False)}, "
+                                         f"note: {json.dumps(note, ensure_ascii=False)}}}")
+    lines = [f"# BEGIN {REGION_GROUP} ({GEN})",
+             "# Region plan (docs/designs/stage1-submesh-mapping.md, S7 wave A): kernel times on H1, ns per call, W1 under",
+             "# the deployment plan with h1_psweep's run keys and padding, each operator alone on a cluster region",
+             "# R = Rx x Ry at (0, 0), the other clusters idle (D1 (a)). <R>.<stage>.<run key>: the fastest run of the",
+             "# region sweep (S5 top 4 + seeds, region_sweep.py) that passed the output check, region kernels (branch",
+             "# region-mapping). ref_8x8: the S2 rerun of each h1_psweep W1 pick on the region kernels at the default",
+             "# region (8 x 8). composed.<R | ref_8x8>.<stage | W1>: sum over run keys of count x ns (estimate, no overlap).",
+             f"{REGION_GROUP}:"]
+    per = {REF: {k: ref[k][1] for k in keys}}
+    for rs in regions:
+        per[rs] = {p["key"]: p for p in pick if p["region"] == rs and p["measured_ns"]}
+    tot = {}
+    for rs in [REF] + regions:
+        lines.append(f"  {rs}:")
+        stage = None
+        tot[rs] = {st: 0 for st in STAGES}
+        for k in keys:
+            st, name = k.split(".", 1)
+            if k not in per[rs]:
+                continue            # no passing pick: the explorer's region checks report it
+            r = per[rs][k]
+            if st != stage:
+                lines.append(f"    {st}:")
+                stage = st
+            if rs == REF:
+                p = ref[k][0]
+                t = int(r["new_ns"])
+                src = (f"HaozeG/gvsoc@{kernel_commit(r['run_dir'])} (kernel branch region-mapping, default region "
+                       f"8 x 8); {stamp(r['run_dir'])}; arch_h1.py; {p['kernel']} {p['cand']}; "
+                       f"results/{REGION_REGRESS} @ {c_reg}")
+                note = (f"S2 rerun of the h1_psweep W1 pick (stage-1 kernels {int(r['old_ns']):,} ns, delta "
+                        f"{r['delta_pct']} %, {r['attribution']}); output check {r['status']} (bad {r['bad']}); "
+                        f"x{count[k]} per call")
+            else:
+                t = int(r["measured_ns"])
+                src = (f"HaozeG/gvsoc@{r['commit']} (kernel branch region-mapping); {stamp(r['run_dir'])}; arch_h1.py; "
+                       f"region {rs} at (0, 0); {r['kernel']} {r['cand']}; results/{REGION_PICK} @ {c_pick}")
+                via = {"row": "row kernel at default parameters", "s5 #1": "S5 model's first choice",
+                       "seed": f"a seed (S5 rank {r['s5_rank']})"}.get(r["via"], f"S5 rank {r['s5_rank']}")
+                note = (f"fastest of {r['ok']} checked run(s) ({r['sim']} simulated, {r['fail']} failed); {via}; "
+                        f"x{count[k]} per call; 8 x 8 reference {int(ref[k][1]['new_ns']):,} ns")
+            tot[rs][st] += count[k] * t
+            lines.append(f"      {name}:")
+            lines.append(f"        {entry(t, 'measured', src, note)}")
+    lines.append("  composed:")
+    for rs in [REF] + regions:
+        lines.append(f"    {rs}:")
+        n = len(per[rs])
+        src = (f"sum over the {n} W1 run keys of count x {REGION_GROUP}.{rs} (" +
+               (f"results/{REGION_REGRESS} @ {c_reg}, kernel aef360b" if rs == REF else
+                f"results/{REGION_PICK} @ {c_pick}") + ")")
+        for st in STAGES + ("W1",):
+            v = sum(tot[rs].values()) if st == "W1" else tot[rs][st]
+            ks = keys if st == "W1" else [k for k in keys if k.startswith(st + ".")]
+            miss = [k for k in ks if k not in per[rs]]
+            note = ("sum of measured S2 reruns (D1 (a), no overlap)" if rs == REF else
+                    "sum of measured region picks (D1 (a), no overlap)") + \
+                (f"; MISSING {len(miss)} run key(s): {', '.join(miss)}" if miss else f"; {len(ks)} run keys")
+            lines.append(f"      {st}:")
+            lines.append(f"        {entry(v, 'estimate', src, note)}")
+    lines.append(f"# END {REGION_GROUP}")
+    return "\n".join(lines) + "\n", sum(len(v) for v in per.values())
 
 
 if __name__ == "__main__":

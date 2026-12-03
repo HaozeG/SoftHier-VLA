@@ -303,6 +303,9 @@ class Explorer:
         self._check_sums()
         self._check_hbm()
         self.stage_tables = {p["name"]: self._stage_table(p) for p in self.pages}
+        # the region plan (stage1-submesh-mapping.md): per W1 run key and region its pick next to 8 x 8; adds checks
+        from . import region_plan
+        self.region = region_plan.build(self)
 
     # ----------------------------------------------------------------- operators -> kernels
     def _page(self, name: str, low, desc: str) -> dict:
@@ -998,7 +1001,7 @@ class Explorer:
                         compare_ms=p.get("compare_ms"), compare_label=p.get("compare_label")) for p in self.pages],
             checks=self.checks,
             context=dict(glossary=glossary(self), dataflow=dataflow(self), limits=LIMITS),
-            views=self.views(), plans=self.plan_bundles(kernels))
+            views=self.views(), plans=self.plan_bundles(kernels), regions=self.region)
 
     def _own_interface(self, k: dict, sel: str, sel_dir: str) -> None:
         """Kernel parameters of one plan: values over that plan's own runs of the key (upstream rule:
@@ -1414,14 +1417,19 @@ def render_md(ex: Explorer) -> str:
         "settings.",
         "",
     ]
-    n_fail = sum(not c["ok"] for c in ex.checks)
-    L += [f"**Checks:** {len(ex.checks) - n_fail} of {len(ex.checks)} pass (list in [the appendix](#appendix-checks)).", ""]
+    from .region_plan import is_region_check
+    own = [c for c in ex.checks if not is_region_check(c)]
+    reg = [c for c in ex.checks if is_region_check(c)]
+    n_fail = sum(not c["ok"] for c in own)
+    L += [f"**Checks:** {len(own) - n_fail} of {len(own)} pass (list in [the appendix](#appendix-checks))"
+          + (f"; the region plan's {sum(c['ok'] for c in reg)} of {len(reg)} on "
+             "[region-mapping-h1.md](region-mapping-h1.md)" if reg else "") + ".", ""]
     L += render_strategy_md()
     L += render_context_md(ex)
     C = ["## Appendix: checks", "",
          "| check | what | result | detail |",
          "| --- | --- | --- | --- |"]
-    for c in ex.checks:
+    for c in own:
         C.append(f"| {c['kind']} | `{c['what']}` | {'pass' if c['ok'] else '**FAIL**'} | {c['detail']} |")
     C += ["",
           "* **pick**: per run key (upstream deployment plan, `h1_plan` / `h1_plan_w1b`): the selected run is the "
@@ -1560,8 +1568,9 @@ def render_md(ex: Explorer) -> str:
           "is a separate Eltwise call.", ""]
 
     L += ["## Row kernels", "",
-          "No mapping knob: the kernel spreads the rows over the clusters itself. AI, activation and weight size, "
-          "MFU and BWU_traffic as for the matrix kernels (measured bytes of the selected run). Busy fractions are "
+          "No mapping knob: the kernel spreads the rows over the clusters itself. AI, activation and weight size "
+          "and BWU_traffic as for the matrix kernels (measured bytes of the selected run); no MFU (\"-\"): row "
+          "kernels run on the vector cores, not RedMulE (their FLOP still count in the stage MFU). Busy fractions are "
           "means over the active clusters in the kernel window of the trace.", "",
           "| kernel | used by | time, µs | AI, FLOP/B | activation, MB | weight, MB | MFU, % | BWU_traffic, % (W / S) | "
           "active clusters (trace) | iDMA busy | Spatz busy |",
@@ -1575,7 +1584,8 @@ def render_md(ex: Explorer) -> str:
             extra = f"{len(a)} | {mean('idma'):.2f} | {mean('spatz'):.2f}"
         else:
             extra = "- | - | -"
-        L.append(f"| `{k['name']}` | {uses} | {_f(k['time_ns'] / 1e3, 2)} | {op_cells(k)} | {_f(100 * k['mfu'], 2)} | "
+        # MFU "-": row kernels run on the vector cores, not RedMulE (as in the HTML kernel table)
+        L.append(f"| `{k['name']}` | {uses} | {_f(k['time_ns'] / 1e3, 2)} | {op_cells(k)} | - | "
                  f"{hbm_cells(k)} | {extra} |")
     L.append("")
     L += render_interfaces_md(ex)

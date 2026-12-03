@@ -6,7 +6,7 @@ Companion to [smolvla-op-graph.md](smolvla-op-graph.md) and [smolvla-op-graph-w1
 
 Labels: kernel times, sweep rows and trace events are *measured*; the valid space counts come from the drivers' candidate generators (*inference*); MFU factors, the time budget and busy fractions are *estimate*; composed call and stage times are sums of measured kernel times (*estimate*: no overlap). Kernel HBM bytes per edge are *measured* (DRAMSys counters of the run minus the preload writes and the output-check reads, `infra/kernel-runs/hbm_bytes.py`); the bandwidth utilization BWU_traffic is *estimate*. Operator properties (arithmetic intensity, activation and weight size) come from the op model and say what the algorithm needs; utilizations (MFU, BWU_traffic) say which hardware limit a run sits under. Neither ranks settings.
 
-**Checks:** 466 of 466 pass (list in [the appendix](#appendix-checks)).
+**Checks:** 466 of 466 pass (list in [the appendix](#appendix-checks)); the region plan's 654 of 654 on [region-mapping-h1.md](region-mapping-h1.md).
 
 ## How each plan maps its kernels (code)
 
@@ -492,45 +492,45 @@ In the kernel but never swept (per shape in the explorer): splitK beyond upstrea
 
 ## Row kernels
 
-No mapping knob: the kernel spreads the rows over the clusters itself. AI, activation and weight size, MFU and BWU_traffic as for the matrix kernels (measured bytes of the selected run). Busy fractions are means over the active clusters in the kernel window of the trace.
+No mapping knob: the kernel spreads the rows over the clusters itself. AI, activation and weight size and BWU_traffic as for the matrix kernels (measured bytes of the selected run); no MFU ("-"): row kernels run on the vector cores, not RedMulE (their FLOP still count in the stage MFU). Busy fractions are means over the active clusters in the kernel window of the trace.
 
 | kernel | used by | time, µs | AI, FLOP/B | activation, MB | weight, MB | MFU, % | BWU_traffic, % (W / S) | active clusters (trace) | iDMA busy | Spatz busy |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `connector.eltwise_pixel_shuffle_3072x768` | connector.pixel_shuffle | 19.95 | 0.0 | 9.437 | 0.000 | 0.00 | 46.2 (92.3 / 0.1) | 64 | 0.86 | 0.00 |
-| `connector.eltwise_scale_192x960_pOs` | connector.embed_scale | 2.29 | 0.2 | 0.737 | 0.000 | 0.06 | 31.6 (31.6 / 31.6) | 64 | 0.29 | 0.06 |
-| `expert.addi_50x720_pBwIsOs` | expert.residual_attn, expert.residual_mlp | 1.35 | 0.2 | 0.216 | 0.000 | 0.02 | 16.4 (10.9 / 21.9) | 50 | 0.32 | 0.04 |
-| `expert.eltwise_axpy_50x32_pIsOsZw` | expert.euler_update | 1.11 | 0.3 | 0.010 | 0.000 | 0.00 | 0.9 (0.6 / 1.2) | 50 | 0.17 | 0.00 |
-| `expert.eltwise_bias_50x32` | expert.bias_action_out | 1.21 | 0.2 | 0.006 | 0.000 | 0.00 | 0.9 (1.0 / 0.7) | 64 | 0.20 | 0.00 |
-| `expert.eltwise_bias_50x720` | expert.bias_action_in, expert.bias_time_in | 1.44 | 0.2 | 0.144 | 0.001 | 0.02 | 16.9 (20.7 / 13.1) | 64 | 0.30 | 0.03 |
-| `expert.eltwise_bias_50x720_pOs` | expert.bias_time_out | 1.37 | 0.2 | 0.144 | 0.001 | 0.02 | 17.6 (10.6 / 24.7) | 64 | 0.29 | 0.03 |
-| `expert.rmsnorm_50x720` | expert.rmsnorm_attn, expert.rmsnorm_final, expert.rmsnorm_mlp | 1.59 | 1.0 | 0.144 | 0.001 | 0.07 | 9.4 (9.7 / 9.1) | 50 | 0.18 | 0.17 |
-| `expert.rope_50x320_pCwIsOsSw` | expert.rope_k | 1.18 | 0.8 | 0.064 | 0.000 | 0.03 | 8.2 (5.8 / 10.6) | 50 | 0.23 | 0.02 |
-| `expert.rope_50x960` | expert.rope_q | 3.10 | 0.8 | 0.192 | 0.000 | 0.04 | 23.4 (31.4 / 15.4) | 64 | 0.55 | 0.05 |
-| `expert.silu_50x720` | expert.time_silu | 1.17 | 1.0 | 0.144 | 0.000 | 0.09 | 12.9 (25.5 / 0.2) | 50 | 0.26 | 0.06 |
-| `expert.silu_gate_50x2048` | expert.silu_mul | 2.40 | 0.8 | 0.614 | 0.000 | 0.16 | 25.1 (50.0 / 0.2) | 50 | 0.50 | 0.15 |
-| `prefix.addi_241x960_pBwIsOs` | prefix.residual_attn, prefix.residual_mlp | 4.59 | 0.2 | 1.388 | 0.000 | 0.04 | 29.5 (19.7 / 39.3) | 64 | 0.53 | 0.06 |
-| `prefix.rmsnorm_241x960` | prefix.rmsnorm_attn, prefix.rmsnorm_final, prefix.rmsnorm_mlp | 4.64 | 1.0 | 0.925 | 0.002 | 0.15 | 19.5 (19.6 / 19.5) | 64 | 0.14 | 0.30 |
-| `prefix.rope_241x320_pCwIsOsSw` | prefix.rope_k | 3.38 | 0.8 | 0.308 | 0.000 | 0.05 | 14.6 (10.4 / 18.9) | 64 | 0.41 | 0.03 |
-| `prefix.rope_241x960` | prefix.rope_q | 5.42 | 0.8 | 0.925 | 0.000 | 0.10 | 26.9 (36.1 / 17.8) | 64 | 0.56 | 0.06 |
-| `prefix.silu_gate_241x2560` | prefix.silu_mul | 10.47 | 0.8 | 3.702 | 0.000 | 0.22 | 34.5 (69.0 / 0.1) | 64 | 0.60 | 0.16 |
-| `vision.addi_1024x768` | vision.bias_q | 12.92 | 0.2 | 3.146 | 0.002 | 0.05 | 35.7 (47.6 / 23.8) | 64 | 0.47 | 0.07 |
-| `vision.addi_1024x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 12.30 | 0.2 | 4.719 | 0.000 | 0.05 | 37.5 (25.0 / 49.9) | 64 | 0.41 | 0.08 |
-| `vision.addi_1024x768_pIsOs` | vision.bias_k, vision.bias_v | 13.02 | 0.2 | 3.146 | 0.002 | 0.05 | 35.4 (0.0 / 70.8) | 64 | 0.44 | 0.07 |
-| `vision.addi_3072x768` | vision.bias_q | 41.18 | 0.2 | 9.437 | 0.002 | 0.04 | 33.6 (44.8 / 22.3) | 64 | 0.50 | 0.07 |
-| `vision.addi_3072x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 42.61 | 0.2 | 14.156 | 0.000 | 0.04 | 32.5 (21.7 / 43.3) | 64 | 0.49 | 0.07 |
-| `vision.addi_3072x768_pIsOs` | vision.bias_k, vision.bias_v | 45.43 | 0.2 | 9.437 | 0.002 | 0.04 | 30.4 (0.0 / 60.9) | 64 | 0.58 | 0.06 |
-| `vision.eltwise_add_1024x768_pIsOs` | vision.pos_embed_add | 13.49 | 0.2 | 3.146 | 1.573 | 0.04 | 34.2 (0.0 / 68.4) | 64 | 0.49 | 0.07 |
-| `vision.eltwise_add_3072x768_pIsOs` | vision.pos_embed_add | 44.78 | 0.2 | 9.437 | 1.573 | 0.04 | 30.9 (0.0 / 61.8) | 64 | 0.60 | 0.06 |
-| `vision.eltwise_bias_1024x3072` | vision.bias_up | 32.97 | 0.2 | 12.583 | 0.006 | 0.07 | 38.5 (74.6 / 2.4) | 64 | 0.64 | 0.12 |
-| `vision.eltwise_bias_1024x768` | vision.bias_down, vision.bias_o | 9.91 | 0.2 | 3.146 | 0.002 | 0.06 | 32.0 (62.1 / 1.9) | 64 | 0.35 | 0.10 |
-| `vision.eltwise_bias_1024x768_pOs` | vision.bias_patch | 8.76 | 0.2 | 3.146 | 0.002 | 0.07 | 36.2 (35.2 / 37.3) | 64 | 0.25 | 0.11 |
-| `vision.eltwise_bias_3072x3072` | vision.bias_up | 96.74 | 0.2 | 37.749 | 0.006 | 0.07 | 38.5 (76.2 / 0.8) | 64 | 0.65 | 0.12 |
-| `vision.eltwise_bias_3072x768` | vision.bias_down, vision.bias_o | 30.32 | 0.2 | 9.437 | 0.002 | 0.06 | 30.7 (60.8 / 0.7) | 64 | 0.41 | 0.09 |
-| `vision.eltwise_bias_3072x768_pOs` | vision.bias_patch | 24.92 | 0.2 | 9.437 | 0.002 | 0.07 | 37.4 (37.1 / 37.8) | 64 | 0.28 | 0.11 |
-| `vision.gelu_1024x3072` | vision.gelu | 37.51 | 2.0 | 12.583 | 0.000 | 0.51 | 32.8 (65.5 / 0.1) | 64 | 0.58 | 0.21 |
-| `vision.gelu_3072x3072` | vision.gelu | 106.57 | 2.0 | 37.749 | 0.000 | 0.54 | 34.6 (69.2 / 0.0) | 64 | 0.57 | 0.22 |
-| `vision.layernorm_1024x768` | vision.ln1, vision.ln2, vision.ln_post | 11.27 | 2.0 | 3.146 | 0.003 | 0.43 | 28.9 (27.2 / 30.6) | 64 | 0.28 | 0.26 |
-| `vision.layernorm_3072x768` | vision.ln1, vision.ln2, vision.ln_post | 27.76 | 2.0 | 9.437 | 0.003 | 0.52 | 33.9 (33.2 / 34.6) | 64 | 0.21 | 0.32 |
+| `connector.eltwise_pixel_shuffle_3072x768` | connector.pixel_shuffle | 19.95 | 0.0 | 9.437 | 0.000 | - | 46.2 (92.3 / 0.1) | 64 | 0.86 | 0.00 |
+| `connector.eltwise_scale_192x960_pOs` | connector.embed_scale | 2.29 | 0.2 | 0.737 | 0.000 | - | 31.6 (31.6 / 31.6) | 64 | 0.29 | 0.06 |
+| `expert.addi_50x720_pBwIsOs` | expert.residual_attn, expert.residual_mlp | 1.35 | 0.2 | 0.216 | 0.000 | - | 16.4 (10.9 / 21.9) | 50 | 0.32 | 0.04 |
+| `expert.eltwise_axpy_50x32_pIsOsZw` | expert.euler_update | 1.11 | 0.3 | 0.010 | 0.000 | - | 0.9 (0.6 / 1.2) | 50 | 0.17 | 0.00 |
+| `expert.eltwise_bias_50x32` | expert.bias_action_out | 1.21 | 0.2 | 0.006 | 0.000 | - | 0.9 (1.0 / 0.7) | 64 | 0.20 | 0.00 |
+| `expert.eltwise_bias_50x720` | expert.bias_action_in, expert.bias_time_in | 1.44 | 0.2 | 0.144 | 0.001 | - | 16.9 (20.7 / 13.1) | 64 | 0.30 | 0.03 |
+| `expert.eltwise_bias_50x720_pOs` | expert.bias_time_out | 1.37 | 0.2 | 0.144 | 0.001 | - | 17.6 (10.6 / 24.7) | 64 | 0.29 | 0.03 |
+| `expert.rmsnorm_50x720` | expert.rmsnorm_attn, expert.rmsnorm_final, expert.rmsnorm_mlp | 1.59 | 1.0 | 0.144 | 0.001 | - | 9.4 (9.7 / 9.1) | 50 | 0.18 | 0.17 |
+| `expert.rope_50x320_pCwIsOsSw` | expert.rope_k | 1.18 | 0.8 | 0.064 | 0.000 | - | 8.2 (5.8 / 10.6) | 50 | 0.23 | 0.02 |
+| `expert.rope_50x960` | expert.rope_q | 3.10 | 0.8 | 0.192 | 0.000 | - | 23.4 (31.4 / 15.4) | 64 | 0.55 | 0.05 |
+| `expert.silu_50x720` | expert.time_silu | 1.17 | 1.0 | 0.144 | 0.000 | - | 12.9 (25.5 / 0.2) | 50 | 0.26 | 0.06 |
+| `expert.silu_gate_50x2048` | expert.silu_mul | 2.40 | 0.8 | 0.614 | 0.000 | - | 25.1 (50.0 / 0.2) | 50 | 0.50 | 0.15 |
+| `prefix.addi_241x960_pBwIsOs` | prefix.residual_attn, prefix.residual_mlp | 4.59 | 0.2 | 1.388 | 0.000 | - | 29.5 (19.7 / 39.3) | 64 | 0.53 | 0.06 |
+| `prefix.rmsnorm_241x960` | prefix.rmsnorm_attn, prefix.rmsnorm_final, prefix.rmsnorm_mlp | 4.64 | 1.0 | 0.925 | 0.002 | - | 19.5 (19.6 / 19.5) | 64 | 0.14 | 0.30 |
+| `prefix.rope_241x320_pCwIsOsSw` | prefix.rope_k | 3.38 | 0.8 | 0.308 | 0.000 | - | 14.6 (10.4 / 18.9) | 64 | 0.41 | 0.03 |
+| `prefix.rope_241x960` | prefix.rope_q | 5.42 | 0.8 | 0.925 | 0.000 | - | 26.9 (36.1 / 17.8) | 64 | 0.56 | 0.06 |
+| `prefix.silu_gate_241x2560` | prefix.silu_mul | 10.47 | 0.8 | 3.702 | 0.000 | - | 34.5 (69.0 / 0.1) | 64 | 0.60 | 0.16 |
+| `vision.addi_1024x768` | vision.bias_q | 12.92 | 0.2 | 3.146 | 0.002 | - | 35.7 (47.6 / 23.8) | 64 | 0.47 | 0.07 |
+| `vision.addi_1024x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 12.30 | 0.2 | 4.719 | 0.000 | - | 37.5 (25.0 / 49.9) | 64 | 0.41 | 0.08 |
+| `vision.addi_1024x768_pIsOs` | vision.bias_k, vision.bias_v | 13.02 | 0.2 | 3.146 | 0.002 | - | 35.4 (0.0 / 70.8) | 64 | 0.44 | 0.07 |
+| `vision.addi_3072x768` | vision.bias_q | 41.18 | 0.2 | 9.437 | 0.002 | - | 33.6 (44.8 / 22.3) | 64 | 0.50 | 0.07 |
+| `vision.addi_3072x768_pBwIsOs` | vision.residual_attn, vision.residual_mlp | 42.61 | 0.2 | 14.156 | 0.000 | - | 32.5 (21.7 / 43.3) | 64 | 0.49 | 0.07 |
+| `vision.addi_3072x768_pIsOs` | vision.bias_k, vision.bias_v | 45.43 | 0.2 | 9.437 | 0.002 | - | 30.4 (0.0 / 60.9) | 64 | 0.58 | 0.06 |
+| `vision.eltwise_add_1024x768_pIsOs` | vision.pos_embed_add | 13.49 | 0.2 | 3.146 | 1.573 | - | 34.2 (0.0 / 68.4) | 64 | 0.49 | 0.07 |
+| `vision.eltwise_add_3072x768_pIsOs` | vision.pos_embed_add | 44.78 | 0.2 | 9.437 | 1.573 | - | 30.9 (0.0 / 61.8) | 64 | 0.60 | 0.06 |
+| `vision.eltwise_bias_1024x3072` | vision.bias_up | 32.97 | 0.2 | 12.583 | 0.006 | - | 38.5 (74.6 / 2.4) | 64 | 0.64 | 0.12 |
+| `vision.eltwise_bias_1024x768` | vision.bias_down, vision.bias_o | 9.91 | 0.2 | 3.146 | 0.002 | - | 32.0 (62.1 / 1.9) | 64 | 0.35 | 0.10 |
+| `vision.eltwise_bias_1024x768_pOs` | vision.bias_patch | 8.76 | 0.2 | 3.146 | 0.002 | - | 36.2 (35.2 / 37.3) | 64 | 0.25 | 0.11 |
+| `vision.eltwise_bias_3072x3072` | vision.bias_up | 96.74 | 0.2 | 37.749 | 0.006 | - | 38.5 (76.2 / 0.8) | 64 | 0.65 | 0.12 |
+| `vision.eltwise_bias_3072x768` | vision.bias_down, vision.bias_o | 30.32 | 0.2 | 9.437 | 0.002 | - | 30.7 (60.8 / 0.7) | 64 | 0.41 | 0.09 |
+| `vision.eltwise_bias_3072x768_pOs` | vision.bias_patch | 24.92 | 0.2 | 9.437 | 0.002 | - | 37.4 (37.1 / 37.8) | 64 | 0.28 | 0.11 |
+| `vision.gelu_1024x3072` | vision.gelu | 37.51 | 2.0 | 12.583 | 0.000 | - | 32.8 (65.5 / 0.1) | 64 | 0.58 | 0.21 |
+| `vision.gelu_3072x3072` | vision.gelu | 106.57 | 2.0 | 37.749 | 0.000 | - | 34.6 (69.2 / 0.0) | 64 | 0.57 | 0.22 |
+| `vision.layernorm_1024x768` | vision.ln1, vision.ln2, vision.ln_post | 11.27 | 2.0 | 3.146 | 0.003 | - | 28.9 (27.2 / 30.6) | 64 | 0.28 | 0.26 |
+| `vision.layernorm_3072x768` | vision.ln1, vision.ln2, vision.ln_post | 27.76 | 2.0 | 9.437 | 0.003 | - | 33.9 (33.2 / 34.6) | 64 | 0.21 | 0.32 |
 
 ## Kernel parameter interfaces
 
