@@ -29,8 +29,8 @@ Fit, in this order (every step deterministic, pure Python):
      Spatz value, 5 rounds).
   6. Region terms (S5b) on the region runs (results/region_runs_h1.csv: S3 smoke runs on 15 regions, S1 sanity runs
      that are not splitK): edge_link_factor kappa, the grid value in 1, 1.25, ..., 4 with the smallest mean
-     |model / measured - 1| over the GEMM and FlatAttention region runs (all other constants fixed; at FULL kappa has
-     no effect). Row kernels: per type, c and e of t = c + n_loc N e by the same least squares on the S3 runs.
+     |model / measured - 1| over the GEMM and FlatAttention region runs outside the small-group class (small_group;
+     all other constants fixed; at FULL kappa has no effect). Row kernels: per type, c and e of t = c + n_loc N e by the same least squares on the S3 runs.
 Held out: the plan sources (another run source on the plan's padded, head-major shapes) for both kernels, and
 leave-one-shape-out over the 21 sweep shapes for GEMM.
 """
@@ -448,10 +448,21 @@ def region_mae(xs, A, P) -> float:
 KAPPA_GRID = tuple(1 + 0.25 * i for i in range(13))
 
 
-def fit_edge_factor(rr, A, P) -> tuple[float, dict]:
-    """Step 6a: kappa with the smallest mean |model / measured - 1| over the GEMM and attention region runs (S3, S1).
+def small_group(x: dict) -> bool:
+    """Region runs whose group is one cluster or one row with at most 8 active clusters (GEMM), or one cluster
+    (attention): the class the model over-predicts for a reason other than the edge term (cost page 5.4)."""
+    if x["kernel"] == "attn":
+        return x["a"][5] * x["a"][6] == 1
+    sx, sy, g = x["s"][6:9]
+    return (sx * sy == 1 or sy == 1) and sx * sy * g <= 8
+
+
+def fit_edge_factor(rr, A, P, exclude_small: bool = True) -> tuple[float, dict]:
+    """Step 6a: kappa with the smallest mean |model / measured - 1| over the GEMM and attention region runs (S3, S1),
+    leaving out the small-group runs (small_group) whose offset would otherwise be absorbed into kappa.
     Returns (kappa, {kappa: MAE})."""
-    xs = [x for x in rr if x["kernel"] in ("gemm", "attn") and x["src"] in ("s3", "s1")]
+    xs = [x for x in rr if x["kernel"] in ("gemm", "attn") and x["src"] in ("s3", "s1")
+          and not (exclude_small and small_group(x))]
     sc = {k: region_mae(xs, A, dataclasses.replace(P, edge_link_factor=k)) for k in KAPPA_GRID}
     return min(sc, key=sc.get), sc
 
@@ -698,3 +709,47 @@ def kstep_split_fit(runs, A, P) -> list[float]:
         rows.append((x["t"], t["t_pipe0"] + P.gemm_mnstep_red * t["n_mnstep_red"],
                      [1.0, nk, nk * (sx > 1), nk * (sy > 1), t["n_mnstep"]]))
     return wls(rows)
+
+
+def region_ranking(rr, A, models: dict) -> dict:
+    """Per S3 region, the three GEMM runs (Nosplit, splitN, splitK of one shape): for each model (name -> callable
+    x -> ns), regions where its pick is the measured fastest, within 6 %, and the mean 3-point Spearman."""
+    regs = sorted({x["region"] for x in rr if x["src"] == "s3" and x["kernel"] == "gemm"})
+    out = {}
+    for name, fn in models.items():
+        hit = near = 0
+        rho, n = [], 0
+        for reg in regs:
+            g = [x for x in rr if x["src"] == "s3" and x["region"] == reg and x["kernel"] == "gemm"]
+            if len(g) < 2:
+                continue
+            m, t = [fn(x) for x in g], [x["t"] for x in g]
+            pick = min(range(len(g)), key=lambda i: m[i])
+            n += 1
+            hit += t[pick] == min(t)
+            near += t[pick] / min(t) <= 1.06
+            if len(g) == 3:
+                rho.append(spearman(m, t))
+        out[name] = dict(regions=n, fastest=hit, within=near, rho=statistics.mean(rho), n_rho=len(rho))
+    return out
+
+
+def joint_small_fit(rr, A, P) -> tuple[float, float, float]:
+    """Option, not stored: kappa together with a factor phi on c_k for the small-group runs (grid kappa in KAPPA_GRID,
+    phi in 0, 0.25, ..., 1), mean |model / measured - 1| over the GEMM and attention region runs. Returns
+    (MAE, kappa, phi)."""
+    xs = [x for x in rr if x["kernel"] in ("gemm", "attn") and x["src"] in ("s3", "s1")]
+
+    def model(x, Pv, phi):
+        if x["kernel"] == "gemm" and small_group(x):
+            t = CM.gemm_ns(*x["s"], A, Pv, x["R"], x["edges"])
+            return max(t["t_pipe"] - (1 - phi) * Pv.gemm_kstep * t["n_kstep"], t["t_hbm"])
+        return region_model(x, A, Pv)
+    best = None
+    for k in KAPPA_GRID:
+        Pv = dataclasses.replace(P, edge_link_factor=k)
+        for phi in (0.0, 0.25, 0.5, 0.75, 1.0):
+            m = statistics.mean(abs(model(x, Pv, phi) / x["t"] - 1) for x in xs)
+            if best is None or m < best[0]:
+                best = (m, k, phi)
+    return best

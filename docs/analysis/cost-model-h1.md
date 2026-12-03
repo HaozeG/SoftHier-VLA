@@ -252,7 +252,7 @@ with HBM bytes Q and O `H_kv Y d · 2` each, K and V `H_kv T_r kv_pad d · 2` ea
 
 Every S5 function takes a `Region` (`workload_modeling.region`, plan step S4). The terms a region changes, each equal to the full-mesh behaviour at `FULL` (checked on the region runs in 5.4):
 
-* reachable edge bandwidth `min(P_e, κ links L)`, one NoC link per region row into the west edge and per region column into the south edge, `κ` fitted to the region runs (S5b; 2); at `FULL` and on any side of 4 or more: 2 x 4 links x 128 B/ns = 1,024 B/ns >= 512 B/ns, so `P_e`;
+* reachable edge bandwidth `min(P_e, κ links L)`, one NoC link per region row into the west edge and per region column into the south edge, `κ` fitted to the region runs (S5b; 1.25). The cap binds only on narrow sides: side 1: 160 B/ns, side 2: 320 B/ns, side 4: 512 B/ns, side 8: 512 B/ns (edge peak 512 B/ns); at `FULL` it equals `P_e`;
 * the splitK reduction factor `ρ` on the region's group grid (rule of 3.2, unchanged);
 * attention groups `G = |R| / (s_x s_y)`, head rounds and busy groups (exact from the kernel, not a fit).
 
@@ -307,7 +307,7 @@ Measured values from the arch file; fitted values (estimate) by `workload_modeli
 | `c_it` | `arch.h1.attn_iter_const` | 3672 ns | estimate | 3672 | same fit as attn_call_const (42 attn_sweep runs); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
 | `c_row` | `arch.h1.attn_row_const` | 0 ns | estimate | 0 | same fit as attn_call_const; clipped at 0 by the least squares (no per-row-block constant beyond the modelled Q load, O reduction and store); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
 | `σ` | `arch.h1.attn_spatz_elem` | 0.167 ns | estimate | 0.1669 | same fit as attn_call_const (42 attn_sweep runs); cross-check: Spatz busy time per score element in the traced attention runs (trace_summary_h1.json) is 0.156 to 0.281 ns; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
-| `κ` | `arch.h1.edge_link_factor` | 2.0  | estimate | 2 | S5b: of kappa in 1, 1.25, ..., 4, the value with the smallest mean |model / measured - 1| over the 66 GEMM and FlatAttention region runs (S3 smoke on 15 regions, S1 sanity runs that are not splitK; results/region_runs_h1.csv), all other constants fixed; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `κ` | `arch.h1.edge_link_factor` | 1.25  | estimate | 1.25 | S5b: of kappa in 1, 1.25, ..., 4, the value with the smallest mean |model / measured - 1| over the 37 GEMM and FlatAttention region runs outside the small-group class (one-cluster or one-row GEMM groups with at most 8 active clusters, one-cluster attention groups; S3 smoke on 15 regions, S1 sanity runs that are not splitK; results/region_runs_h1.csv), all other constants fixed; with the small-group runs included the grid gives 2 (the two effects are confounded); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
 | `c_rmsnorm` | `arch.h1.row_rmsnorm_const` | 774 ns | estimate | 773.7 | S5b: least squares (relative error) of t = c + n_loc N e over the 15 S3 runs of this row kernel (one W1 shape, 15 regions; results/region_runs_h1.csv); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
 | `c_layernorm` | `arch.h1.row_layernorm_const` | 2833 ns | estimate | 2833 | S5b: least squares (relative error) of t = c + n_loc N e over the 15 S3 runs of this row kernel (one W1 shape, 15 regions; results/region_runs_h1.csv); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
 | `c_activation` | `arch.h1.row_activation_const` | 682 ns | estimate | 682 | S5b: least squares (relative error) of t = c + n_loc N e over the 15 S3 runs of this row kernel (one W1 shape, 15 regions; results/region_runs_h1.csv); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
@@ -407,7 +407,7 @@ The pre-fix splitK times are then made post-fix (estimate where not rerun): the 
 
 5. **FlatAttention constants** `c_a, c_it, c_row, σ`: the same least squares over the 42 checked `attn_sweep` runs (`c_row` clipped at 0). Cross-check of `σ`: the Spatz busy time per score element in the traced attention runs (`trace_summary_h1.json`) is 0.156 to 0.281 ns (median 0.176, 12 runs), the fit gives 0.167 ns. The async form (Spatz overlapping RedMulE) rests on one checked async run in the training set (`12x1024x1024x64 async_s8x4_b1024x1024`); a second one (36 heads) is in the held-out plan runs.
 
-6. **Region terms** (S5b) on the region runs (`region_runs_h1.csv`, written by `cost_inputs.py` from the run folders: S3 smoke runs on 15 regions, S1 sanity runs at origin (0, 0) that are not splitK), all other constants fixed: `κ` = the value in 1, 1.25, ..., 4 with the smallest mean |model / measured - 1| over the GEMM and attention region runs (1: 10.4 %, 1.5: 8.3 %, 2: 8.0 %, 2.5: 8.1 %, 3: 8.3 %, 4: 8.5 %; chosen 2); row kernels: `c`, `e` per type by the step-4 least squares on the 15 S3 runs of the type.
+6. **Region terms** (S5b) on the region runs (`region_runs_h1.csv`, written by `cost_inputs.py` from the run folders: S3 smoke runs on 15 regions, S1 sanity runs at origin (0, 0) that are not splitK), all other constants fixed: `κ` = the value in 1, 1.25, ..., 4 with the smallest mean |model / measured - 1| over the GEMM and attention region runs (1: 6.2 %, 1.5: 5.8 %, 2: 6.3 %, 2.5: 6.4 %, 3: 6.5 %, 4: 6.7 %; chosen 1.25); row kernels: `c`, `e` per type by the step-4 least squares on the 15 S3 runs of the type.
 
 ## 5. Validation against the checked runs
 
@@ -454,7 +454,7 @@ Held-out check: 10 runs were added because kernel_model ranked them above the sh
 | model and data | sweep corr. | sweep within 6 % | plan corr. | plan within 6 % | leave one out corr. | within 6 % | clean plan corr. | within 6 % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | S5a on pre-fix times (as published before S5b) | 0.943 | 19 / 21 | 0.862 | 26 / 31 | 0.944 | 19 / 21 | 0.859 | 27 / 31 |
-| S5a constants on post-fix times | 0.942 | 18 / 21 | 0.860 | 28 / 31 | 0.945 | 18 / 21 | 0.851 | 28 / 31 |
+| S5a constants on post-fix times (leave-one-out / clean: free `c_mn,red` refits) | 0.942 | 18 / 21 | 0.860 | 28 / 31 | 0.945 | 18 / 21 | 0.851 | 28 / 31 |
 | S5b refit on post-fix times (stored) | 0.945 | 18 / 21 | 0.843 | 28 / 31 | 0.945 | 18 / 21 | 0.844 | 28 / 31 |
 
 The refit changes the ranking little: the R-C5b term adds the same `c_mn,red S` to the model and to the corrected times, so only splitK runs move against their Nosplit / splitN neighbours. The one first choice lost (`50x1600x720`, 19 to 18 of 21) is lost by the data change alone (S5a constants on post-fix times lose it too): its model pick is a splitK run whose post-fix time is now 9 % above the fastest. The plan rows are not fully held out for splitK any more: `c_mn,red` is the median over 20 plan picks rerun in S2, and those picks carry their S2 times.
@@ -534,37 +534,46 @@ Plan variants have 4 or 5 runs each, so their rank correlations move in large st
 
 Region runs: the S3 smoke runs (148 passing runs, one W1 shape per kernel type on 15 regions at origin (0, 0): GEMM `expert 50x720x720` Nosplit / splitN / splitK, FlatAttention `expert 15x50x241` collective, six row kernels at default parameters) and the S1 sanity runs at origin (0, 0) that are not splitK (10 runs on 2x4 and 4x4); settings as built from each run's `kernel_cfg.py` (`region_runs_h1.csv`; padding differs per setting, e.g. 50x768x768 for Nosplit x2y1). All runs use the region kernels (`aef360b`; S1: `b8aecc7` / `3eb5bb0`, before the splitK fix, so S1 splitK runs are left out). No new simulation.
 
-**Mean |model / measured - 1| per kernel type** (S3 runs). S5a: pre-fix constants with the stub edge term (`κ` = 1); before: S5b constants, `κ` = 1; after: stored parameters (`κ` fitted, row-kernel model); anchored: row kernels from their S2 full-mesh time (3.5).
+**Mean |model / measured - 1| per kernel type** (S3 runs). S5a: pre-fix constants with the stub edge term (`κ` = 1); before: S5b constants, `κ` = 1; after: stored parameters (`κ` fitted, row-kernel model; in-sample: `κ` and the row constants are fitted on these runs); anchored: row kernels from their S2 full-mesh time (3.5). Held-out region points: none for GEMM / attention, the two S1 RMSNorm runs for row kernels.
 
 | type | runs | S5a | before region terms | after | anchored |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| gemm_nosplit | 15 | 8.5 % | 8.6 % | 8.3 % | - |
-| gemm_splitN | 14 | 11.0 % | 11.0 % | 9.2 % | - |
-| gemm_splitK | 14 | 9.8 % | 12.7 % | 4.9 % | - |
-| attn | 15 | 11.6 % | 11.6 % | 9.9 % | - |
+| gemm_nosplit | 15 | 8.5 % | 8.6 % | 8.5 % | - |
+| gemm_splitN | 14 | 11.0 % | 11.0 % | 8.9 % | - |
+| gemm_splitK | 14 | 9.8 % | 12.7 % | 9.3 % | - |
+| attn | 15 | 11.6 % | 11.6 % | 10.9 % | - |
 | rmsnorm | 15 | - | - | 1.3 % | 1.4 % |
 | layernorm | 15 | - | - | 0.4 % | 2.9 % |
 | activation | 15 | - | - | 2.8 % | 3.5 % |
 | elt_default | 15 | - | - | 1.5 % | 3.1 % |
 | elt_pipeline | 15 | - | - | 3.1 % | 6.2 % |
 | rope | 15 | - | - | 4.9 % | 5.7 % |
-| S1 sanity (GEMM, attention, RMSNorm) | 10 | | 6.5 % | 5.8 % | |
+| S1 sanity (GEMM, attention, RMSNorm) | 10 | | 6.5 % | 5.5 % | |
 
-**Edge bandwidth a region reaches.** Measured kernel bytes per edge over the run time stay below the S5a stub `min(P_e, links L)` on every S3 run (largest 0.62 of it, splitN on 1x8 and 1x4): an average over the run cannot show a peak cap, it only does not contradict it. The model's traffic matches the counters on every S3 GEMM run (largest per-edge error 1.3 %). The check that tells the forms apart is the run time where the edge term binds in the model: on 28 GEMM / attention runs (regions with a side of 1 or 2), median measured / model - 1 and mean |model / measured - 1|: stub (`κ` = 1) -12.7 %, 13.9 %; no edge cap at all -4.2 %, 9.7 % (up to 1.40x under-predicted); `κ` = 2 -4.2 %, 8.4 %; the runs the edge term does not touch: -1.7 % (4.2 step 6 for the grid). So a region reaches about 2 links' worth of bandwidth per region row (west) or column (south), not one (estimate; which NoC paths carry it is not modelled).
+**Ranking on a region** (D4: the model ranks, the simulator decides). Per S3 region the three GEMM runs of `50x720x720` (Nosplit, splitN, splitK, each kernel_model's best of its strategy; 1x1 has Nosplit only): regions where the model's pick is the measured fastest, within 6 %, and the mean 3-point rank correlation. Three points per region; S6 (every legal candidate) is the real check. Attention has one setting per region in S3, so no ranking check until S6.
 
-**Reduction factor ρ on the region's group grid.** The S3 runs have no traces, so ρ shows only in the total time. splitK runs on S3 with ρ > 1 (the rest have ρ = 1): 8x4 `splitK_x4y1g8_t64x192x96` ρ = 4: measured / model 0.99 (ρ = 1: 1.07); 8x2 `splitK_x4y1g4_t64x192x192` ρ = 4: measured / model 0.98 (ρ = 1: 1.05); 8x1 `splitK_x4y1g2_t64x192x192` ρ = 4: measured / model 0.92 (ρ = 1: 0.98); 4x1 `splitK_x2y1g2_t64x192x192` ρ = 2: measured / model 0.93 (ρ = 1: 0.94). The reduction is a small part of these runs; both forms are within the spread of the other region runs. Consistent with the rule, not isolated by these runs (S6 traces could).
+| model | regions | pick = fastest | pick within 6 % | mean rank corr. (3 points) |
+| --- | ---: | ---: | ---: | ---: |
+| kernel_model | 14 | 12 | 12 | 0.86 |
+| S5a | 14 | 12 | 12 | 0.93 |
+| S5b, `κ` = 1 | 14 | 12 | 12 | 0.93 |
+| S5b (stored) | 14 | 12 | 12 | 0.93 |
+
+**Edge bandwidth a region reaches.** Measured kernel bytes per edge over the run time stay below the S5a stub `min(P_e, links L)` on every S3 run (largest 0.62 of it, splitN on 1x8 and 1x4): an average over the run cannot show a peak cap, it only does not contradict it. The model's traffic matches the counters on every S3 GEMM run (largest per-edge error 1.3 %). The check that tells the forms apart is the run time where the edge term binds in the model: on 17 GEMM / attention runs (regions with a side of 1 or 2), median measured / model - 1 and mean |model / measured - 1|: stub (`κ` = 1) -12.9 %, 14.5 %; no edge cap at all 4.5 %, 9.9 % (up to 1.40x under-predicted); `κ` = 1.25 -9.0 %, 10.4 %; the runs the edge term does not touch: -3.2 %. Most runs where the edge term binds have one-cluster or one-row groups, which sit low for another reason (sync paragraph below); fitted on all region runs the grid gives `κ` = 2, on the runs outside that class 1.25 (stored; 4.2 step 6). So a region reaches somewhat more than one link per region row (west) or column (south); with `κ` = 1.25 the cap binds only on sides of 1 and 2 (estimate; which NoC paths carry it is not modelled).
+
+**Reduction factor ρ on the region's group grid.** The S3 runs have no traces, so ρ shows only in the total time. splitK runs on S3 with ρ > 1 (the rest have ρ = 1): 8x4 `splitK_x4y1g8_t64x192x96` ρ = 4: measured / model 0.99 (ρ = 1: 1.07); 8x2 `splitK_x4y1g4_t64x192x192` ρ = 4: measured / model 0.96 (ρ = 1: 1.02); 8x1 `splitK_x4y1g2_t64x192x192` ρ = 4: measured / model 0.89 (ρ = 1: 0.94); 4x1 `splitK_x2y1g2_t64x192x192` ρ = 2: measured / model 0.91 (ρ = 1: 0.92). The reduction is a small part of these runs; both forms are within the spread of the other region runs. Consistent with the rule, not isolated by these runs (S6 traces could).
 
 **Do the fitted sync constants depend on group or region size?** GEMM measured / model (after) by group shape and active clusters (`g s_x s_y`), S3 and S1 runs:
 
 | group | active clusters | runs | median | min | max | residual per K step, median (ns) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 1 cluster | <= 8 | 14 | 0.92 | 0.88 | 1.05 | -392 |
-| 1 row (s_y = 1) | <= 8 | 8 | 0.92 | 0.82 | 0.96 | -334 |
-| 1 row (s_y = 1) | >= 16 | 5 | 0.99 | 0.98 | 1.04 | -78 |
-| 2D | <= 8 | 14 | 0.99 | 0.97 | 1.23 | -33 |
-| 2D | >= 16 | 7 | 1.10 | 0.90 | 1.40 | +221 |
+| 1 cluster | <= 8 | 14 | 0.89 | 0.88 | 0.95 | -494 |
+| 1 row (s_y = 1) | <= 8 | 8 | 0.87 | 0.82 | 0.95 | -386 |
+| 1 row (s_y = 1) | >= 16 | 5 | 0.99 | 0.87 | 1.04 | -88 |
+| 2D | <= 8 | 14 | 0.98 | 0.94 | 1.12 | -59 |
+| 2D | >= 16 | 7 | 1.10 | 0.90 | 1.23 | +219 |
 
-Groups of one cluster or one row with at most 8 active clusters run faster than the model (median 0.92, residual about 349 ns per K step against `c_k` = 538 ns); 2D groups and groups with 16 or more active clusters sit at median 1.01. The full-mesh runs do not show it: splitting `c_k` by multicast direction on the sweep sources gives `c_k0` 488, `+[s_x > 1]` 34, `+[s_y > 1]` 26 ns, i.e. no group-shape dependence (on the full mesh one-cluster groups come with 64 groups and heavy edge contention, so the two causes are confounded there). Not fitted: the trend is clear on the region runs but its cause (cheap synchronisation in small groups or a smaller transfer cost per load when few clusters share an edge) is not isolated, and one GEMM shape is too narrow a base. FlatAttention: s1x1 0.88; s2x1 0.95; s2x2 1.08; s4x1 1.01; s8x1 1.21 (median measured / model by group shape); with 5 head rounds and `s_x` >= 4: 4x1 `attn_s4x1_b192x256` 1.14, 8x1 `attn_s8x1_b192x256` 1.21: the per-round collective cost along `s_x` is under-counted when rounds repeat. The full-mesh training set has no `s_x = 1` setting, so `c_it` cannot be split there either; reported, not fitted. Ranking inside one region is what S6 checks.
+Groups of one cluster or one row with at most 8 active clusters run faster than the model (median 0.89, residual about 493 ns per K step against `c_k` = 538 ns); 2D groups and groups with 16 or more active clusters sit at median 0.99. The full-mesh runs do not show it: splitting `c_k` by multicast direction on the sweep sources gives `c_k0` 488, `+[s_x > 1]` 34, `+[s_y > 1]` 26 ns, i.e. no group-shape dependence (on the full mesh one-cluster groups come with 64 groups and heavy edge contention, so the two causes are confounded there). **Not fitted; open for a decision.** It is a consistent offset of about 11 % on one GEMM shape, defined on the same runs it would be fitted to, with no held-out run, and confounded with `κ` (both act on the same narrow regions); its cause (cheap synchronisation in small groups or a smaller transfer cost per load when few clusters share an edge) is not isolated. A joint fit (`κ` and a factor on `c_k` for this class; option, not stored) gives `κ` 1.5, the class paying 0.25 of `c_k`, mean error 5.8 % on the GEMM / attention region runs against 9.1 % stored; S6 runs (other shapes, traces) should decide. FlatAttention: s1x1 0.87; s2x1 0.94; s2x2 1.08; s4x1 1.01; s8x1 1.21 (median measured / model by group shape); with 5 head rounds and `s_x` >= 4: 4x1 `attn_s4x1_b192x256` 1.14, 8x1 `attn_s8x1_b192x256` 1.21: the per-round collective cost along `s_x` is under-counted when rounds repeat. The full-mesh training set has no `s_x = 1` setting, so `c_it` cannot be split there either; reported, not fitted. Ranking inside one region is what S6 checks.
 
 **Row kernels** (3.5). Fitted per type on the S3 runs:
 
@@ -587,63 +596,63 @@ On its own shape the form `c + n_loc N e` holds within a few % from 1 to 50 rows
 | s3 | 8x4 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,386 | 0.97 | 0.97 | 0.97 | - |
 | s3 | 2x8 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,705 | 0.98 | 0.98 | 0.98 | - |
 | s3 | 4x4 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,672 | 0.98 | 0.98 | 0.98 | - |
-| s3 | 8x2 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,761 | 0.98 | 0.98 | 0.99 | - |
+| s3 | 8x2 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,761 | 0.98 | 0.98 | 0.98 | - |
 | s3 | 1x8 | gemm_nosplit | `Nosplit_x1y1g1_t64x192x256 @64x768x768` | 48,191 | 0.89 | 0.89 | 0.89 | - |
 | s3 | 2x4 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,707 | 0.98 | 0.98 | 0.98 | - |
 | s3 | 4x2 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,472 | 0.97 | 0.97 | 0.97 | - |
-| s3 | 8x1 | gemm_nosplit | `Nosplit_x8y1g1_t50x96x128 @50x768x768` | 11,001 | 0.84 | 0.84 | 0.86 | - |
+| s3 | 8x1 | gemm_nosplit | `Nosplit_x8y1g1_t50x96x128 @50x768x768` | 11,001 | 0.84 | 0.84 | 0.85 | - |
 | s3 | 1x4 | gemm_nosplit | `Nosplit_x1y1g1_t64x192x256 @64x768x768` | 48,190 | 0.89 | 0.89 | 0.89 | - |
-| s3 | 2x2 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,956 | 0.99 | 0.99 | 1.00 | - |
+| s3 | 2x2 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,956 | 0.99 | 0.99 | 0.99 | - |
 | s3 | 4x1 | gemm_nosplit | `Nosplit_x4y1g1_t50x96x128 @50x768x768` | 20,121 | 0.83 | 0.83 | 0.83 | - |
 | s3 | 1x2 | gemm_nosplit | `Nosplit_x1y1g1_t64x192x256 @64x768x768` | 48,193 | 0.89 | 0.89 | 0.89 | - |
 | s3 | 2x1 | gemm_nosplit | `Nosplit_x2y1g1_t50x96x128 @50x768x768` | 39,017 | 0.82 | 0.82 | 0.82 | - |
 | s3 | 1x1 | gemm_nosplit | `Nosplit_x1y1g1_t64x192x256 @64x768x768` | 47,877 | 0.89 | 0.88 | 0.88 | - |
 | s3 | 4x8 | gemm_splitN | `splitN_x4y2g4_t32x64x256 @64x1024x768` | 8,573 | 0.90 | 0.90 | 0.90 | - |
 | s3 | 8x4 | gemm_splitN | `splitN_x8y2g2_t32x64x256 @64x1024x768` | 8,344 | 0.91 | 0.91 | 0.91 | - |
-| s3 | 2x8 | gemm_splitN | `splitN_x2y2g4_t32x96x256 @64x768x768` | 13,458 | 1.13 | 1.13 | 1.40 | - |
+| s3 | 2x8 | gemm_splitN | `splitN_x2y2g4_t32x96x256 @64x768x768` | 13,458 | 1.13 | 1.13 | 1.23 | - |
 | s3 | 4x4 | gemm_splitN | `splitN_x2y2g4_t32x96x256 @64x768x768` | 10,639 | 1.11 | 1.11 | 1.11 | - |
-| s3 | 8x2 | gemm_splitN | `splitN_x2y2g4_t32x96x256 @64x768x768` | 10,275 | 0.97 | 0.97 | 1.07 | - |
-| s3 | 1x8 | gemm_splitN | `splitN_x1y2g4_t32x192x256 @64x768x768` | 14,957 | 0.84 | 0.84 | 1.14 | - |
-| s3 | 2x4 | gemm_splitN | `splitN_x2y2g2_t32x192x256 @64x768x768` | 13,329 | 1.01 | 1.01 | 1.23 | - |
-| s3 | 4x2 | gemm_splitN | `splitN_x2y2g2_t32x192x256 @64x768x768` | 11,366 | 0.99 | 0.99 | 1.04 | - |
-| s3 | 8x1 | gemm_splitN | `splitN_x1y1g8_t64x96x256 @64x768x768` | 12,096 | 0.81 | 0.81 | 1.01 | - |
-| s3 | 1x4 | gemm_splitN | `splitN_x1y1g4_t64x192x256 @64x768x768` | 14,983 | 0.88 | 0.88 | 1.01 | - |
-| s3 | 2x2 | gemm_splitN | `splitN_x1y1g4_t64x192x256 @64x768x768` | 13,631 | 0.89 | 0.89 | 0.97 | - |
-| s3 | 4x1 | gemm_splitN | `splitN_x1y1g4_t64x192x256 @64x768x768` | 14,112 | 0.91 | 0.91 | 0.97 | - |
-| s3 | 1x2 | gemm_splitN | `splitN_x1y1g2_t64x192x256 @64x768x768` | 24,970 | 0.86 | 0.86 | 0.91 | - |
-| s3 | 2x1 | gemm_splitN | `splitN_x1y1g2_t64x192x256 @64x768x768` | 24,903 | 0.89 | 0.88 | 0.91 | - |
+| s3 | 8x2 | gemm_splitN | `splitN_x2y2g4_t32x96x256 @64x768x768` | 10,275 | 0.97 | 0.97 | 1.01 | - |
+| s3 | 1x8 | gemm_splitN | `splitN_x1y2g4_t32x192x256 @64x768x768` | 14,957 | 0.84 | 0.84 | 0.94 | - |
+| s3 | 2x4 | gemm_splitN | `splitN_x2y2g2_t32x192x256 @64x768x768` | 13,329 | 1.01 | 1.01 | 1.09 | - |
+| s3 | 4x2 | gemm_splitN | `splitN_x2y2g2_t32x192x256 @64x768x768` | 11,366 | 0.99 | 0.99 | 1.01 | - |
+| s3 | 8x1 | gemm_splitN | `splitN_x1y1g8_t64x96x256 @64x768x768` | 12,096 | 0.81 | 0.81 | 0.89 | - |
+| s3 | 1x4 | gemm_splitN | `splitN_x1y1g4_t64x192x256 @64x768x768` | 14,983 | 0.88 | 0.88 | 0.95 | - |
+| s3 | 2x2 | gemm_splitN | `splitN_x1y1g4_t64x192x256 @64x768x768` | 13,631 | 0.89 | 0.89 | 0.92 | - |
+| s3 | 4x1 | gemm_splitN | `splitN_x1y1g4_t64x192x256 @64x768x768` | 14,112 | 0.91 | 0.91 | 0.93 | - |
+| s3 | 1x2 | gemm_splitN | `splitN_x1y1g2_t64x192x256 @64x768x768` | 24,970 | 0.86 | 0.86 | 0.88 | - |
+| s3 | 2x1 | gemm_splitN | `splitN_x1y1g2_t64x192x256 @64x768x768` | 24,903 | 0.89 | 0.88 | 0.89 | - |
 | s3 | 4x8 | gemm_splitK | `splitK_x4y1g8_t64x192x96 @64x768x768` | 7,102 | 1.10 | 1.04 | 1.04 | - |
 | s3 | 8x4 | gemm_splitK | `splitK_x4y1g8_t64x192x96 @64x768x768` | 7,292 | 1.04 | 0.99 | 0.99 | - |
-| s3 | 2x8 | gemm_splitK | `splitK_x2y1g8_t64x192x96 @64x768x768` | 10,636 | 0.86 | 0.81 | 0.99 | - |
+| s3 | 2x8 | gemm_splitK | `splitK_x2y1g8_t64x192x96 @64x768x768` | 10,636 | 0.86 | 0.81 | 0.87 | - |
 | s3 | 4x4 | gemm_splitK | `splitK_x4y1g4_t64x192x192 @64x768x768` | 8,231 | 1.07 | 1.02 | 1.02 | - |
-| s3 | 8x2 | gemm_splitK | `splitK_x4y1g4_t64x192x192 @64x768x768` | 8,465 | 0.98 | 0.94 | 0.98 | - |
-| s3 | 1x8 | gemm_splitK | `splitK_x1y1g8_t64x256x96 @64x768x768` | 19,176 | 0.88 | 0.84 | 1.05 | - |
-| s3 | 2x4 | gemm_splitK | `splitK_x2y1g4_t64x192x192 @64x768x768` | 12,433 | 0.84 | 0.80 | 0.94 | - |
-| s3 | 4x2 | gemm_splitK | `splitK_x4y1g2_t64x192x192 @64x768x768` | 9,535 | 0.98 | 0.94 | 0.96 | - |
-| s3 | 8x1 | gemm_splitK | `splitK_x4y1g2_t64x192x192 @64x768x768` | 9,850 | 0.90 | 0.88 | 0.92 | - |
-| s3 | 1x4 | gemm_splitK | `splitK_x1y1g4_t64x256x192 @64x768x768` | 22,550 | 0.85 | 0.82 | 0.98 | - |
-| s3 | 2x2 | gemm_splitK | `splitK_x2y1g2_t64x192x192 @64x768x768` | 16,380 | 0.91 | 0.87 | 0.93 | - |
-| s3 | 4x1 | gemm_splitK | `splitK_x2y1g2_t64x192x192 @64x768x768` | 16,537 | 0.94 | 0.90 | 0.93 | - |
-| s3 | 1x2 | gemm_splitK | `splitK_x1y1g2_t64x256x192 @64x768x768` | 28,200 | 0.89 | 0.85 | 0.92 | - |
-| s3 | 2x1 | gemm_splitK | `splitK_x1y1g2_t64x256x192 @64x768x768` | 28,465 | 0.94 | 0.91 | 0.93 | - |
+| s3 | 8x2 | gemm_splitK | `splitK_x4y1g4_t64x192x192 @64x768x768` | 8,465 | 0.98 | 0.94 | 0.96 | - |
+| s3 | 1x8 | gemm_splitK | `splitK_x1y1g8_t64x256x96 @64x768x768` | 19,176 | 0.88 | 0.84 | 0.91 | - |
+| s3 | 2x4 | gemm_splitK | `splitK_x2y1g4_t64x192x192 @64x768x768` | 12,433 | 0.84 | 0.80 | 0.85 | - |
+| s3 | 4x2 | gemm_splitK | `splitK_x4y1g2_t64x192x192 @64x768x768` | 9,535 | 0.98 | 0.94 | 0.95 | - |
+| s3 | 8x1 | gemm_splitK | `splitK_x4y1g2_t64x192x192 @64x768x768` | 9,850 | 0.90 | 0.88 | 0.89 | - |
+| s3 | 1x4 | gemm_splitK | `splitK_x1y1g4_t64x256x192 @64x768x768` | 22,550 | 0.85 | 0.82 | 0.88 | - |
+| s3 | 2x2 | gemm_splitK | `splitK_x2y1g2_t64x192x192 @64x768x768` | 16,380 | 0.91 | 0.87 | 0.89 | - |
+| s3 | 4x1 | gemm_splitK | `splitK_x2y1g2_t64x192x192 @64x768x768` | 16,537 | 0.94 | 0.90 | 0.91 | - |
+| s3 | 1x2 | gemm_splitK | `splitK_x1y1g2_t64x256x192 @64x768x768` | 28,200 | 0.89 | 0.85 | 0.88 | - |
+| s3 | 2x1 | gemm_splitK | `splitK_x1y1g2_t64x256x192 @64x768x768` | 28,465 | 0.94 | 0.91 | 0.92 | - |
 | s3 | 4x8 | attn | `attn_s4x1_b192x256 @64x256` | 12,384 | 1.00 | 1.00 | 1.00 | - |
 | s3 | 8x4 | attn | `attn_s4x1_b192x256 @64x256` | 12,465 | 1.01 | 1.01 | 1.01 | - |
-| s3 | 2x8 | attn | `attn_s2x1_b192x256 @64x256` | 14,701 | 0.91 | 0.91 | 0.95 | - |
+| s3 | 2x8 | attn | `attn_s2x1_b192x256 @64x256` | 14,701 | 0.91 | 0.91 | 0.92 | - |
 | s3 | 4x4 | attn | `attn_s2x1_b192x256 @64x256` | 14,612 | 0.94 | 0.94 | 0.94 | - |
-| s3 | 8x2 | attn | `attn_s2x1_b192x256 @64x256` | 14,787 | 0.92 | 0.92 | 0.95 | - |
-| s3 | 1x8 | attn | `attn_s1x1_b192x128 @64x256` | 23,446 | 0.84 | 0.84 | 0.88 | - |
-| s3 | 2x4 | attn | `attn_s1x1_b192x128 @64x256` | 22,573 | 0.84 | 0.84 | 0.86 | - |
-| s3 | 4x2 | attn | `attn_s1x1_b192x128 @64x256` | 23,082 | 0.87 | 0.87 | 0.88 | - |
+| s3 | 8x2 | attn | `attn_s2x1_b192x256 @64x256` | 14,787 | 0.92 | 0.92 | 0.93 | - |
+| s3 | 1x8 | attn | `attn_s1x1_b192x128 @64x256` | 23,446 | 0.84 | 0.84 | 0.85 | - |
+| s3 | 2x4 | attn | `attn_s1x1_b192x128 @64x256` | 22,573 | 0.84 | 0.84 | 0.85 | - |
+| s3 | 4x2 | attn | `attn_s1x1_b192x128 @64x256` | 23,082 | 0.87 | 0.87 | 0.87 | - |
 | s3 | 8x1 | attn | `attn_s8x1_b192x256 @64x256` | 55,821 | 1.21 | 1.21 | 1.21 | - |
-| s3 | 1x4 | attn | `attn_s1x1_b192x128 @64x256` | 43,511 | 0.84 | 0.84 | 0.87 | - |
-| s3 | 2x2 | attn | `attn_s1x1_b192x128 @64x256` | 43,353 | 0.86 | 0.86 | 0.88 | - |
+| s3 | 1x4 | attn | `attn_s1x1_b192x128 @64x256` | 43,511 | 0.84 | 0.84 | 0.85 | - |
+| s3 | 2x2 | attn | `attn_s1x1_b192x128 @64x256` | 43,353 | 0.86 | 0.86 | 0.87 | - |
 | s3 | 4x1 | attn | `attn_s4x1_b192x256 @64x256` | 56,495 | 1.14 | 1.14 | 1.14 | - |
-| s3 | 1x2 | attn | `attn_s1x1_b192x128 @64x256` | 64,181 | 0.86 | 0.86 | 0.88 | - |
+| s3 | 1x2 | attn | `attn_s1x1_b192x128 @64x256` | 64,181 | 0.86 | 0.86 | 0.87 | - |
 | s3 | 2x1 | attn | `attn_s2x1_b192x256 @64x256` | 66,912 | 1.01 | 1.01 | 1.01 | - |
 | s3 | 1x1 | attn | `attn_s1x1_b192x128 @64x256` | 106,859 | 0.89 | 0.89 | 0.89 | - |
 | s1 | 4x4 | attn | `attn_s2x2_b192x128 @64x128` | 9,684 | 1.02 | 1.02 | 1.02 | - |
 | s1 | 4x4 | attn | `attn_s2x2_b192x128 @64x128` | 17,711 | 1.08 | 1.08 | 1.08 | - |
-| s1 | 2x4 | attn | `attn_s2x2_b192x128 @64x128` | 25,844 | 1.11 | 1.11 | 1.13 | - |
+| s1 | 2x4 | attn | `attn_s2x2_b192x128 @64x128` | 25,844 | 1.11 | 1.11 | 1.11 | - |
 | s3 | 4x8 | rmsnorm | `rmsnorm 50x720` | 2,414 | - | - | 0.98 | 0.99 |
 | s3 | 8x4 | rmsnorm | `rmsnorm 50x720` | 2,499 | - | - | 1.01 | 1.02 |
 | s3 | 2x8 | rmsnorm | `rmsnorm 50x720` | 4,211 | - | - | 1.01 | 1.02 |
@@ -739,13 +748,13 @@ On its own shape the form `c + n_loc N e` holds within a few % from 1 to 50 rows
 | s1 | 4x4 | gemm | `splitN_x2y2g4_t64x64x64 @128x512x128` | 4,761 | 1.10 | 1.10 | 1.10 | - |
 | s1 | 4x4 | gemm | `Nosplit_x4y2g1_t64x64x64 @256x256x128` | 8,161 | 1.12 | 1.12 | 1.12 | - |
 | s1 | 4x4 | gemm | `Nosplit_x4y4g1_t64x64x64 @256x256x128` | 4,510 | 1.11 | 1.11 | 1.11 | - |
-| s1 | 2x4 | gemm | `splitN_x1y2g4_t32x64x64 @64x256x128` | 3,684 | 0.99 | 0.99 | 1.02 | - |
+| s1 | 2x4 | gemm | `splitN_x1y2g4_t32x64x64 @64x256x128` | 3,684 | 0.99 | 0.99 | 1.00 | - |
 | s1 | 2x4 | gemm | `Nosplit_x2y4g1_t32x64x64 @256x128x128` | 6,903 | 1.03 | 1.03 | 1.03 | - |
 
 
 ## 6. Limits and next steps
 
-* **Absolute level.** S5 is within 0.68x to 1.07x of the fastest run of each shape (kernel_model: 1.1x to 13.1x). Its synchronisation constants are fitted, not derived from the barrier implementation. On regions, groups of one cluster or one row with few active clusters run about 8 % faster than the model and FlatAttention with repeated head rounds and `s_x` >= 4 up to 21 % slower (5.4); both reported, not fitted.
+* **Absolute level.** S5 is within 0.68x to 1.07x of the fastest run of each shape (kernel_model: 1.1x to 13.1x). Its synchronisation constants are fitted, not derived from the barrier implementation. On regions, groups of one cluster or one row with few active clusters run about 10 % faster than the model and FlatAttention with repeated head rounds and `s_x` >= 4 up to 21 % slower (5.4); both reported, not fitted.
 * **Region terms** (5.4): `κ` fitted on one GEMM shape and one attention shape per region; `ρ` on regions consistent but not isolated (no traces); the row-kernel model holds on its own shape, other shapes go through the anchored form. S6 (several shapes per stage, every legal candidate, traces) is the check of ranking on a region: first-choice gap and rank correlation per region.
 * **splitK times.** The sweep sources were not rerun after the race fix R-C5b; their splitK times are pre-fix times plus `c_mn,red S` (estimate, from 20 S2 pairs with a spread of 3 to 1306 ns).
 * **Async FlatAttention** rests on one checked async run (training) plus one held out.

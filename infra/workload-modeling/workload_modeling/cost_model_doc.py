@@ -344,9 +344,11 @@ def s5_model_section(d: Data) -> list[str]:
         "Every S5 function takes a `Region` (`workload_modeling.region`, plan step S4). The terms a region changes, "
         "each equal to the full-mesh behaviour at `FULL` (checked on the region runs in 5.4):", "",
         f"* reachable edge bandwidth `min(P_e, κ links L)`, one NoC link per region row into the west edge and per "
-        f"region column into the south edge, `κ` fitted to the region runs (S5b; {P.edge_link_factor:g}); at `FULL` "
-        f"and on any side of 4 or more: {P.edge_link_factor:g} x 4 links x {P.link_bpns:.0f} B/ns = "
-        f"{4 * P.edge_link_factor * P.link_bpns:,.0f} B/ns >= {P.edge_bpns['west']:.0f} B/ns, so `P_e`;",
+        f"region column into the south edge, `κ` fitted to the region runs (S5b; {P.edge_link_factor:g}). The cap "
+        "binds only on narrow sides: "
+        + ", ".join(f"side {k}: {min(P.edge_bpns['west'], P.edge_link_factor * k * P.link_bpns):,.0f} B/ns"
+                    for k in (1, 2, 4, 8))
+        + f" (edge peak {P.edge_bpns['west']:.0f} B/ns); at `FULL` it equals `P_e`;",
         "* the splitK reduction factor `ρ` on the region's group grid (rule of 3.2, unchanged);",
         "* attention groups `G = |R| / (s_x s_y)`, head rounds and busy groups (exact from the kernel, not a fit).", "",
         "### 3.5 Row kernels (`cost_model.row_ns`)", "",
@@ -480,7 +482,7 @@ def s5_validation_section(d: Data, ps: list[dict]) -> list[str]:
     n_hbm = sum(cm.gemm_ns(*x["s"], A, P, FULL, x["edges"])["t_hbm"] >= cm.gemm_ns(*x["s"], A, P, FULL, x["edges"])
                 ["t_pipe"] for x in d.all_runs)
     cfg = (("S5a on pre-fix times (as published before S5b)", d.all_runs, d.fit_a.P, True),
-           ("S5a constants on post-fix times", d.post, d.fit_a.P, True),
+           ("S5a constants on post-fix times (leave-one-out / clean: free `c_mn,red` refits)", d.post, d.fit_a.P, True),
            ("S5b refit on post-fix times (stored)", d.post, P, False))
     L = ["", "### 5.2 S5 model against kernel_model (GEMM, full mesh)", "",
          "**Before and after the R-C5b refit** (S5b). Sweep shapes: mean rank correlation and first choice within "
@@ -600,8 +602,10 @@ def s5_region_section(d: Data) -> list[str]:
          "region kernels (`aef360b`; S1: `b8aecc7` / `3eb5bb0`, before the splitK fix, so S1 splitK runs are left "
          "out). No new simulation.", "",
          "**Mean |model / measured - 1| per kernel type** (S3 runs). S5a: pre-fix constants with the stub edge term "
-         "(`κ` = 1); before: S5b constants, `κ` = 1; after: stored parameters (`κ` fitted, row-kernel model); "
-         "anchored: row kernels from their S2 full-mesh time (3.5).", "",
+         "(`κ` = 1); before: S5b constants, `κ` = 1; after: stored parameters (`κ` fitted, row-kernel model; "
+         "in-sample: `κ` and the row constants are fitted on these runs); anchored: row kernels from their S2 "
+         "full-mesh time (3.5). Held-out region points: none for GEMM / attention, the two S1 RMSNorm runs for row "
+         "kernels.", "",
          "| type | runs | S5a | before region terms | after | anchored |", "| --- | ---: | ---: | ---: | ---: | ---: |"]
     for t in types:
         xs = [r for r in s3 if r["type"] == t]
@@ -613,6 +617,21 @@ def s5_region_section(d: Data) -> list[str]:
           f"| {mae(g1, 'after')} | |", ""]
     # edge bandwidth
     gm = [r for r in s3 + s1 if r["kernel"] in ("gemm", "attn")]
+    rk = cost_fit.region_ranking(d.rr, A, {
+        "kernel_model": lambda x: km.gemm_ns(*x["s"], A)["est_ns"],
+        "S5a": lambda x: cost_fit.region_model(x, A, d.fit_a.P),
+        "S5b, `κ` = 1": lambda x: cost_fit.region_model(x, A, dataclasses.replace(P, edge_link_factor=1.0)),
+        "S5b (stored)": lambda x: cost_fit.region_model(x, A, P)})
+    L += ["**Ranking on a region** (D4: the model ranks, the simulator decides). Per S3 region the three GEMM runs "
+          "of `50x720x720` (Nosplit, splitN, splitK, each kernel_model's best of its strategy; 1x1 has Nosplit "
+          "only): regions where the model's pick is the measured fastest, within 6 %, and the mean 3-point rank "
+          "correlation. Three points per region; S6 (every legal candidate) is the real check. Attention has one "
+          "setting per region in S3, so no ranking check until S6.", "",
+          "| model | regions | pick = fastest | pick within 6 % | mean rank corr. (3 points) |",
+          "| --- | ---: | ---: | ---: | ---: |"]
+    for k, v in rk.items():
+        L.append(f"| {k} | {v['regions']} | {v['fastest']} | {v['within']} | {v['rho']:.2f} |")
+    L += [""]
     aff = [r for r in gm if r["after"] / r["before"] < 0.98]
     be = [r["bytes_err"] for r in s3 if r.get("bytes_err") is not None]
     util = []
@@ -631,9 +650,12 @@ def s5_region_section(d: Data) -> list[str]:
           f"no edge cap at all {_pct(statistics.median(r['t'] / r['nocap'] for r in aff) - 1)}, {mae(aff, 'nocap')} "
           f"(up to {max(r['t'] / r['nocap'] for r in aff):.2f}x under-predicted); `κ` = {P.edge_link_factor:g} "
           f"{_pct(statistics.median(r['t'] / r['after'] for r in aff) - 1)}, {mae(aff, 'after')}; the runs the edge "
-          f"term does not touch: {_pct(statistics.median(r['t'] / r['after'] for r in gm if r not in aff) - 1)} "
-          "(4.2 step 6 for the grid). So a region reaches about "
-          f"{P.edge_link_factor:g} links' worth of bandwidth per region row (west) or column (south), not one "
+          f"term does not touch: {_pct(statistics.median(r['t'] / r['after'] for r in gm if r not in aff) - 1)}. "
+          "Most runs where the edge term binds have one-cluster or one-row groups, which sit low for another reason "
+          "(sync paragraph below); fitted on all region runs the grid gives `κ` = "
+          f"{cost_fit.fit_edge_factor(d.rr, A, P, exclude_small=False)[0]:g}, on the runs outside that class "
+          f"{P.edge_link_factor:g} (stored; 4.2 step 6). So a region reaches somewhat more than one link per region "
+          f"row (west) or column (south); with `κ` = {P.edge_link_factor:g} the cap binds only on sides of 1 and 2 "
           "(estimate; which NoC paths carry it is not modelled).", ""]
     # rho
     sk = [r for r in s3 if r.get("rho") is not None and r["rho"] > 1]
@@ -670,9 +692,16 @@ def s5_region_section(d: Data) -> list[str]:
           f"{statistics.median(r['t'] / r['after'] for r in big):.2f}. The full-mesh runs do not show it: splitting `c_k` by multicast "
           f"direction on the sweep sources gives `c_k0` {ks[1]:.0f}, `+[s_x > 1]` {ks[2]:.0f}, `+[s_y > 1]` "
           f"{ks[3]:.0f} ns, i.e. no group-shape dependence (on the full mesh one-cluster groups come with 64 groups "
-          "and heavy edge contention, so the two causes are confounded there). Not fitted: the trend is clear on "
-          "the region runs but its cause (cheap synchronisation in small groups or a smaller transfer cost per "
-          "load when few clusters share an edge) is not isolated, and one GEMM shape is too narrow a base. "
+          "and heavy edge contention, so the two causes are confounded there). **Not fitted; open for a decision.** "
+          f"It is a consistent offset of about {100 * (1 - statistics.median(r['t'] / r['after'] for r in small)):.0f} % on one GEMM shape, defined on the same runs it would be fitted "
+          "to, with no held-out run, and confounded with `κ` (both act on the same narrow regions); its cause "
+          "(cheap synchronisation in small groups or a smaller transfer cost per load when few clusters share an "
+          "edge) is not isolated. A joint fit (`κ` and a factor on `c_k` for this class; option, not stored) gives "
+          + (lambda j: f"`κ` {j[1]:g}, the class paying {j[2]:g} of `c_k`, mean error {_pct(j[0])} on the GEMM / "
+             f"attention region runs against "
+             f"{_pct(cost_fit.region_mae([x for x in d.rr if x['kernel'] in ('gemm', 'attn') and x['src'] != 's2'], A, P))}"
+             " stored")(cost_fit.joint_small_fit(d.rr, A, P))
+          + "; S6 runs (other shapes, traces) should decide. "
           "FlatAttention: " + "; ".join(
               f"s{k} {statistics.median(r['t'] / r['after'] for r in at if r['setting'].startswith('attn_s' + k)):.2f}"
               for k in sorted({r['setting'][6:9] for r in at}))
@@ -716,7 +745,7 @@ def s5_limits_section(d: Data, ps, at_ratio) -> list[str]:
     return ["", "## 6. Limits and next steps", "",
             f"* **Absolute level.** S5 is within {rs[0]:.2f}x to {rs[-1]:.2f}x of the fastest run of each shape "
             "(kernel_model: 1.1x to 13.1x). Its synchronisation constants are fitted, not derived from the barrier "
-            "implementation. On regions, groups of one cluster or one row with few active clusters run about 8 % "
+            "implementation. On regions, groups of one cluster or one row with few active clusters run about 10 % "
             "faster than the model and FlatAttention with repeated head rounds and `s_x` >= 4 up to 21 % slower "
             "(5.4); both reported, not fitted.",
             "* **Region terms** (5.4): `κ` fitted on one GEMM shape and one attention shape per region; `ρ` on "
