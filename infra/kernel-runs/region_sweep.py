@@ -82,9 +82,21 @@ PILOT_REGIONS = ["4x4", "2x4"]
 # tried (vision 12x1024x1024x64: 11 settings on 4x4, 1 on 2x4, s4x4 on 8x4) and at 8x8 (L6, s4x8); every async run
 # with sx = 8 passes (8x8 pick s8x4; on 8x4 s8x4 and s8x2). So L6 is one case of L7. Inference, not checked in the
 # kernel: flatasync_run's multicasts use chip-wide masks (ARCH_NUM_CLUSTER_X / _Y - 1), unlike the collective mode.
-# Workaround here: on a region below the full chip, async candidates with sx < chip X are dropped from the pool
-# (ASYNC_ON_REGION = False); the gap set still runs them (allow_async). The FULL baseline is not changed.
-ASYNC_ON_REGION = False
+# Workaround in S6: on a region below the full chip, async candidates with sx < chip X were dropped from the pool
+# (ASYNC_ON_REGION = False); the gap set still ran them (allow_async). The FULL baseline is not changed.
+# S1b (kernel d457724) fixed the cause (R-L7: set A O = O*e arguments when Tc > 1; R-L7b: intra-cluster sync when
+# sx = 1), so async is allowed on regions again (S7). L4 (async needs an even group count per region) still applies
+# through region.attn_legal in the generator. The switch stays for reruns at older kernel commits.
+ASYNC_ON_REGION = True
+# S7 set: every W1 run key of h1_psweep (plan_sweep_pick_w1_h1.csv) on the wave A regions (§9.2), in run order
+# (4x4 and 2x2 first). Results results/region_sweep_h1.csv, runs region-s7/.
+S7_REGIONS = ["4x4", "2x2", "8x4", "4x8", "4x2"]
+S7_TOP = 4
+# S6 runs reused in S7: same (key, region, cand) with an identical config file, status ok, not async (S1b changed only
+# async attention builds with Tc > 1 or sx = 1, and the templates; GEMM and synchronous attention binaries unchanged)
+S6_CSV = RES / "region_pilot_h1.csv"
+S6_RUNS = DATA / "region-s6"
+ROW_TYPE = {"norm": "rmsnorm", "lnorm": "layernorm", "acti": "activation", "rope": "rope"}   # cost_inputs.ROW_TYPE
 # gap set: (key, region, what: a candidate name, "async" (S5-best async), "nosplit_span" (S5-best Nosplit group
 # spanning R), why)
 GAP = [
@@ -102,6 +114,16 @@ GAP = [
 FIELDS = ["set", "key", "region", "kernel", "cand", "strategy", "sel", "source", "pool", "model_rank", "model_ns",
           "base_rank", "base_ns", "small_group", "measured_ns", "bad", "max_ulp", "status", "wall_s", "run_dir",
           "note"]
+S7_FIELDS = ["set", "key", "stage", "count", "region", "kernel", "cand", "strategy", "sel", "source", "pool",
+             "model_rank", "model_ns", "base_rank", "base_ns", "small_group", "measured_ns", "bad", "max_ulp", "status",
+             "wall_s", "run_dir", "commit", "reused", "note"]
+
+
+def outputs(set_):
+    """(csv, run root, fields) of a set: pilot and gap share region_pilot_h1.csv, S7 has its own."""
+    if set_ == "s7":
+        return RES / "region_sweep_h1.csv", DATA / "region-s7", S7_FIELDS
+    return OUT_CSV, RUNS, FIELDS
 
 _P = None
 
@@ -132,6 +154,8 @@ def small_group(kernel, c):
     """cost_fit.small_group: one-cluster or one-row GEMM groups with <= 8 active clusters; one-cluster attention."""
     if kernel == "attn":
         return int(c["sx"]) * int(c["sy"]) == 1
+    if kernel != "gemm":
+        return False
     sx, sy, g = int(c["scale_x"]), int(c["scale_y"]), int(c["groups"])
     return (sx * sy == 1 or sy == 1) and sx * sy * g <= 8
 
@@ -151,6 +175,17 @@ def pool(key, rs, vs, pick, allow_async=ASYNC_ON_REGION):
             c["model_ns"] = c["est_ns"]
             c["base_ns"] = int(KM.gemm_ns(*gemm_args(c), A)["est_ns"])
             c["base_key"] = (c["base_ns"], c["cand"])
+    elif run["kernel"] != "attn":
+        # row kernels (D7, D7a): default parameters, Eltwise with both schedules; model = cost_model.row_ns on R
+        # (diagnostic only: every candidate runs)
+        m, n = int(run["cfg"]["m_size"]), int(run["cfg"]["n_size"])
+        cs = [dict(c, strategy="row") for c, _ in P.row_default_cands(run, R)]
+        for c in cs:
+            typ = (("elt_pipeline" if c["pipeline"] else "elt_default") if run["kernel"] == "elt"
+                   else ROW_TYPE[run["kernel"]])
+            c["model_ns"] = int(CM.row_ns(typ, m, n, Pm, R))
+            c["base_ns"] = ""
+            c["base_key"] = (c["model_ns"], c["cand"])
     else:
         cs = [c for c, _ in P.attn_cands(plan, key, run, 10 ** 6, {}, R)
               if allow_async or R.is_full or not c.get("async_") or c["sx"] == RG.FULL.rx]
@@ -182,7 +217,7 @@ def select(key, rs, cs, mode, top, pick):
 
     def tag(c, t):
         sel.setdefault(c["cand"], []).append(t)
-    if mode == "pilot" and len(cs) <= EXHAUSTIVE:
+    if mode == "pilot" and len(cs) <= EXHAUSTIVE or cs and cs[0].get("strategy") == "row":
         for c in cs:
             tag(c, "exhaustive")
     else:
@@ -195,7 +230,7 @@ def select(key, rs, cs, mode, top, pick):
                 tag(c, "random")
     for c in cs:
         s = c.get("source", "")
-        if s and s not in ("sweep space", "attention space"):
+        if s and s not in ("sweep space", "attention space", "kernel default", "ELT_PIPELINE"):
             tag(c, "seed:" + {"upstream opt()": "upstream", "earlier sweep pick": "earlier",
                               "plan setting": "plan", "upstream attn_opt on the region": "upstream"}.get(s, s))
         if c["cand"] == pick[key]["cand"]:
@@ -206,29 +241,43 @@ def select(key, rs, cs, mode, top, pick):
 
 
 # ------------------------------------------------------------------------------------------- csv
-def load():
-    if not OUT_CSV.exists():
+def load(set_="pilot"):
+    path = outputs(set_)[0]
+    if not path.exists():
         return {}
-    with open(OUT_CSV, newline="") as f:
+    with open(path, newline="") as f:
         return {(r["key"], r["region"], r["cand"]): r for r in csv.DictReader(f)}
 
 
-def save(rows):
-    korder = {k: i for i, k in enumerate(PILOT_KEYS)}
-    order = sorted(rows, key=lambda k: (rows[k]["set"] != "pilot", korder.get(k[0], 99), k[0], k[1],
-                                        int(rows[k].get("model_rank") or 0)))
-    tmp = OUT_CSV.with_suffix(".tmp")
+def w1_keys():
+    return [r["key"] for r in csv.DictReader(open(RES / "plan_sweep_pick_w1_h1.csv", newline=""))]
+
+
+def save(rows, set_="pilot"):
+    path, _, fields = outputs(set_)
+    if set_ == "s7":
+        korder = {k: i for i, k in enumerate(w1_keys())}
+        rorder = {r: i for i, r in enumerate(S7_REGIONS)}
+        order = sorted(rows, key=lambda k: (rorder.get(k[1], 99), korder.get(k[0], 999),
+                                            int(rows[k].get("model_rank") or 0), k[2]))
+    else:
+        korder = {k: i for i, k in enumerate(PILOT_KEYS)}
+        order = sorted(rows, key=lambda k: (rows[k]["set"] != "pilot", korder.get(k[0], 99), k[0], k[1],
+                                            int(rows[k].get("model_rank") or 0)))
+    tmp = path.with_suffix(".tmp")
     with open(tmp, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
+        w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
         w.writeheader()
         for k in order:
-            w.writerow({x: rows[k].get(x, "") for x in FIELDS})
-    tmp.replace(OUT_CSV)
+            w.writerow({x: rows[k].get(x, "") for x in fields})
+    tmp.replace(path)
 
 
 def targets(a):
     if a.set == "gap":
         out = [(k, r) for k, r, *_ in GAP]
+    elif a.set == "s7":
+        out = [(k, r) for r in S7_REGIONS for k in w1_keys()]
     else:
         out = [(k, r) for k in PILOT_KEYS for r in PILOT_REGIONS]
     return [(k, r) for k, r in out if (not a.key or k in a.key) and (not a.region or r in a.region)]
@@ -236,23 +285,66 @@ def targets(a):
 
 def cmd_pools(a):
     vs, pick = w1()
-    tot = 0
+    tot, counts = 0, []
     print(f"{'key':<42} {'R':<4} {'pool':>5}  {'Nosplit':>7} {'splitN':>6} {'splitK':>6} {'attn':>5} {'async':>5}"
           f"  {'select':>6}")
     for key, rs in targets(a):
         kern, run, plan, logical, cs = pool(key, rs, vs, pick)
         st = {s: sum(c.get("strategy") == s for c in cs) for s in ("Nosplit", "splitN", "splitK")}
         na = sum(bool(c.get("async_")) for c in cs) if kern == "attn" else 0
-        n = len(select(key, rs, cs, "pilot", 0, pick)) if a.set == "pilot" else 1
+        n = (len(select(key, rs, cs, "pilot", 0, pick)) if a.set == "pilot" else
+             len(select(key, rs, cs, "top", a.top, pick)) if a.set == "s7" else 1)
         tot += n
+        if a.set == "s7":
+            counts.append((key, rs, kern, n))
         print(f"{key:<42} {rs:<4} {len(cs):>5}  {st['Nosplit']:>7} {st['splitN']:>6} {st['splitK']:>6} "
               f"{len(cs) if kern == 'attn' else 0:>5} {na:>5}  {n:>6}")
     print(f"total runs selected: {tot}")
+    if a.set == "s7":
+        estimate_wall(counts)
+
+
+def wall_class(key, kern):
+    """Expected wall time per run (s, estimate) from the S6 pilot (median per class, 4x4 / 2x4; regions below 4x4
+    not measured in S6, S3 measured 10-16 s flat over region size for one shape per type)."""
+    stage = key.split(".")[0]
+    if kern == "attn":
+        return 64 if stage == "vision" else 19 if stage == "prefix" else 14
+    if kern == "gemm":
+        return 27 if stage in ("vision", "connector") else 26 if stage == "prefix" else 12
+    return 13
+
+
+def estimate_wall(counts):
+    """Print the S7 wall-time estimate per region (reused S6 runs not subtracted)."""
+    per = {}
+    for key, rs, kern, n in counts:
+        per.setdefault(rs, [0, 0.0])
+        per[rs][0] += n
+        per[rs][1] += n * wall_class(key, kern)
+    print("wall estimate (estimate; S6 medians per class: vision attention 64 s, vision / connector / prefix GEMM "
+          "26-27 s, prefix attention 19 s, expert 12-14 s, row kernels 13 s):")
+    for rs, (n, w) in per.items():
+        print(f"  {rs:<4} {n:>4} runs  {w / 3600:5.2f} h{'  (extrapolated: no S6 data below 4x4)' if rs in ('2x2', '4x2') else ''}")
+    print(f"  all  {sum(v[0] for v in per.values()):>4} runs  {sum(v[1] for v in per.values()) / 3600:5.2f} h")
+
+
+def s6_reusable():
+    """{(key, region, cand): S6 row} of S6 runs S7 may reuse: status ok, not async."""
+    if not S6_CSV.exists():
+        return {}
+    out = {}
+    for r in csv.DictReader(open(S6_CSV, newline="")):
+        if r["status"] == "ok" and not r["cand"].endswith("_async") and r["kernel"] in ("gemm", "attn"):
+            out[(r["key"], r["region"], r["cand"])] = r
+    return out
 
 
 def cmd_gen(a):
     vs, pick = w1()
-    rows = load()
+    rows = load(a.set)
+    out_csv, runs_root, _ = outputs(a.set)
+    s6 = s6_reusable() if a.set == "s7" else {}
     for key, rs in targets(a):
         kern, run, plan, logical, cs = pool(key, rs, vs, pick, allow_async=a.set == "gap" or ASYNC_ON_REGION)
         R = Region.parse(rs)
@@ -273,7 +365,7 @@ def cmd_gen(a):
             sel = {c["cand"]: ["gap:" + ("named" if "|" in what else what)] for c in
                    (m if what not in ("async", "nosplit_span") else m[:1])}
         else:
-            sel = select(key, rs, cs, a.mode, a.top, pick)
+            sel = select(key, rs, cs, "top" if a.set == "s7" else a.mode, a.top, pick)
         byname = {c["cand"]: c for c in cs}
         for name, tags in sel.items():
             c = byname[name]
@@ -282,23 +374,60 @@ def cmd_gen(a):
             if old and old.get("status") not in ("", "pending"):
                 old["sel"] = "+".join(sorted(set(old["sel"].split("+")) | set(tags)))
                 continue
-            out = RUNS / rs / key / name
+            out = runs_root / rs / key / name
             out.mkdir(parents=True, exist_ok=True)
             cfg = out / f"{kern}_cfg.py"
             # region fields: apply_region_cfg also drops the region branch template's trailing `self.region_* = None`
             # (found in S6, region.drop_region_overrides; kernel fix S1b); the header is checked after the build
             P.write_cfg(cfg, key, run, c, logical, R)
             assert RG.region_cfg_written(cfg.read_text(), R), cfg
-            rows[rk] = dict(set=a.set, key=key, region=rs, kernel=kern, cand=name, strategy=c.get("strategy", "attn"),
+            if a.set == "s7":
+                ex = dict(stage=key.split(".")[0], count=pick[key]["count"])
+                old6 = s6.get(rk)
+                # reuse an S6 run only when its config sets the same final value on every field as the one S7 writes
+                # (the S1b templates add a block of `self.region_* = None` defaults that the run's values follow)
+                if old6 and cfg_values(Path(old6["run_dir"]) / cfg.name) == cfg_values(cfg):
+                    d6 = Path(old6["run_dir"])
+                    rows[rk] = dict(set=a.set, key=key, region=rs, kernel=kern, cand=name, **ex,
+                                    strategy=c.get("strategy", "attn"), sel="+".join(sorted(set(tags))),
+                                    source=c.get("source", ""), pool=len(cs), model_rank=c["model_rank"],
+                                    model_ns=c["model_ns"], base_rank=c["base_rank"], base_ns=c["base_ns"],
+                                    small_group=int(small_group(kern, c)), measured_ns=old6["measured_ns"],
+                                    bad=old6["bad"], max_ulp=old6["max_ulp"], status=old6["status"],
+                                    wall_s=old6["wall_s"], run_dir=str(d6), commit=commit_of(d6),
+                                    reused="S6",
+                                    note="S6 run reused: same config, GEMM / synchronous attention binary "
+                                         "unchanged by S1b")
+                    for f in out.iterdir():
+                        f.unlink()
+                    out.rmdir()
+                    continue
+            else:
+                ex = {}
+            rows[rk] = dict(set=a.set, **ex, key=key, region=rs, kernel=kern, cand=name, strategy=c.get("strategy", "attn"),
                             sel="+".join(sorted(set(tags) | set((old or {}).get("sel", "").split("+")) - {""})),
                             source=c.get("source", ""), pool=len(cs), model_rank=c["model_rank"],
                             model_ns=c["model_ns"], base_rank=c["base_rank"], base_ns=c["base_ns"],
                             small_group=int(small_group(kern, c)), status="pending", run_dir=str(out),
-                            note=(old or {}).get("note", "") or ("" if a.set == "pilot" else
+                            note=(old or {}).get("note", "") or ("" if a.set in ("pilot", "s7") else
                                                                   next(y for k, r, _, y in GAP if (k, r) == (key, rs))))
         n = sum(1 for k in rows if k[:2] == (key, rs))
-        print(f"{key:<42} {rs:<4} pool {len(cs):>5}  rows {n}")
-    save(rows)
+        nr = sum(1 for k in rows if k[:2] == (key, rs) and rows[k].get("reused"))
+        print(f"{key:<42} {rs:<4} pool {len(cs):>5}  rows {n}" + (f" (reused {nr})" if nr else ""))
+    save(rows, a.set)
+
+
+def cfg_values(path: Path) -> dict:
+    """Final value of every `self.<field> = <value>` of a kernel config (last assignment wins), comments dropped."""
+    out = {}
+    for k, v in re.findall(r"^\s*self\.(\w+)\s*=\s*([^#\n]+)", path.read_text(), re.M):
+        out[k] = v.strip()
+    return out
+
+
+def commit_of(d: Path) -> str:
+    f = d / "kernel_repo_commit.txt"
+    return f.read_text().split()[0][:7] if f.exists() else ""
 
 
 # ------------------------------------------------------------------------------------------- runs
@@ -322,12 +451,16 @@ def status_of(t, bad, n, out, wall, timeout):
 
 
 def cmd_run(a):
-    rows = load()
+    rows = load(a.set)
     sel = set(targets(a)) if (a.key or a.region) else None
     todo = [k for k, r in rows.items() if r["status"] == "pending" and r["set"] == a.set
             and (sel is None or k[:2] in sel)]
-    todo.sort(key=lambda k: (int(rows[k]["model_rank"] or 0) > 1, PILOT_KEYS.index(k[0]) if k[0] in PILOT_KEYS
-                             else 99, k[1], int(rows[k]["model_rank"] or 0)))
+    if a.set == "s7":
+        korder = {k: i for i, k in enumerate(w1_keys())}
+        todo.sort(key=lambda k: (S7_REGIONS.index(k[1]), korder[k[0]], int(rows[k]["model_rank"] or 0)))
+    else:
+        todo.sort(key=lambda k: (int(rows[k]["model_rank"] or 0) > 1, PILOT_KEYS.index(k[0]) if k[0] in PILOT_KEYS
+                                 else 99, k[1], int(rows[k]["model_rank"] or 0)))
     if a.limit:
         todo = todo[:a.limit]
     env = dict(os.environ)
@@ -357,7 +490,9 @@ def cmd_run(a):
             st = "region mismatch"
         r.update(measured_ns="" if t is None else t, bad="" if bad is None else bad, max_ulp="" if mu is None else mu,
                  status=st, wall_s=f"{wall:.0f}" if wall else r.get("wall_s", ""))
-        save(rows)
+        if a.set == "s7":
+            r["commit"] = commit_of(d)
+        save(rows, a.set)
         el = time.time() - t_all
         print(f"[{i + 1}/{len(todo)}] {k[1]:<4} {k[0]:<42} {k[2]:<34} {r['measured_ns'] or '-':>8} ns "
               f"(model {r['model_ns']:>8}) {r['status']:<10} {wall:4.0f} s  eta {el / (i + 1) * (len(todo) - i - 1) / 60:5.0f} min",
@@ -505,6 +640,143 @@ def cmd_table(a):
                 w.writerow({k: (round(v, 3) if isinstance(v, float) else v) for k, v in s.items()})
 
 
+# ------------------------------------------------------------------------------------------- S7 picks
+STAGES = ["vision", "connector", "prefix", "expert"]
+PICK_FIELDS = ["key", "stage", "kernel", "count", "region", "pool", "sim", "ok", "fail", "cand", "strategy", "sel",
+               "s5_rank", "model_ns", "measured_ns", "via", "s5_1_cand", "s5_1_ns", "gap_s5_1_pct", "top4_best_ns",
+               "gap_top4_pct", "ref_8x8_cand", "ref_8x8_ns", "x_8x8", "run_dir", "commit", "note"]
+
+
+def s7_picks(rows):
+    """Per (key, region) of the S7 set: the fastest checked run (pick) and how the S5 order did."""
+    s2 = s2_times()
+    groups = {}
+    for r in rows.values():
+        groups.setdefault((r["key"], r["region"]), []).append(r)
+    out = {}
+    for (key, rs), rr in groups.items():
+        ok = [r for r in rr if r["status"] == "ok"]
+        t8, c8, _ = s2.get(key, (None, "", 0))
+        e = dict(key=key, stage=rr[0]["stage"], kernel=rr[0]["kernel"], count=int(rr[0]["count"]), region=rs,
+                 pool=rr[0]["pool"], sim=len(rr), ok=len(ok),
+                 fail=len([r for r in rr if r["status"] not in ("ok", "pending")]), ref_8x8_cand=c8, ref_8x8_ns=t8)
+        if not ok:
+            e["note"] = "no passing run: " + "; ".join(f"{r['cand']} {r['status']}" for r in rr)
+            out[(key, rs)] = e
+            continue
+        best = min(ok, key=lambda r: (int(r["measured_ns"]), int(r["model_rank"])))
+        tb = int(best["measured_ns"])
+        m1 = next((r for r in ok if r["model_rank"] == "1"), None)
+        top4 = [int(r["measured_ns"]) for r in ok if int(r["model_rank"]) <= S7_TOP]
+        rk = int(best["model_rank"])
+        e.update(cand=best["cand"], strategy=best["strategy"], sel=best["sel"], s5_rank=rk,
+                 model_ns=best["model_ns"], measured_ns=tb,
+                 via=("row" if best["kernel"] not in ("gemm", "attn") else "s5 #1" if rk == 1 else
+                      f"s5 top {S7_TOP}" if rk <= S7_TOP else "seed"),
+                 s5_1_cand=m1["cand"] if m1 else "", s5_1_ns=int(m1["measured_ns"]) if m1 else "",
+                 gap_s5_1_pct=round((int(m1["measured_ns"]) / tb - 1) * 100, 2) if m1 else "",
+                 top4_best_ns=min(top4) if top4 else "",
+                 gap_top4_pct=round((min(top4) / tb - 1) * 100, 2) if top4 else "",
+                 x_8x8=round(tb / t8, 3) if t8 else "", run_dir=best["run_dir"], commit=best["commit"], note="")
+        out[(key, rs)] = e
+    return out
+
+
+def cmd_s7table(a):
+    rows = load("s7")
+    picks = s7_picks(rows)
+    keys = w1_keys()
+    regions = [r for r in S7_REGIONS if any(k[1] == r for k in picks)]
+    with open(RES / "region_pick_h1.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=PICK_FIELDS, lineterminator="\n")
+        w.writeheader()
+        for rs in regions:
+            for key in keys:
+                if (key, rs) in picks:
+                    w.writerow({x: picks[(key, rs)].get(x, "") for x in PICK_FIELDS})
+    s2 = s2_times()
+    pk = {r["key"]: r for r in csv.DictReader(open(RES / "plan_sweep_pick_w1_h1.csv", newline=""))}
+    ref = {st: sum(int(pk[k]["count"]) * s2[k][0] for k in keys if k.startswith(st + ".")) for st in STAGES}
+    print(f"8x8 reference (S2 rerun of the h1_psweep W1 picks, composed = sum count x ns): "
+          f"{sum(ref.values()) / 1e6:.3f} ms")
+    summ = []
+    print("\n## Composed W1 per region (estimate = sum over keys of count x measured pick ns, D1 (a))")
+    print("| region | " + " | ".join(f"{st} ms (x 8x8)" for st in STAGES) + " | W1 ms (x 8x8) | keys picked | runs ok / fail / reused |")
+    print("|" + "---|" * (len(STAGES) + 4))
+    for rs in regions:
+        cells, tot, n_pick = [], 0, 0
+        for st in STAGES:
+            ks = [k for k in keys if k.startswith(st + ".")]
+            v = [picks.get((k, rs), {}).get("measured_ns") for k in ks]
+            done = all(x not in (None, "") for x in v)
+            t = sum(int(pk[k]["count"]) * int(x) for k, x in zip(ks, v) if x not in (None, ""))
+            n_pick += sum(x not in (None, "") for x in v)
+            tot += t
+            cells.append(f"{t / 1e6:.3f} ({t / ref[st]:.2f}x)" + ("" if done else " partial"))
+            summ.append(dict(region=rs, stage=st, composed_ns=t, ref_8x8_ns=ref[st], x_8x8=round(t / ref[st], 3),
+                             keys=len(ks), picked=sum(x not in (None, "") for x in v)))
+        rr = [r for r in rows.values() if r["region"] == rs]
+        print(f"| {rs} | " + " | ".join(cells) + f" | {tot / 1e6:.3f} ({tot / sum(ref.values()):.2f}x) | {n_pick}/{len(keys)}"
+              f" | {sum(r['status'] == 'ok' for r in rr)} / {sum(r['status'] not in ('ok', 'pending') for r in rr)}"
+              f" / {sum(bool(r['reused']) for r in rr)} |")
+        summ.append(dict(region=rs, stage="W1", composed_ns=tot, ref_8x8_ns=sum(ref.values()),
+                         x_8x8=round(tot / sum(ref.values()), 3), keys=len(keys), picked=n_pick))
+    with open(RES / "region_sweep_summary_h1.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(summ[0]), lineterminator="\n")
+        w.writeheader()
+        w.writerows(summ)
+    print("\n## Slowdown per key vs 8x8 (measured pick / S2 8x8 rerun)")
+    print("| key | count | 8x8 ns | " + " | ".join(regions) + " |")
+    print("|" + "---|" * (3 + len(regions)))
+    for key in keys:
+        cells = []
+        for rs in regions:
+            p = picks.get((key, rs))
+            cells.append("-" if not p or not p.get("measured_ns") else
+                         f"{p['x_8x8']:.2f}x" + ("" if p["via"] in ("row", "s5 #1") else f" ({p['via']}, r{p['s5_rank']})"))
+        print(f"| {key} | {pk[key]['count']} | {s2[key][0]} | " + " | ".join(cells) + " |")
+    print("\n## Where the fastest came from (GEMM and attention keys)")
+    for rs in regions + ["all"]:
+        ps = [p for (k, r), p in picks.items() if (rs == "all" or r == rs) and p.get("via") not in (None, "row")]
+        if not ps:
+            continue
+        n = len(ps)
+        n1 = sum(p["via"] == "s5 #1" for p in ps)
+        n4 = sum(p["via"] in ("s5 #1", f"s5 top {S7_TOP}") for p in ps)
+        g1 = [p["gap_s5_1_pct"] for p in ps if p["gap_s5_1_pct"] != ""]
+        print(f"{rs:<4}: {n} keys; fastest = S5 #1 {n1}, within S5 top {S7_TOP} {n4}, from a seed only {n - n4}; "
+              f"S5 #1 gap median {statistics.median(g1):.1f} %, max {max(g1):.1f} %")
+        for p in ps:
+            if p["via"] == "seed":
+                print(f"      seed pick: {p['key']} {p['region']} {p['cand']} (S5 rank {p['s5_rank']}, {p['sel']}): "
+                      f"best top-{S7_TOP} run {p['top4_best_ns']} ns is +{p['gap_top4_pct']} % slower")
+    print("\n## Failures")
+    for r in rows.values():
+        if r["status"] not in ("ok", "pending"):
+            print(f"{r['region']:<4} {r['key']:<42} {r['cand']:<34} {r['status']:<14} {r['measured_ns'] or '-':>8} ns "
+                  f"bad {r['bad'] or '-'} max_ulp {r['max_ulp'] or '-'}  {r['run_dir']}")
+    for p in picks.values():
+        if not p.get("measured_ns"):
+            print(f"NO PICK {p['region']} {p['key']}: {p.get('note', '')}")
+    if any(k[1] == "4x4" for k in picks) and S6_CSV.exists():
+        print("\n## 4x4 cross-check: S6 pilot runs (S5 top 20 + random, more candidates) faster than the S7 pick")
+        s6 = {}
+        for r in csv.DictReader(open(S6_CSV, newline="")):
+            if r["set"] == "pilot" and r["region"] == "4x4" and r["status"] == "ok":
+                if r["key"] not in s6 or int(r["measured_ns"]) < int(s6[r["key"]]["measured_ns"]):
+                    s6[r["key"]] = r
+        for key, r in s6.items():
+            p = picks.get((key, "4x4"))
+            if p and p.get("measured_ns"):
+                d = (p["measured_ns"] / int(r["measured_ns"]) - 1) * 100
+                print(f"  {key:<42} S7 pick {p['cand']} {p['measured_ns']}  S6 best {r['cand']} {r['measured_ns']} "
+                      f"(S5 rank {r['model_rank']}): S7 pick {d:+.2f} %")
+    walls = [int(r["wall_s"]) for r in rows.values() if r.get("wall_s") and not r.get("reused")]
+    if walls:
+        print(f"\nwall per S7 run (not reused): n {len(walls)}, median {statistics.median(walls):.0f} s, "
+              f"max {max(walls)} s, total {sum(walls) / 3600:.2f} h")
+
+
 # ------------------------------------------------------------------------------------------- traces
 def trace_targets(rows):
     """~6 traced runs: GEMM small-group (one-cluster and one-row groups), a splitK with rho > 1, a larger-group
@@ -619,8 +891,8 @@ def PR_cfg(d: Path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["pools", "gen", "run", "table", "traces"])
-    ap.add_argument("--set", choices=["pilot", "gap"], default="pilot")
+    ap.add_argument("cmd", choices=["pools", "gen", "run", "table", "traces", "s7table"])
+    ap.add_argument("--set", choices=["pilot", "gap", "s7"], default="pilot")
     ap.add_argument("--mode", choices=["pilot", "top"], default="pilot")
     ap.add_argument("--top", type=int, default=4, help="--mode top: the S5 top N per (key, region)")
     ap.add_argument("--key", action="append")
@@ -628,7 +900,8 @@ def main():
     ap.add_argument("--limit", type=int)
     ap.add_argument("--run", action="store_true", help="traces: run the traced simulations (else parse only)")
     a = ap.parse_args()
-    {"pools": cmd_pools, "gen": cmd_gen, "run": cmd_run, "table": cmd_table, "traces": cmd_traces}[a.cmd](a)
+    {"pools": cmd_pools, "gen": cmd_gen, "run": cmd_run, "table": cmd_table, "traces": cmd_traces,
+     "s7table": cmd_s7table}[a.cmd](a)
     return 0
 
 
