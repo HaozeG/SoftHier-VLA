@@ -28,8 +28,13 @@ load from another user). Times are measured (GVSoC); model numbers, composed W1,
 | traces (14 GEMM, 5 FlatAttention, configs of H1 traced runs) | 19 | 19 | results/trace_summary_h1b.json, trace_dma_h1b.json |
 | region sweep 8x8, 8x4, 4x8, 4x4, 2x2, then 8x2 (owner addition 2026-12-04; S5 top 4 + seeds per key) | 1032 | 1032 | results/region_sweep_h1b.csv, region_pick_h1b.csv |
 | held-out pilot (S6 pilot settings, 4x4 and 2x4) | 652 | 624 (28 wrong) | results/runs_h1b_pilot.csv |
+| region sweep wave 2: 4x2, 2x4, 8x1, 1x8, 4x1 (owner request 2026-12-04; same method) | 890 | 890 | results/region_sweep_h1b.csv, region_pick_h1b.csv |
 No region was dropped; 8x2 ran last on 4 slots (08:06-09:05). Wall: fit 11.5 slot-h, sweep 14.8 slot-h (median 37 s
 per run), pilot ~10 slot-h.
+Wave 2 (2026-12-04 afternoon, 6 slots chained 4x2 -> 2x4 -> 8x1 -> 1x8 -> 4x1 by `sweep_w2_slot.sh`, one stop file
+per region): 12.6 slot-h, ~2.1 h wall (measured); per region 2.4-2.8 slot-h; one smoke run per region (expert attention
+on each, a prefix GEMM on 1x8) passed first. 0 wrong: 78 of the 90 attention runs have sx = 1 or sy = 1, all with tiles
+above 4096 (rule on), and all pass; consistent with the tile, not the 1-wide axis, being the trigger.
 
 ## Composed W1 per region, H1b vs H1 (estimate, D1 (a): sum over the 52 W1 keys of count x measured pick ns;
 all 52 keys picked in every region, 0 failed sweep runs)
@@ -41,6 +46,11 @@ all 52 keys picked in every region, 0 failed sweep runs)
 | 4x4 | 53.057 | 67.189 | 0.790 | 47.88 / 37.81 | 16.64 / 13.33 |
 | 2x2 | 175.287 | 220.806 | 0.794 | 57.97 / 46.02 | 8.7 / 6.84 |
 | 8x2 | 61.432 | 76.035 | 0.808 | 41.4 / 33.4 | 20.4 / 16.6 |
+| 4x2 | 95.526 | 120.911 | 0.790 | 53.19 / 42.02 | 12.83 / 10.01 |
+| 2x4 | 94.337 | 117.144 | 0.805 | 53.86 / 43.37 | 12.78 / 10.14 |
+| 8x1 | 108.598 | 134.060 | 0.810 | 46.79 / 37.9 | 14.01 / 11.36 |
+| 1x8 | 109.791 | 132.737 | 0.827 | 46.28 / 38.28 | 15.17 / 12.87 |
+| 4x1 | 181.512 | 230.466 | 0.788 | 55.99 / 44.09 | 8.29 / 6.56 |
 
 Per stage and per key: results/region_sweep_summary_h1b.csv, region_pick_h1b.csv (H1 pick, H1 time, ratio). Largest
 gains are the Spatz-bound kernels: FlatAttention 0.59-0.66 x, LayerNorm 0.35-0.69 x, eltwise 0.44-0.97 x; GEMMs
@@ -168,6 +178,7 @@ of every attention group is above the threshold (0 % loss). The wrong runs are e
 ## Code (branch submesh-mapping)
 c5ede88 arch_h1b + stamp; 0bcc2d9 manifest runner; 3b57a7f SHVLA_HW switch, set h1b, cost_fit_h1b; 8878231 row legality;
 1a2dc79 pilot manifest; ace4663 trace calibration, calibrated refit, evaluation; fb2c626 paired latencies; 9b52fff,
-da119fc stop files, attention tile rule; f0aed8a / cdbba09 pilot order. Reproduce (no simulation):
+da119fc stop files, attention tile rule; f0aed8a / cdbba09 pilot order; wave 2: c556a16 regions, d988066 results
+(server branch, merged 1e11e20), db3283d constants and pages. Reproduce (no simulation):
 `SHVLA_HW=h1b python -m workload_modeling.cost_fit_h1b`, `SHVLA_HW=h1b infra/kernel-runs/h1b_eval.py` (needs the pilot
 run folders), `region_sweep.py h1btable --set h1b`.
