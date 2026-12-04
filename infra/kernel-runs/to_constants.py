@@ -323,7 +323,8 @@ def region_ref():
 # Region sets: H1 (S7 and the S7b regions, own result files per set) and the hardware variant H1b (separate group,
 # arch h1b, never mixed with H1; its 8 x 8 is a region of the set, not the S2 reference).
 H1B_SRC = ("arch_h1b.py (H1b = H1 + 8 Spatz per cluster + simulator without patch 0010; reference hardware with "
-           "provisional parameter values)")
+           "provisional parameter values; FlatAttention score tiles <= 4096 elements per cluster excluded, "
+           "region.ATTN_MIN_TILE_H1B)")
 H1B_NOTE = ("H1b = H1 + 8 Spatz per cluster + simulator without patch 0010, a hardware variant separate from H1 "
             "(never mixed with h1_region); reference hardware with provisional parameter values (the instruction-fetch "
             "width and the Spatz count are still to be fixed); FlatAttention score tiles of 4096 elements per cluster or "

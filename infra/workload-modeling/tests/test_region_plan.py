@@ -82,7 +82,8 @@ def test_h1b_is_a_separate_group(ex):
     assert h1b and all(e.arch == "h1b" for e in h1b.values())
     assert all(e.arch == "h1" for k, e in c.entries.items() if k.startswith("h1_region."))
     for e in h1b.values():
-        assert "without patch 0010" in e.source and "8 Spatz per cluster" in e.note
+        assert "without patch 0010" in e.source and "provisional" in e.source and "ATTN_MIN_TILE_H1B" in e.source
+        assert "without patch 0010" in e.note and "8 Spatz per cluster" in e.note
         assert "ATTN_MIN_TILE_H1B" in e.note and "provisional" in e.note
     for r in csv.DictReader(open(RES / "region_sweep_summary_h1b.csv")):
         assert c.value(f"h1b_region.composed.{r['region']}.{r['stage']}") == int(r["composed_ns"])
