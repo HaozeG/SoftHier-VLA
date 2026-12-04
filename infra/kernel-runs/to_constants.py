@@ -13,6 +13,7 @@ and patch-series hash (sim_stamp.json of the run), kernel parameters; sweep size
 """
 import csv
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -35,8 +36,16 @@ def rd(p):
     return list(csv.DictReader(open(HERE / "results" / p)))
 
 
+def run_path(run_dir):
+    """Run folder of a CSV run_dir: "$SHVLA_DATA/..." (runs made on another host, region_sweep.py s7b / h1b) is
+    expanded with region_sweep's default data root; the small files read here (sim_stamp.json, kernel headers,
+    kernel_repo_commit.txt) are copied home for those runs."""
+    data = os.environ.get("SHVLA_DATA", str(Path.home() / ".cache/softhier-vla"))
+    return Path(run_dir.replace("$SHVLA_DATA", data, 1) if run_dir.startswith("$SHVLA_DATA") else run_dir)
+
+
 def stamp(run_dir):
-    s = json.load(open(Path(run_dir) / "sim_stamp.json"))["gvsoc_series"]
+    s = json.load(open(run_path(run_dir) / "sim_stamp.json"))["gvsoc_series"]
     return f"GVSoC tree {s['tree'][:7]} (patch series sha256 {s['series_sha256'][:8]})"
 
 
@@ -151,8 +160,9 @@ def main():
     lines.append(END)
     block = "\n".join(lines) + "\n"
     groups = [(g, *plan_block(g)) for g in PLAN_GROUPS if (HERE / "results" / PLAN_GROUPS[g][0]).exists()]
-    if (HERE / "results" / REGION_PICK).exists():
-        groups.append((REGION_GROUP, *region_block()))
+    for hw, rs in REGION_SETS.items():
+        if (HERE / "results" / rs["picks"][0]).exists():
+            groups.append((rs["group"], *region_block(hw)))
     if "--print" in sys.argv:
         print(block)
         for _, pblock, _ in groups:
@@ -286,7 +296,7 @@ def csv_commit(fname):
 
 
 def kernel_commit(run_dir):
-    return (Path(run_dir) / "kernel_repo_commit.txt").read_text().split("\n")[0][:7]
+    return (run_path(run_dir) / "kernel_repo_commit.txt").read_text().split("\n")[0][:7]
 
 
 def region_ref():
@@ -310,36 +320,76 @@ def region_ref():
     return out
 
 
-def region_block():
-    """The h1_region group: per region (and the 8 x 8 reference) the time of every W1 run key, and the composed
-    times per stage and W1."""
-    pick, ref = rd(REGION_PICK), region_ref()
-    c_pick = csv_commit(REGION_PICK)
+# Region sets: H1 (S7 and the S7b regions, own result files per set) and the hardware variant H1b (separate group,
+# arch h1b, never mixed with H1; its 8 x 8 is a region of the set, not the S2 reference).
+H1B_SRC = ("arch_h1b.py (H1b = H1 + 8 Spatz per cluster + simulator without patch 0010; reference hardware with "
+           "provisional parameter values)")
+H1B_NOTE = ("H1b = H1 + 8 Spatz per cluster + simulator without patch 0010, a hardware variant separate from H1 "
+            "(never mixed with h1_region); reference hardware with provisional parameter values (the instruction-fetch "
+            "width and the Spatz count are still to be fixed); FlatAttention score tiles of 4096 elements per cluster or "
+            "fewer are excluded by region.ATTN_MIN_TILE_H1B (a known wrong-output defect, kept excluded by owner decision "
+            "2026-12-04; see docs/analysis/h1b-flatattention-small-tile.md)")
+REGION_SETS = {
+    "h1": dict(group=REGION_GROUP, picks=(REGION_PICK, "region_pick_s7b_h1.csv"), arch="h1", archfile="arch_h1.py",
+               ref=True),
+    "h1b": dict(group="h1b_region", picks=("region_pick_h1b.csv",), arch="h1b", archfile=H1B_SRC, ref=False),
+}
+
+
+def region_order(regions):
+    """largest region first (area, then wider first)"""
+    return sorted(dict.fromkeys(regions), key=lambda r: (-int(r.split("x")[0]) * int(r.split("x")[1]),
+                                                         -int(r.split("x")[0])))
+
+
+def region_block(hw="h1"):
+    """A region group: per region (and for H1 the 8 x 8 reference) the time of every W1 run key, and the composed
+    times per stage and W1. H1: group h1_region from results/region_pick_h1.csv (S7) and region_pick_s7b_h1.csv
+    (S7b); H1b: group h1b_region from region_pick_h1b.csv, arch h1b."""
+    rs_cfg = REGION_SETS[hw]
+    group, arch, has_ref = rs_cfg["group"], rs_cfg["arch"], rs_cfg["ref"]
+    files = [f for f in rs_cfg["picks"] if (HERE / "results" / f).exists()]
+    pick = [dict(p, _file=f) for f in files for p in rd(f)]
+    c_pick = {f: csv_commit(f) for f in files}
+    ref = region_ref()
     rev = (HERE / "results" / BR.OVERLAY).exists()
     c_reg = csv_commit(BR.OVERLAY if rev else REGION_REGRESS)
     ref_csv = BR.OVERLAY if rev else REGION_REGRESS
-    # largest region first (area, then wider first)
-    regions = sorted(dict.fromkeys(p["region"] for p in pick),
-                     key=lambda r: (-int(r.split("x")[0]) * int(r.split("x")[1]), -int(r.split("x")[0])))
+    regions = region_order(p["region"] for p in pick)
+    seen = {}
+    for p in pick:
+        assert (p["key"], p["region"]) not in seen, f"duplicate pick {p['key']} {p['region']} in {p['_file']}"
+        seen[p["key"], p["region"]] = p
     keys = sorted(ref, key=lambda k: (STAGES.index(k.split(".")[0]), k))
     count = {k: int(ref[k][0]["count"]) for k in keys}
-    entry = lambda v, label, src, note: (f"{{value: {v}, unit: ns, label: {label}, workload: vlabench-3cam, arch: h1, "
+    entry = lambda v, label, src, note: (f"{{value: {v}, unit: ns, label: {label}, workload: vlabench-3cam, arch: {arch}, "
                                          f"source: {json.dumps(src, ensure_ascii=False)}, "
                                          f"note: {json.dumps(note, ensure_ascii=False)}}}")
-    lines = [f"# BEGIN {REGION_GROUP} ({GEN})",
-             "# Region plan (docs/designs/stage1-submesh-mapping.md, S7 wave A): kernel times on H1, ns per call, W1 under",
-             "# the deployment plan with h1_psweep's run keys and padding, each operator alone on a cluster region",
-             "# R = Rx x Ry at (0, 0), the other clusters idle (D1 (a)). <R>.<stage>.<run key>: the fastest run of the",
-             "# region sweep (S5 top 4 + seeds, region_sweep.py) that passed the output check, region kernels (branch",
-             "# region-mapping). ref_8x8: each h1_psweep W1 pick on the region kernels at the default region (8 x 8): the",
-             "# revised h1_psweep (S2b: S2 reruns, splitK keys reselected). composed.<R | ref_8x8>.<stage | W1>: sum over",
-             "# run keys of count x ns (estimate, no overlap).",
-             f"{REGION_GROUP}:"]
-    per = {REF: {k: ref[k][1] for k in keys}}
+    if hw == "h1":
+        head = ["# Region plan (docs/designs/stage1-submesh-mapping.md, S7 wave A + 8x2, S7b): kernel times on H1, ns per",
+                "# call, W1 under the deployment plan with h1_psweep's run keys and padding, each operator alone on a cluster",
+                "# region R = Rx x Ry at (0, 0), the other clusters idle (D1 (a)). <R>.<stage>.<run key>: the fastest run of",
+                "# the region sweep (S5 top 4 + seeds, region_sweep.py; S7: results/region_pick_h1.csv, S7b (2x4, 8x1, 1x8,",
+                "# 4x1, run on a second host): region_pick_s7b_h1.csv) that passed the output check, region kernels (branch",
+                "# region-mapping). ref_8x8: each h1_psweep W1 pick on the region kernels at the default region (8 x 8): the",
+                "# revised h1_psweep (S2b: S2 reruns, splitK keys reselected). composed.<R | ref_8x8>.<stage | W1>: sum over",
+                "# run keys of count x ns (estimate, no overlap)."]
+    else:
+        head = ["# H1b region plan (infra/kernel-runs/H1B_README.md): the same method as h1_region on hardware H1b, a",
+                "# separate hardware variant (arch h1b): H1 + 8 Spatz per cluster + simulator without patch 0010; reference",
+                "# hardware with provisional parameter values (instruction-fetch width and Spatz count still to be fixed).",
+                "# FlatAttention score tiles <= 4096 elements per cluster are excluded (region.ATTN_MIN_TILE_H1B; known",
+                "# wrong-output defect, owner decision 2026-12-04; docs/analysis/h1b-flatattention-small-tile.md). 8x8 is a",
+                "# region of the set (its pool built like every other region's), not the S2 reference. <R>.<stage>.<run key>:",
+                "# fastest checked run (results/region_pick_h1b.csv); composed.<R>.<stage | W1>: sum over run keys of",
+                "# count x ns (estimate, no overlap). Never compare these with h1_region entries as the same hardware."]
+    lines = [f"# BEGIN {group} ({GEN})"] + head + [f"{group}:"]
+    per = {REF: {k: ref[k][1] for k in keys}} if has_ref else {}
     for rs in regions:
-        per[rs] = {p["key"]: p for p in pick if p["region"] == rs and p["measured_ns"]}
+        per[rs] = {k: seen[k, rs] for k in keys if (k, rs) in seen and seen[k, rs]["measured_ns"]}
+    order = ([REF] if has_ref else []) + regions
     tot = {}
-    for rs in [REF] + regions:
+    for rs in order:
         lines.append(f"  {rs}:")
         stage = None
         tot[rs] = {st: 0 for st in STAGES}
@@ -362,22 +412,30 @@ def region_block():
                         f"x{count[k]} per call")
             else:
                 t = int(r["measured_ns"])
-                src = (f"HaozeG/gvsoc@{r['commit']} (kernel branch region-mapping); {stamp(r['run_dir'])}; arch_h1.py; "
-                       f"region {rs} at (0, 0); {r['kernel']} {r['cand']}; results/{REGION_PICK} @ {c_pick}")
+                src = (f"HaozeG/gvsoc@{r['commit']} (kernel branch region-mapping); {stamp(r['run_dir'])}; "
+                       f"{rs_cfg['archfile']}; region {rs} at (0, 0); {r['kernel']} {r['cand']}; "
+                       f"results/{r['_file']} @ {c_pick[r['_file']]}")
                 via = {"row": "row kernel at default parameters", "s5 #1": "S5 model's first choice",
                        "seed": f"a seed (S5 rank {r['s5_rank']})"}.get(r["via"], f"S5 rank {r['s5_rank']}")
                 note = (f"fastest of {r['ok']} checked run(s) ({r['sim']} simulated, {r['fail']} failed); {via}; "
-                        f"x{count[k]} per call; 8 x 8 reference {int(ref[k][1]['new_ns']):,} ns")
+                        f"x{count[k]} per call; ")
+                if hw == "h1":
+                    note += f"8 x 8 reference {int(ref[k][1]['new_ns']):,} ns"
+                else:
+                    note += (f"H1 pick on this region {r['h1_cand']} {int(r['h1_ns']):,} ns (x{r['x_h1']}, other "
+                             f"hardware); {H1B_NOTE}")
             tot[rs][st] += count[k] * t
             lines.append(f"      {name}:")
             lines.append(f"        {entry(t, 'measured', src, note)}")
     lines.append("  composed:")
-    for rs in [REF] + regions:
+    for rs in order:
         lines.append(f"    {rs}:")
         n = len(per[rs])
-        src = (f"sum over the {n} W1 run keys of count x {REGION_GROUP}.{rs} (" +
+        src = (f"sum over the {n} W1 run keys of count x {group}.{rs} (" +
                (f"results/{ref_csv} @ {c_reg}, kernels aef360b / d457724" if rs == REF else
-                f"results/{REGION_PICK} @ {c_pick}") + ")")
+                f"results/{per[rs][keys[0]]['_file']} @ {c_pick[per[rs][keys[0]]['_file']]}") + ")")
+        if hw == "h1b":
+            src += f"; {H1B_SRC}"
         for st in STAGES + ("W1",):
             v = sum(tot[rs].values()) if st == "W1" else tot[rs][st]
             ks = keys if st == "W1" else [k for k in keys if k.startswith(st + ".")]
@@ -385,9 +443,11 @@ def region_block():
             note = ("sum of measured fixed-kernel reruns (S2, S2b; D1 (a), no overlap)" if rs == REF else
                     "sum of measured region picks (D1 (a), no overlap)") + \
                 (f"; MISSING {len(miss)} run key(s): {', '.join(miss)}" if miss else f"; {len(ks)} run keys")
+            if hw == "h1b":
+                note += f"; {H1B_NOTE}"
             lines.append(f"      {st}:")
             lines.append(f"        {entry(v, 'estimate', src, note)}")
-    lines.append(f"# END {REGION_GROUP}")
+    lines.append(f"# END {group}")
     return "\n".join(lines) + "\n", sum(len(v) for v in per.values())
 
 

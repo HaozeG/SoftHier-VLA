@@ -14,6 +14,8 @@ from workload_modeling import constants, kernel_explorer as kx, region_plan as r
 from workload_modeling import smolvla_ops as m
 
 RES = rp.RES
+H1_REGIONS = ["8x4", "4x8", "8x2", "4x4", "8x1", "4x2", "2x4", "1x8", "4x1", "2x2"]
+H1B_REGIONS = ["8x8", "8x4", "4x8", "8x2", "4x4", "2x2"]
 REVISED_PSWEEP_W1_NS = 33_113_403         # S2b revised h1_psweep W1 composed (stage 1: 32,713,337; S2: 33,139,163)
 
 
@@ -24,7 +26,8 @@ def ex():
 
 def test_every_key_has_a_pick_on_every_region(ex):
     d = ex.region
-    assert d is not None and [r["name"] for r in d["regions"]] == ["8x4", "4x8", "4x4", "4x2", "2x2"]
+    # S7 wave A + 8x2 (owner, 2026-12-03) and S7b (2x4, 8x1, 1x8, 4x1); largest first, wider first at equal area
+    assert d is not None and [r["name"] for r in d["regions"]] == H1_REGIONS
     assert len(d["keys"]) == 52
     for k in d["keys"]:
         assert k["ref"]["ns"], k["key"]
@@ -61,9 +64,30 @@ def test_region_groups_compose_through_the_op_graph():
     wid = c.primary_workload.id
     rows = m.annotate(m.build(c, wid, m.PLAN_LOWERING))
     want = {r.op for r in rows if m.hand_kernel_ns(c, wid, r, "h1_psweep") is not None}
-    for R in ("ref_8x8", "8x4", "4x8", "4x4", "4x2", "2x2"):
+    for R in ["ref_8x8"] + H1_REGIONS:
         got = {r.op for r in rows if m.hand_kernel_ns(c, wid, r, m.region_group(R)) is not None}
         assert got == want, R
+    for R in H1B_REGIONS:                   # the hardware variant H1b: its own group, the same run keys
+        got = {r.op for r in rows if m.hand_kernel_ns(c, wid, r, m.region_group(R, "h1b")) is not None}
+        assert got == want, ("h1b", R)
+
+
+def test_h1b_is_a_separate_group(ex):
+    # H1b (H1B_README.md) never mixes with H1: own group and arch, its own bundle with its 8 x 8 as reference,
+    # every entry labelled with the variant and the attention exclusion rule; composed = the driver's summary
+    c = constants.load()
+    d = ex.region_h1b
+    assert d is not None and d["hw"] == "h1b" and [r["name"] for r in d["regions"]] == H1B_REGIONS[1:]
+    h1b = {k: e for k, e in c.entries.items() if k.startswith("h1b_region.")}
+    assert h1b and all(e.arch == "h1b" for e in h1b.values())
+    assert all(e.arch == "h1" for k, e in c.entries.items() if k.startswith("h1_region."))
+    for e in h1b.values():
+        assert "without patch 0010" in e.source and "8 Spatz per cluster" in e.note
+        assert "ATTN_MIN_TILE_H1B" in e.note and "provisional" in e.note
+    for r in csv.DictReader(open(RES / "region_sweep_summary_h1b.csv")):
+        assert c.value(f"h1b_region.composed.{r['region']}.{r['stage']}") == int(r["composed_ns"])
+        assert c.get(f"h1b_region.composed.{r['region']}.{r['stage']}").label == "estimate"
+    assert c.value("h1b_region.composed.8x8.W1") == 27_607_395
 
 
 def test_plan_groups_carry_the_s2b_revision():

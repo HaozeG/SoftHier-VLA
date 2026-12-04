@@ -314,6 +314,8 @@ class Explorer:
         # the region plan (stage1-submesh-mapping.md): per W1 run key and region its pick next to 8 x 8; adds checks
         from . import region_plan
         self.region = region_plan.build(self)
+        # the hardware variant H1b (H1B_README.md): its own bundle and checks, never mixed with the H1 regions
+        self.region_h1b = region_plan.build(self, "h1b")
 
     # ----------------------------------------------------------------- operators -> kernels
     def _page(self, name: str, low, desc: str) -> dict:
@@ -457,12 +459,13 @@ class Explorer:
             k["f_occ"] = s["active"] / NCL
             k["f_rest"] = k["mfu"] / (k["f_pad"] * k["f_occ"])
 
-    def hbm_metrics(self, run_dir: str, t: float) -> dict | None:
-        """HBM metrics of one run from results/hbm_bytes_h1.csv; t = kernel time in s. None without an ok row.
+    def hbm_metrics(self, run_dir: str, t: float, table: dict | None = None) -> dict | None:
+        """HBM metrics of one run from results/hbm_bytes_h1.csv (or another table of the same columns, e.g. the H1b
+        runs' hbm_bytes_h1b.csv, keyed by run_dir); t = kernel time in s. None without an ok row.
 
         Per edge: traffic = measured kernel bytes; BWU_traffic = traffic / (t x edge peak). Edge peak = channels on
         the edge (the run's hbm_chan_placement) x hbm_bw_per_channel."""
-        r = self.hbm.get(run_dir.strip())
+        r = (self.hbm if table is None else table).get(run_dir.strip())
         if not r or r["status"] != "ok":
             return None
         edges = {}
@@ -1012,7 +1015,8 @@ class Explorer:
                         compare_ms=p.get("compare_ms"), compare_label=p.get("compare_label")) for p in self.pages],
             checks=self.checks,
             context=dict(glossary=glossary(self), dataflow=dataflow(self), limits=LIMITS),
-            views=self.views(), plans=self.plan_bundles(kernels), regions=self.region)
+            views=self.views(), plans=self.plan_bundles(kernels), regions=self.region,
+            regions_h1b=self.region_h1b)
 
     def _own_interface(self, k: dict, sel: str, sel_dir: str) -> None:
         """Kernel parameters of one plan: values over that plan's own runs of the key (upstream rule:

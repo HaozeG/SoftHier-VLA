@@ -150,6 +150,8 @@ details summary { cursor: pointer; color: var(--text-secondary); }
   <div class="card" id="regionCard">
     <h2>Region plan <span class="muted" style="font-weight:400">(stage1-submesh-mapping.md, W1)</span></h2>
     <p class="sec" style="margin-top:0">Each operator alone on a cluster region R = Rx x Ry at (0, 0), the other clusters idle; h1_psweep's run keys, padding and HBM layout on every region. Per key the fastest checked run of the region sweep (<code>constants.yaml h1_region.&lt;R&gt;</code>) next to the 8 x 8 reference (the S2 rerun of the h1_psweep pick on the region kernels, <code>h1_region.ref_8x8</code>). Times measured; composed times are sums (estimate, no overlap). MFU against the region's peak (Rx x Ry clusters); BWU_traffic against the chip's edge peak. Results page: <code>docs/analysis/region-mapping-h1.md</code>.</p>
+    <div class="row" style="gap:10px;align-items:center"><span class="sec" style="margin:0">Hardware</span><div class="seg" id="regionHwSeg"></div></div>
+    <p class="sec" id="regionHwNote" style="display:none;border-left:3px solid var(--sel);padding-left:8px"></p>
     <div class="seg chips" id="regionSeg"></div>
     <div class="scroll" style="margin-top:10px"><table id="regionStages"></table></div>
     <h3 style="margin:14px 0 2px">By kernel class</h3>
@@ -766,7 +768,10 @@ function renderDetail(P, keepScroll) {
 }
 
 // ------------------------------------------------------------------ region plan (DATA.regions; one card, own state)
-const RS = { region: null, key: null, kind: "all", sort: "order", sortRev: false };
+const RS = { hw: "h1", region: null, key: null, kind: "all", sort: "order", sortRev: false };
+// region bundle of the selected hardware: H1 (DATA.regions) or the separate variant H1b (DATA.regions_h1b), never mixed
+const RB = () => RS.hw === "h1b" && DATA.regions_h1b ? DATA.regions_h1b : DATA.regions;
+const H1B_NOTE = "<b>H1b, a separate hardware variant (not H1):</b> H1 + 8 Spatz per cluster + simulator without patch 0010; reference hardware with provisional parameter values (the instruction-fetch width and the Spatz count are still to be fixed). FlatAttention score tiles of 4096 elements per cluster or fewer are excluded by <code>region.ATTN_MIN_TILE_H1B</code> (a known wrong-output defect, kept excluded by owner decision 2026-12-04; <code>docs/analysis/h1b-flatattention-small-tile.md</code>). Constants <code>h1b_region.&lt;R&gt;</code>; \"8 x 8\" here is the H1b 8 x 8 region pick, and x 8x8 is against it. Times measured on H1b; composed times estimate.";
 // group of each cluster on a region R = (0, 0, rx, ry): the SDK grid, then ids row-major over R from the region-relative
 // position (region.h region_group_fix: grid_x_num = Rx / gx); clusters outside R idle. At 8 x 8 this is placement().
 function regionPlacement(gx, gy, groups, rx, ry) {
@@ -783,8 +788,12 @@ function regionMesh(kind, p, rx, ry) {
   return regionPlacement(p.setting.gx, p.setting.gy, p.setting.groups, rx, ry);
 }
 function renderRegion() {
-  const R = DATA.regions, card = $("#regionCard");
-  if (!R) { card.style.display = "none"; return; }
+  if (!DATA.regions) { $("#regionCard").style.display = "none"; return; }
+  const hs = $("#regionHwSeg"); hs.innerHTML = "";
+  [["h1", "H1"], ["h1b", "H1b (variant, provisional)"]].filter(([h]) => h === "h1" || DATA.regions_h1b).forEach(([h, l]) => {
+    const b = el("button", {}, l); if (h === RS.hw) b.className = "on"; b.onclick = () => { RS.hw = h; renderRegion(); writeHash(); }; hs.append(b); });
+  const note = $("#regionHwNote"); note.style.display = RS.hw === "h1b" && DATA.regions_h1b ? "" : "none"; note.innerHTML = H1B_NOTE;
+  const R = RB();
   if (!RS.region || !R.regions.find(r => r.name === RS.region)) RS.region = R.regions[0].name;
   const reg = R.regions.find(r => r.name === RS.region), ref = R.ref;
   const seg = $("#regionSeg"); seg.innerHTML = "";
@@ -822,7 +831,7 @@ function renderRegion() {
 }
 // time by kernel class per stage on the selected region next to the 8 x 8 reference (DATA.regions classes)
 function renderRegionKinds(reg) {
-  const R = DATA.regions, ref = R.ref, svg = $("#regionKinds"); svg.innerHTML = "";
+  const R = RB(), ref = R.ref, svg = $("#regionKinds"); svg.innerHTML = "";
   if (!reg.classes || !ref.classes) return;
   $("#regionKindLegend").innerHTML = KINDS.map(([, l, c]) => `<span><i style="background:var(${c})"></i>${l}</span>`).join("");
   const tot = c => KINDS.reduce((a, [k]) => a + c[k], 0);
@@ -861,7 +870,7 @@ function renderRegionKinds(reg) {
         KINDS.map(([k]) => cell(a[k] ? (b[k] / a[k]).toFixed(2) + "x" : "–")).join("") + "</tr>"; }).join("");
 }
 function renderRegionDetail(reg) {
-  const d = $("#regionDetail"); const R = DATA.regions; const k = R.keys.find(x => x.key === RS.key);
+  const d = $("#regionDetail"); const R = RB(); const k = R.keys.find(x => x.key === RS.key);
   if (!k) { d.innerHTML = `<h3 style="margin-top:0">Mapping</h3><p class="sec">Pick a run key in the table.</p>`; return; }
   const p = k.by[RS.region] || {}, ref = k.ref;
   const line = (name, q, rx, ry) => `<tr><td>${name}</td><td class="mono">${esc(q.cand || "–")}</td><td class="n">${q.ns ? us(q.ns) : "–"}</td><td class="n">${q.setting ? q.setting.active : "–"}</td><td class="n">${q.mfu == null ? "–" : pct(q.mfu)}</td><td class="n">${q.bwu ? `${pct(Math.max(0, q.bwu.total))} (${pct(Math.max(0, q.bwu.west))} / ${pct(Math.max(0, q.bwu.south))})` : "–"}</td></tr>`;
@@ -908,18 +917,18 @@ function readHash() {
   state.views.forEach((id, j) => { const st = state.panes[j], P = planById(id);
     const kk = h.get("k" + j) || (j === 0 ? h.get("k") : null); if (kk && P.kernels[kk]) st.kernel = kk;
     if (h.get("c" + j)) st.cand = h.get("c" + j); if (h.get("m" + j)) st.meshMode = h.get("m" + j); });
-  if (h.get("r")) RS.region = h.get("r"); if (h.get("rk")) RS.key = h.get("rk");
+  if (h.get("r")) RS.region = h.get("r"); if (h.get("rk")) RS.key = h.get("rk"); if (h.get("hw") === "h1b") RS.hw = "h1b";
 }
 function writeHash() {
   const h = new URLSearchParams({ v: state.views.filter(id => !planById(id).loaded).join(",") });
   state.panes.forEach((st, j) => { if (st.kernel) h.set("k" + j, st.kernel); if (st.cand) h.set("c" + j, st.cand); if (st.meshMode) h.set("m" + j, st.meshMode); });
-  if (DATA.regions && RS.region) h.set("r", RS.region); if (RS.key) h.set("rk", RS.key);
+  if (DATA.regions && RS.region) h.set("r", RS.region); if (RS.key) h.set("rk", RS.key); if (RS.hw !== "h1") h.set("hw", RS.hw);
   history.replaceState(null, "", "#" + h.toString());
 }
 readHash();
 detectServer().then(() => { renderAll(); const P = panes().find(P => P.st.kernel); if (P) P.q(".detail").scrollIntoView({ block: "start" }); });
 addEventListener("resize", () => { panes().forEach(P => { renderStageCharts(P); renderBudget(P); renderKinds(P); if (P.st.kernel) renderDetail(P, true); });
-  const reg = DATA.regions && DATA.regions.regions.find(r => r.name === RS.region); if (reg) renderRegionKinds(reg); });
+  const reg = DATA.regions && RB().regions.find(r => r.name === RS.region); if (reg) renderRegionKinds(reg); });
 </script>
 </body>
 </html>
