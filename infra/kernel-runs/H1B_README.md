@@ -26,11 +26,13 @@ load from another user). Times are measured (GVSoC); model numbers, composed W1,
 | smoke 8x8 (every W1 kernel class) + 4x4 | 53 + 12 | 65 | results/runs_h1b.csv (set smoke88, smoke44) |
 | fit set (the H1 training runs of cost_fit, rerun unchanged) | 609 | 609 | results/runs_h1b.csv (set fit) |
 | traces (14 GEMM, 5 FlatAttention, configs of H1 traced runs) | 19 | 19 | results/trace_summary_h1b.json, trace_dma_h1b.json |
-| region sweep 8x8, 8x4, 4x8, 4x4, 2x2 (S5 top 4 + seeds per key) | 855 | 855 | results/region_sweep_h1b.csv, region_pick_h1b.csv |
+| region sweep 8x8, 8x4, 4x8, 4x4, 2x2, then 8x2 (owner addition 2026-12-04; S5 top 4 + seeds per key) | 1032 | 1032 | results/region_sweep_h1b.csv, region_pick_h1b.csv |
 | held-out pilot (S6 pilot settings, 4x4 and 2x4) | 652 | 624 (28 wrong) | results/runs_h1b_pilot.csv |
-No region was dropped. Wall: fit 11.5 slot-h, sweep 12.2 slot-h (median 37 s per run), pilot ~10 slot-h.
+No region was dropped; 8x2 ran last on 4 slots (08:06-09:05). Wall: fit 11.5 slot-h, sweep 14.8 slot-h (median 37 s
+per run), pilot ~10 slot-h.
 
-## Composed W1 per region, H1b vs H1 (estimate, D1 (a): sum over the 52 W1 keys of count x measured pick ns)
+## Composed W1 per region, H1b vs H1 (estimate, D1 (a): sum over the 52 W1 keys of count x measured pick ns;
+all 52 keys picked in every region, 0 failed sweep runs)
 | region | W1 ms H1b | W1 ms H1 | H1b / H1 | MFU % H1b / H1 (D8) | BWU_traffic % H1b / H1 (D9) |
 |---|---|---|---|---|---|
 | 8x8 | 27.607 | 33.113 | 0.834 | 23.01 / 19.18 | 28.58 / 23.87 |
@@ -38,6 +40,7 @@ No region was dropped. Wall: fit 11.5 slot-h, sweep 12.2 slot-h (median 37 s per
 | 4x8 | 36.750 | 45.040 | 0.816 | 34.57 / 28.2 | 24.7 / 20.14 |
 | 4x4 | 53.057 | 67.189 | 0.790 | 47.88 / 37.81 | 16.64 / 13.33 |
 | 2x2 | 175.287 | 220.806 | 0.794 | 57.97 / 46.02 | 8.7 / 6.84 |
+| 8x2 | 61.432 | 76.035 | 0.808 | 41.4 / 33.4 | 20.4 / 16.6 |
 
 Per stage and per key: results/region_sweep_summary_h1b.csv, region_pick_h1b.csv (H1 pick, H1 time, ratio). Largest
 gains are the Spatz-bound kernels: FlatAttention 0.59-0.66 x, LayerNorm 0.35-0.69 x, eltwise 0.44-0.97 x; GEMMs
