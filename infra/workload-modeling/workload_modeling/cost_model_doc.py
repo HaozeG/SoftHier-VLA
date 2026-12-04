@@ -754,6 +754,19 @@ def s5_upstream_gap_section() -> list[str]:
     match = [r for r in R if r["up_rank"] == "1"]
     gaps = sorted(float(r["gap_model"]) for r in R)
     worse = [g for g in gaps if g > 1.0]
+    big = sorted(((r, int(r["count"]) * (int(r["up_meas_ns"]) - int(r["pick_meas_ns"])))
+                  for r in R if r["up_meas_ns"] and r["opt_meas_ns"]), key=lambda x: -x[1])
+    big_tot = sum(c for _, c in big)
+    # whole W1 call (every kernel, row kernels included): the revised h1_psweep picks, and the same with upstream's
+    # GEMM / FlatAttention settings swapped in (measured; a key without an upstream run: pick x model gap, estimate)
+    w1 = baseline_rev.picks("h1_psweep")
+    by = {r["key"]: r for r in R}
+    w1_pick = sum(int(p["count"]) * int(p["time_ns"]) for p in w1) / 1e6
+    w1_est = [p["key"] for p in w1 if p["key"] in by and not by[p["key"]]["up_meas_ns"]]
+    w1_up = sum(int(p["count"]) * (int(by[p["key"]]["up_meas_ns"]) if p["key"] in by and by[p["key"]]["up_meas_ns"]
+                                   else int(p["time_ns"]) * float(by[p["key"]]["gap_model"]) if p["key"] in by
+                                   else int(p["time_ns"])) for p in w1) / 1e6
+    w1_rows = sum(int(p["count"]) * int(p["time_ns"]) for p in w1 if p["key"] not in by) / 1e6
     full = [r for r in R if r["up_meas_ns"] and r["opt_meas_ns"]]
     left = [r for r in R if r not in full]
     e_opt, e_pick = tot(full, "opt_meas_ns"), tot(full, "pick_meas_ns")
@@ -782,10 +795,14 @@ def s5_upstream_gap_section() -> list[str]:
          f"**Result.** Upstream's rule lands on the S5 optimum for {len(match)} of {len(R)} keys "
          f"({sum(r['kernel'] == 'gemm' for r in match)} of {len(gemm)} GEMM, "
          f"{sum(r['kernel'] == 'attn' for r in match)} of {len(attn)} FlatAttention). On the other "
-         f"{len(worse)} its S5 time is {worse[0]:.2f}x to {worse[-1]:.2f}x the optimum "
-         f"(median over all keys {statistics.median(gaps):.2f}x). Measured, upstream is within 2 % of our pick on "
-         f"{sum(meas_gap(r) <= 1.02 for r in R if r['up_meas_ns'])} of {sum(1 for r in R if r['up_meas_ns'])} keys "
-         "with a run: per key the model overstates the gap on several GEMMs (below).", "",
+         f"{len(worse)} its S5 time is {worse[0]:.2f}x to {worse[-1]:.2f}x the optimum. Measured, upstream is within "
+         f"2 % of our pick on {sum(meas_gap(r) <= 1.02 for r in R if r['up_meas_ns'])} of "
+         f"{sum(1 for r in R if r['up_meas_ns'])} keys with a run. Counting keys hides where the time goes: keys "
+         "differ in call count and length, and the loss sits in a few of them. Measured gap (count x (upstream - "
+         f"pick)) by key, largest first: "
+         + "; ".join(f"`{r['key']}` {meas_gap(r):.2f}x, {c / 1e6:.2f} ms ({c / big_tot:.0%})" for r, c in big[:5])
+         + f"; these {min(5, len(big))} keys are {sum(c for _, c in big[:5]) / big_tot:.0%} of the "
+         f"{big_tot / 1e6:.1f} ms.", "",
          "Composed over the keys (sum of count x time; row kernels and layout reshapes left out). Model columns: all "
          "keys; measured columns: the keys with the S5 optimum, upstream and the pick all measured, with the model "
          "ratio over the same keys for comparison:", "",
@@ -811,10 +828,19 @@ def s5_upstream_gap_section() -> list[str]:
           f"{tot(ga, 'up_ns') / tot(ga, 'opt_ns'):.2f}x (model) against {tot(ga, 'up_meas_ns') / tot(ga, 'pick_meas_ns'):.2f}x "
           f"(measured), FlatAttention {tot(aa, 'up_ns') / tot(aa, 'opt_ns'):.2f}x against "
           f"{tot(aa, 'up_meas_ns') / tot(aa, 'pick_meas_ns'):.2f}x. FlatAttention is {gap_ms(aa):.1f} of the "
-          f"{gap_ms(full):.1f} ms measured gap. The S5 optimum, run, is {e_opt / e_pick:.2f}x our pick. The GEMM rows "
-          "compare kernel settings at the plan's padding; the plan-level comparison h1_plan against h1_psweep "
-          f"({plan_ms('h1_plan'):.2f} against {plan_ms('h1_psweep'):.2f} ms, composed with the R-C5b revision, "
-          "`baseline_rev`) also changes layouts and row kernels.", "",
+          f"{gap_ms(full):.1f} ms measured gap. The S5 optimum, run, is {e_opt / e_pick:.2f}x our pick.", "",
+          f"**Whole W1 call** (all {len(w1)} kernel keys of one SmolVLA policy call, row kernels included; composed = "
+          "sum of count x measured time, estimate, no single end-to-end simulation): with our picks "
+          f"{w1_pick:.2f} ms; the same plan with upstream's GEMM and FlatAttention settings swapped in "
+          f"{w1_up:.2f} ms, +{w1_up - w1_pick:.2f} ms or {w1_up / w1_pick:.2f}x. Row kernels ({w1_rows:.2f} ms) "
+          "are the same in both"
+          + (f"; {', '.join('`' + k + '`' for k in w1_est)} has no upstream run and takes pick x model gap"
+             if w1_est else "")
+          + ". Our pick bounds the optimum from above, so the hardware optimum is at most "
+          f"{w1_pick:.2f} ms and upstream's rule costs at least {w1_up - w1_pick:.2f} ms per call at this plan. "
+          f"Upstream's full deployment plan h1_plan ({plan_ms('h1_plan'):.2f} ms, R-C5b revision, `baseline_rev`) "
+          f"also keeps upstream's layouts; it is {plan_ms('h1_plan') - w1_up:+.2f} ms from the swapped plan, which "
+          "comes from its layout and row-kernel choices.", "",
          f"**Where model and measurement disagree** (model gap and measured gap differ by more than 10 %; "
          f"{len(dis)} keys): "
          + "; ".join(f"`{r['key']}` model {float(r['gap_model']):.2f}x, measured {meas_gap(r):.2f}x"
