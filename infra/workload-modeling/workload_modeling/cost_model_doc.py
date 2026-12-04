@@ -839,8 +839,10 @@ def s5_upstream_gap_section() -> list[str]:
           + ". Our pick bounds the optimum from above, so the hardware optimum is at most "
           f"{w1_pick:.2f} ms and upstream's rule costs at least {w1_up - w1_pick:.2f} ms per call at this plan. "
           f"Upstream's full deployment plan h1_plan ({plan_ms('h1_plan'):.2f} ms, R-C5b revision, `baseline_rev`) "
-          f"also keeps upstream's layouts; it is {plan_ms('h1_plan') - w1_up:+.2f} ms from the swapped plan, which "
-          "comes from its layout and row-kernel choices.", "",
+          f"is {plan_ms('h1_plan') - w1_up:+.2f} ms from the swapped plan. Both plans have the same operators, HBM "
+          "placement and reshapes (decision 2026-11-25); the difference is the head padding that upstream's "
+          "`attn_opt` sets (expert query rows padded to 128 instead of 64, carried by the head-major expert GEMMs "
+          "and RoPE) and the Eltwise schedule (h1_psweep may pick the pipelined one).", "",
          f"**Where model and measurement disagree** (model gap and measured gap differ by more than 10 %; "
          f"{len(dis)} keys): "
          + "; ".join(f"`{r['key']}` model {float(r['gap_model']):.2f}x, measured {meas_gap(r):.2f}x"
