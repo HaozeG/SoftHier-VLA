@@ -1,0 +1,74 @@
+stage,op,kernels_key,kernels_count,kernels_total_ns,kernels_transposed,psweep_key,psweep_count,psweep_total_ns,delta_ns,category
+connector,connector_proj,connector.gemm_192x960x12288,1,73486,0,connector.gemm_192x960x12288,1,74792,1306,"same kernel and shape (placement, build or transposed GEMM)"
+connector,embed_scale,connector.eltwise_scale_192x960,1,2222,0,connector.eltwise_scale_192x960_pOs,1,2222,0,row kernel with HBM placement override
+connector,pixel_shuffle,connector.eltwise_pixel_shuffle_3072x768,1,16348,0,connector.eltwise_pixel_shuffle_3072x768,1,19948,3600,"same kernel and shape (placement, build or transposed GEMM)"
+expert,action_in_proj,expert.gemm_50x720x32,10,29420,0,expert.gemm_50x720x32_pXs,10,29810,390,row kernel with HBM placement override
+expert,action_out_proj,expert.gemm_50x32x720,10,30590,0,expert.gemm_50x32x720,10,33630,3040,"same kernel and shape (placement, build or transposed GEMM)"
+expert,bias_action_in,expert.eltwise_bias_50x720,10,13560,0,expert.eltwise_bias_50x720,10,13470,-90,"same kernel and shape (placement, build or transposed GEMM)"
+expert,bias_action_out,expert.eltwise_bias_50x32,10,11510,0,expert.eltwise_bias_50x32,10,11610,100,"same kernel and shape (placement, build or transposed GEMM)"
+expert,bias_time_in,expert.eltwise_bias_50x720,10,13560,0,expert.eltwise_bias_50x720,10,13470,-90,"same kernel and shape (placement, build or transposed GEMM)"
+expert,bias_time_out,expert.eltwise_bias_50x720,10,13560,0,expert.eltwise_bias_50x720_pOs,10,13660,100,row kernel with HBM placement override
+expert,cross_k_proj,expert.gemm_241x320x320,8,45368,0,expert.gemm_241x320x320_xfrom_zto_pXsZs,8,72936,27568,GEMM head-major reshape (+placement)
+expert,cross_qk,expert.flatattention_15x50x241x64,80,964720,0,expert.flatattention_15x50x241x64,80,963280,-1440,"same kernel and shape (placement, build or transposed GEMM)"
+expert,cross_v_proj,expert.gemm_241x320x320,8,45368,0,expert.gemm_241x320x320_xfrom_zto_pXsZs,8,72936,27568,GEMM head-major reshape (+placement)
+expert,euler_update,expert.eltwise_axpy_50x32,10,10430,0,expert.eltwise_axpy_50x32_pIsOsZw,10,10480,50,row kernel with HBM placement override
+expert,mlp_down,expert.gemm_50x720x2048,160,1713920,0,expert.gemm_50x720x2048,160,1781600,67680,"same kernel and shape (placement, build or transposed GEMM)"
+expert,mlp_gate,-,0,0,0,expert.gemm_50x2048x720,160,1945280,1945280,"fused vs split (expert qkv, gate/up)"
+expert,mlp_gateup,expert.gemm_50x4096x720,160,2732960,0,-,0,0,-2732960,"fused vs split (expert qkv, gate/up)"
+expert,mlp_up,-,0,0,0,expert.gemm_50x2048x720,160,1945280,1945280,"fused vs split (expert qkv, gate/up)"
+expert,o_proj,expert.gemm_50x720x960,160,1138560,0,expert.gemm_50x720x960_xfrom,160,1208800,70240,GEMM head-major reshape (+placement)
+expert,q_proj,expert.gemm_50x960x720,80,570560,0,expert.gemm_50x960x720_zto,80,650320,79760,GEMM head-major reshape (+placement)
+expert,qkv_proj,expert.gemm_50x1600x720,80,871840,0,-,0,0,-871840,"fused vs split (expert qkv, gate/up)"
+expert,residual_attn,expert.eltwise_add_50x720,160,195200,0,expert.addi_50x720_pBwIsOs,160,216640,21440,row kernel with HBM placement override
+expert,residual_mlp,expert.eltwise_add_50x720,160,195200,0,expert.addi_50x720_pBwIsOs,160,216640,21440,row kernel with HBM placement override
+expert,rmsnorm_attn,expert.rmsnorm_50x720,160,257120,0,expert.rmsnorm_50x720,160,255040,-2080,"same kernel and shape (placement, build or transposed GEMM)"
+expert,rmsnorm_final,expert.rmsnorm_50x720,10,16070,0,expert.rmsnorm_50x720,10,15940,-130,"same kernel and shape (placement, build or transposed GEMM)"
+expert,rmsnorm_mlp,expert.rmsnorm_50x720,160,257120,0,expert.rmsnorm_50x720,160,255040,-2080,"same kernel and shape (placement, build or transposed GEMM)"
+expert,rope_k,expert.eltwise_rope_50x320,80,84240,0,expert.rope_50x320_pCwIsOsSw,80,94640,10400,row kernel with HBM placement override
+expert,rope_q,expert.eltwise_rope_50x960,160,244960,0,expert.rope_50x960,160,280480,35520,different row kernel implementation
+expert,self_k_proj,-,0,0,0,expert.gemm_50x320x720_zto_pZs,80,386560,386560,"fused vs split (expert qkv, gate/up)"
+expert,self_q_proj,-,0,0,0,expert.gemm_50x960x720_zto,80,650320,650320,"fused vs split (expert qkv, gate/up)"
+expert,self_qk,expert.flatattention_15x50x291x64,80,1038320,0,expert.flatattention_15x50x291x64,80,1124480,86160,"same kernel and shape (placement, build or transposed GEMM)"
+expert,self_v_proj,-,0,0,0,expert.gemm_50x320x720_zto_pZs,80,386560,386560,"fused vs split (expert qkv, gate/up)"
+expert,silu_mul,expert.silu_gate_50x2048,160,392800,0,expert.silu_gate_50x2048,160,383360,-9440,"same kernel and shape (placement, build or transposed GEMM)"
+expert,time_mlp_in,expert.gemm_50x720x1440,10,89440,0,expert.gemm_50x720x1440,10,93970,4530,"same kernel and shape (placement, build or transposed GEMM)"
+expert,time_mlp_out,expert.gemm_50x720x720,10,60180,0,expert.gemm_50x720x720,10,64620,4440,"same kernel and shape (placement, build or transposed GEMM)"
+expert,time_silu,expert.silu_50x720,10,10940,0,expert.silu_50x720,10,11680,740,"same kernel and shape (placement, build or transposed GEMM)"
+prefix,k_proj,prefix.gemm_241x320x960,16,131344,0,prefix.gemm_241x320x960_zto_pZs,16,177120,45776,GEMM head-major reshape (+placement)
+prefix,mlp_down,prefix.gemm_241x960x2560,16,331648,0,prefix.gemm_241x960x2560,16,341104,9456,"same kernel and shape (placement, build or transposed GEMM)"
+prefix,mlp_gate,prefix.gemm_241x2560x960,16,404736,0,prefix.gemm_241x2560x960,16,408320,3584,"same kernel and shape (placement, build or transposed GEMM)"
+prefix,mlp_up,prefix.gemm_241x2560x960,16,404736,0,prefix.gemm_241x2560x960,16,408320,3584,"same kernel and shape (placement, build or transposed GEMM)"
+prefix,o_proj,prefix.gemm_241x960x960,16,189056,0,prefix.gemm_241x960x960_xfrom,16,203520,14464,GEMM head-major reshape (+placement)
+prefix,q_proj,prefix.gemm_241x960x960,16,189056,0,prefix.gemm_241x960x960_zto,16,232096,43040,GEMM head-major reshape (+placement)
+prefix,qk,prefix.flatattention_15x241x241x64,16,274064,0,prefix.flatattention_15x241x241x64,16,274112,48,"same kernel and shape (placement, build or transposed GEMM)"
+prefix,residual_attn,prefix.eltwise_add_241x960,16,49568,0,prefix.addi_241x960_pBwIsOs,16,73488,23920,row kernel with HBM placement override
+prefix,residual_mlp,prefix.eltwise_add_241x960,16,49568,0,prefix.addi_241x960_pBwIsOs,16,73488,23920,row kernel with HBM placement override
+prefix,rmsnorm_attn,prefix.rmsnorm_241x960,16,75152,0,prefix.rmsnorm_241x960,16,74208,-944,"same kernel and shape (placement, build or transposed GEMM)"
+prefix,rmsnorm_final,prefix.rmsnorm_241x960,1,4697,0,prefix.rmsnorm_241x960,1,4638,-59,"same kernel and shape (placement, build or transposed GEMM)"
+prefix,rmsnorm_mlp,prefix.rmsnorm_241x960,16,75152,0,prefix.rmsnorm_241x960,16,74208,-944,"same kernel and shape (placement, build or transposed GEMM)"
+prefix,rope_k,prefix.eltwise_rope_241x320,16,38272,0,prefix.rope_241x320_pCwIsOsSw,16,54160,15888,row kernel with HBM placement override
+prefix,rope_q,prefix.eltwise_rope_241x960,16,52336,0,prefix.rope_241x960,16,86720,34384,different row kernel implementation
+prefix,silu_mul,prefix.silu_gate_241x2560,16,139664,0,prefix.silu_gate_241x2560,16,167552,27888,"same kernel and shape (placement, build or transposed GEMM)"
+prefix,v_proj,prefix.gemm_241x320x960,16,131344,0,prefix.gemm_241x320x960_zto_pZs,16,177120,45776,GEMM head-major reshape (+placement)
+vision,bias_down,vision.eltwise_bias_1024x768,36,251244,0,vision.eltwise_bias_1024x768,36,282312,31068,"same kernel and shape (placement, build or transposed GEMM)"
+vision,bias_k,vision.eltwise_bias_1024x768,36,251244,0,vision.addi_1024x768_pIsOs,36,468720,217476,row kernel with HBM placement override
+vision,bias_o,vision.eltwise_bias_1024x768,36,251244,0,vision.eltwise_bias_1024x768,36,282312,31068,"same kernel and shape (placement, build or transposed GEMM)"
+vision,bias_patch,vision.eltwise_bias_1024x768,3,20937,0,vision.eltwise_bias_1024x768_pOs,3,21012,75,row kernel with HBM placement override
+vision,bias_q,vision.eltwise_bias_1024x768,36,251244,0,vision.addi_1024x768,36,464976,213732,different row kernel implementation
+vision,bias_up,vision.eltwise_bias_1024x3072,36,700452,0,vision.eltwise_bias_1024x3072,36,1041840,341388,"same kernel and shape (placement, build or transposed GEMM)"
+vision,bias_v,vision.eltwise_bias_1024x768,36,251244,0,vision.addi_1024x768_pIsOs,36,468720,217476,row kernel with HBM placement override
+vision,gelu,vision.gelu_1024x3072,36,848412,0,vision.gelu_1024x3072,36,1350504,502092,"same kernel and shape (placement, build or transposed GEMM)"
+vision,k_proj,vision.gemm_1024x768x768,36,657144,1,vision.gemm_1024x768x768_zto_pZs,36,983952,326808,GEMM head-major reshape (+placement)
+vision,ln1,vision.layernorm_1024x768,36,393480,0,vision.layernorm_1024x768,36,405864,12384,"same kernel and shape (placement, build or transposed GEMM)"
+vision,ln2,vision.layernorm_1024x768,36,393480,0,vision.layernorm_1024x768,36,405864,12384,"same kernel and shape (placement, build or transposed GEMM)"
+vision,ln_post,vision.layernorm_1024x768,3,32790,0,vision.layernorm_1024x768,3,33822,1032,"same kernel and shape (placement, build or transposed GEMM)"
+vision,mlp_down,vision.gemm_1024x768x3072,36,1759320,1,vision.gemm_1024x768x3072,36,2154348,395028,"same kernel and shape (placement, build or transposed GEMM)"
+vision,mlp_up,vision.gemm_1024x3072x768,36,2031696,0,vision.gemm_1024x3072x768,36,2031696,0,"same kernel and shape (placement, build or transposed GEMM)"
+vision,o_proj,vision.gemm_1024x768x768,36,657144,1,vision.gemm_1024x768x768_xfrom,36,899388,242244,GEMM head-major reshape (+placement)
+vision,patch_embed,vision.gemm_1024x768x768,3,54762,1,vision.gemm_1024x768x768,3,61437,6675,"same kernel and shape (placement, build or transposed GEMM)"
+vision,pos_embed_add,vision.eltwise_add_1024x768,3,28728,0,vision.eltwise_add_1024x768_pIsOs,3,35376,6648,row kernel with HBM placement override
+vision,q_proj,vision.gemm_1024x768x768,36,657144,1,vision.gemm_1024x768x768_zto,36,1048680,391536,GEMM head-major reshape (+placement)
+vision,qk,vision.flatattention_12x1024x1024x64,36,2673072,0,vision.flatattention_12x1024x1024x64,36,2673072,0,"same kernel and shape (placement, build or transposed GEMM)"
+vision,residual_attn,vision.eltwise_add_1024x768,36,344736,0,vision.addi_1024x768_pBwIsOs,36,442944,98208,row kernel with HBM placement override
+vision,residual_mlp,vision.eltwise_add_1024x768,36,344736,0,vision.addi_1024x768_pBwIsOs,36,442944,98208,row kernel with HBM placement override
+vision,v_proj,vision.gemm_1024x768x768,36,657144,1,vision.gemm_1024x768x768_zto_pZs,36,983952,326808,GEMM head-major reshape (+placement)

@@ -507,6 +507,19 @@ PLAN_GROUPS = {
 # kernel layout free): not a deployable plan; kept for the cost-model fit and history, for the unsplit stage-1
 # lowerings only. No page reports it as performance.
 SWEEP_GROUP = "h1_kernels"
+# The region plan (docs/designs/stage1-submesh-mapping.md): constants group h1_region.<R>, R = "8x4", ... or "ref_8x8"
+# (the S2 rerun of h1_psweep's W1 picks on the region kernels); run keys and padding of h1_psweep on PLAN_LOWERING.
+REGION_GROUP = "h1_region"
+REGION_REF = "ref_8x8"
+# The hardware variant H1b (infra/kernel-runs/H1B_README.md: H1 + 8 Spatz per cluster, simulator without patch 0010;
+# provisional reference hardware): its own group, arch h1b, never mixed with h1_region. Its 8 x 8 is a region of the set.
+REGION_GROUPS = {"h1": REGION_GROUP, "h1b": "h1b_region"}
+
+
+def region_group(region: str, hw: str = "h1") -> str:
+    """constants group of the region plan on region "RxxRy" (or REGION_REF, H1 only) on hardware hw ("h1" or
+    "h1b"); keys as PLAN_GROUPS' W1 groups."""
+    return f"{REGION_GROUPS[hw]}.{region}"
 
 
 def kernel_set(workload_id: str, lowering: Lowering | None = None, selection: str = "upstream") -> KernelSet:
@@ -533,11 +546,12 @@ def plan_keys(workload_id: str = "vlabench-3cam", lowering: Lowering | None = No
 
 def hand_kernel_key(row: OpRow, group: str = "h1_kernels") -> str | None:
     """constants key of the row's simulated kernel: <group>.<stage>.<plan run key> for the deployment-plan groups
-    (PLAN_GROUPS), or <group>.<stage>.<kernel>_<row shape> for the sweep preset."""
+    (PLAN_GROUPS) and the region plan (region_group), or <group>.<stage>.<kernel>_<row shape> for the sweep preset."""
     if row.op in HOST_OPS or (row.stage, row.op) in INCLUDED_IN:
         return None
-    if group in PLAN_GROUPS:
-        k = plan_keys("vlabench-3cam", PLAN_GROUPS[group][0]).get((row.stage, row.op))
+    if group in PLAN_GROUPS or any(group.startswith(g + ".") for g in REGION_GROUPS.values()):
+        low = PLAN_GROUPS[group][0] if group in PLAN_GROUPS else PLAN_LOWERING
+        k = plan_keys("vlabench-3cam", low).get((row.stage, row.op))
         return f"{group}.{row.stage}.{k}" if k else None
     shape = "x".join(map(str, row.shape))
     if row.cls == "gemm":

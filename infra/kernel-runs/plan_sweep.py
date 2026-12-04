@@ -31,6 +31,16 @@ candidate. Results: results/plan_sweep_h1.csv (every run, also those that failed
 results/plan_sweep_pick_<page>_h1.csv (selected runs of the best combination) and
 results/plan_sweep_combos_<page>_h1.csv (every combination's composed time). Run folders:
 $SHVLA_DATA/stage1-h1/plan_sweep/<variant>/<cand>/.
+
+Region (stage1-submesh-mapping.md, step S4): the candidate generators (square_all, attn_space, attn_cands,
+gemm_cands, row_default_cands) and write_cfg take a cluster region R (workload_modeling.region.Region, default FULL =
+the whole chip), for the region plan's driver. GEMM groups must tile R; attention G = Rx * Ry / (sx * sy). GEMM
+legality filters (C4, C5, C6) are named in workload_modeling.region; gemm_cands applies DEFAULT_FILTERS (all off
+since S4b: fixed in the kernels) unless told otherwise, and this driver passes BASELINE_FILTERS (C6 only, as
+before), so h1_psweep's candidates are unchanged. FlatAttention rules follow the stage-1 kernels at FULL and the
+region kernels (ceil head split R-C9b, L4, L5) on a smaller region (region.attn_kernels). Row kernels on a region:
+default parameters, Eltwise with both schedules (D7, D7a). At FULL every generator gives the candidates of before
+(tests/test_region.py).
 """
 import argparse
 import csv
@@ -49,7 +59,9 @@ import plan_runs as PR
 
 sys.path.insert(0, str(HERE.parent / "workload-modeling"))
 from workload_modeling.deploy_plan import Plan  # noqa: E402
-from workload_modeling.upstream_rules import AttnSetting  # noqa: E402
+from workload_modeling.upstream_rules import AttnSetting, attn_opt  # noqa: E402
+from workload_modeling import region as RG  # noqa: E402
+from workload_modeling.region import FULL  # noqa: E402
 
 CSV = HERE / "results/plan_sweep_h1.csv"
 RUNS = DATA / "stage1-h1/plan_sweep"
@@ -70,34 +82,69 @@ def vid(key, cfg):
 
 
 # ------------------------------------------------------------------------------------------- attention
-def attn_space(hq, hkv, q, kv):
-    """attn_sweep.candidates' valid space for any shape (the same rules), as dicts with an AttnSetting."""
+ATTN_RANK = "padded_work"   # attn_space order: "padded_work" (baseline plans) or "s5" (cost_model.attn_ns; region sweep)
+_S5 = None
+
+
+def attn_model_ns(c, hq, hkv, region=FULL):
+    """S5 FlatAttention model time (estimate) of an attn_space candidate on the region."""
+    global _S5
+    from workload_modeling import cost_model as CM
+    _S5 = _S5 or CM.params()
+    return CM.attn_ns(hq, hkv, c["q_pad"], c["kv_pad"], A.D, c["sx"], c["sy"], c["Br"], c["Bc"], c["async_"], G.ARCH,
+                      _S5, region)["est_ns"]
+
+
+def attn_space(hq, hkv, q, kv, region=FULL, pad=None, rank=None):
+    """attn_sweep.candidates' valid space for any shape (the same rules), as dicts with an AttnSetting. On a region:
+    group sides up to Rx, Ry, G = Rx * Ry / (sx * sy) groups; heads split over G as the kernel does
+    (region.attn_group_heads; head coverage and the async gate L4 from workload_modeling.region, stage-1 rules at
+    FULL, region-kernel rules elsewhere).
+    pad = (q_pad, kv_pad): the padding is fixed (the layout plan's, §3.2) instead of the least one per setting;
+    the space is then every setting whose blocks divide that padding (Br | q_pad * hq / hkv, Bc | kv_pad), with no
+    padded-work cap (the padding is given), a superset of the default space restricted to that padding.
+    rank: "padded_work" (default, ATTN_RANK; padded work per busy cluster, the baseline plans' order) or "s5" (S5
+    FlatAttention model time, cost_model.attn_ns, adds est_ns to every candidate)."""
+    region.require_supported()
     r = hq // hkv
     out = []
-    for sx in (1, 2, 4, 8):
-        for sy in (1, 2, 4, 8):
-            G_ = 64 // (sx * sy)
-            if hkv > G_ and hkv % G_:
+    for sx in region.sides_x():
+        for sy in region.sides_y():
+            if not RG.attn_heads_covered(hkv, sx, sy, region):
                 continue
-            per_group = max(hkv // G_, 1)
+            busy = len(RG.attn_group_heads(hkv, RG.attn_groups(sx, sy, region)))      # enabled groups
+            asyncs = (1, 0) if RG.attn_async_ok(hkv, sx, sy, region) else (0,)
             for brs in (64, 128, 192, 256):
                 for bcs in (32, 64, 96, 128):
                     Br, Bc = brs * sy, bcs * sx
-                    qp = q
-                    while (qp * r) % Br:
-                        qp += 1
-                    kvp = A.up(kv, Bc)
+                    if pad is not None:
+                        qp, kvp = pad
+                        if (qp * r) % Br or kvp % Bc:
+                            continue
+                    else:
+                        qp = q
+                        while (qp * r) % Br:
+                            qp += 1
+                        kvp = A.up(kv, Bc)
                     work = qp * kvp / (q * kv)
-                    if work > A.WORK_CAP:
+                    if work > A.WORK_CAP and pad is None:      # a fixed padding is the layout's, not capped here
                         continue
                     if 2 * 2 * (2 * brs * A.D + 2 * bcs * A.D + brs * bcs) + 10 * brs * 2 > A.L1_BUDGET:
                         continue
-                    for asy in ((1, 0) if per_group % 2 == 0 else (0,)):
+                    for asy in asyncs:
                         out.append(dict(q_pad=qp, kv_pad=kvp, sx=sx, sy=sy, Br=Br, Bc=Bc, async_=asy,
-                                        work_ratio=round(work, 3), active=min(G_, hkv) * sx * sy))
+                                        work_ratio=round(work, 3), active=busy * sx * sy))
     out.sort(key=lambda c: (round(c["work_ratio"] / c["active"], 5), -(c["Br"] // c["sy"]) * (c["Bc"] // c["sx"])))
+    if (rank or ATTN_RANK) == "s5":
+        for c in out:
+            c["est_ns"] = int(attn_model_ns(c, hq, hkv, region))
+        out.sort(key=lambda c: c["est_ns"])          # stable: ties keep the padded-work order
+    elif (rank or ATTN_RANK) != "padded_work":
+        raise ValueError(f"unknown attention ranking {rank!r}")
     for c in out:
         c["cand"] = attn_name(c)
+        if not region.is_full:
+            c["region"] = region
     return out
 
 
@@ -159,19 +206,39 @@ def combos(low):
     return out
 
 
-def attn_cands(plan, key, run, top, old):
+def attn_cands(plan, key, run, top, old, region=FULL):
+    """FlatAttention candidates for one run at the plan's padding (the layout is fixed, §3.2): the --attn-top of the
+    valid space (ordered by earlier full-chip attn_sweep times; on a smaller region those times do not apply, so the
+    space's own order, and the space is every setting that divides the plan's padding: attn_space(pad=...); at FULL
+    the space of before, the least-padding settings at that padding), plus seeds: the plan's setting if it is legal on the region, else upstream's attn_opt with
+    the region as mesh if it lands on the same padding."""
     so = next(so for so in ATTN_OPS if f"{so[0]}." in key and so[1] in run["ops"])
     h, hkv, q, kv = attn_heads(plan, *so)
     cfg = run["cfg"]
     name = f"{h}x{q}x{kv}x64"
-    space = [c for c in attn_space(h, hkv, q, kv) if (c["q_pad"], c["kv_pad"]) == (cfg["q_pad"], cfg["kv_pad"])]
-    space.sort(key=lambda c: old.get((name, c["q_pad"], c["kv_pad"], c["cand"]), 10 ** 12))
+    if region.is_full and RG.HW == "h1":      # H1b: the region path on the full chip too (no H1 attn_sweep times)
+        space = [c for c in attn_space(h, hkv, q, kv) if (c["q_pad"], c["kv_pad"]) == (cfg["q_pad"], cfg["kv_pad"])]
+        space.sort(key=lambda c: old.get((name, c["q_pad"], c["kv_pad"], c["cand"]), 10 ** 12))
+    else:
+        space = attn_space(h, hkv, q, kv, region, pad=(cfg["q_pad"], cfg["kv_pad"]))
     picked = space[:top]
     up = dict(sx=cfg["sx"], sy=cfg["sy"], Br=cfg["Br"], Bc=cfg["Bc"], async_=cfg["async_"], q_pad=cfg["q_pad"],
               kv_pad=cfg["kv_pad"])
-    up["cand"] = attn_name(up)
-    if up["cand"] not in {c["cand"] for c in picked}:
-        picked.append(dict(up, source="plan setting"))
+    src = "plan setting"
+    if not RG.attn_legal(up, hkv, region):
+        try:
+            s = attn_opt(h, hkv, q, kv, region)
+        except ValueError:          # the rule finds no row tile on this region
+            s = None
+        up = s and dict(sx=s.sx, sy=s.sy, Br=s.Br, Bc=s.Bc, async_=s.async_, q_pad=s.q_pad, kv_pad=s.kv_pad)
+        src = "upstream attn_opt on the region"
+        # upstream's rule may halve sy after the head check (row-tile fix), so it can leave heads uncovered
+        if up and ((s.q_pad, s.kv_pad) != (cfg["q_pad"], cfg["kv_pad"]) or not RG.attn_legal(up, hkv, region)):
+            up = None
+    if up is not None:
+        up["cand"] = attn_name(up)
+        if up["cand"] not in {c["cand"] for c in picked}:
+            picked.append(RG.with_region(dict(up, source=src), region))
     return [(dict(c, source=c.get("source", "attention space"), fix=""), None) for c in picked]
 
 
@@ -182,20 +249,21 @@ def _sq(c):
                 cand=f"{c['strategy']}_x{c['scale']}y{c['scale']}g{c['groups']}_t{c['m_tile']}x{c['n_tile']}x{c['k_tile']}")
 
 
-def square_all(M, N, K):
+def square_all(M, N, K, region=FULL):
+    region.require_supported()
     out = []
     for mt in G.TILES:
         for nt in G.TILES:
             for kt in G.TILES:
-                for s in G.SCALES:
-                    c = G.make_cand(M, N, K, mt, nt, kt, s, 1, "Nosplit")
+                for s in G.scales(region):
+                    c = G.make_cand(M, N, K, mt, nt, kt, s, 1, "Nosplit", region)
                     if c:
-                        out.append(_sq(c))
+                        out.append(RG.with_region(_sq(c), region))
                     g = 2
-                    while g * s * s <= G.MESH * G.MESH:
-                        c = G.make_cand(M, N, K, mt, nt, kt, s, g, "splitN")
+                    while g * s * s <= region.n_clusters:
+                        c = G.make_cand(M, N, K, mt, nt, kt, s, g, "splitN", region)
                         if c and c["n_size"] // (g * s * nt) >= 1:
-                            out.append(_sq(c))
+                            out.append(RG.with_region(_sq(c), region))
                         g *= 2
     return out
 
@@ -223,32 +291,39 @@ def earlier_pick(logical):
     return c
 
 
-def gemm_cands(run, logical, top):
+def gemm_cands(run, logical, top, region=FULL, filters=RG.DEFAULT_FILTERS):
+    """GEMM candidates for one run under the plan: the sweep space on the region (square groups and groups 1 or 2
+    tall), fitted to the plan (plan_runs.fit), legal on the region under `filters` (workload_modeling.region), the
+    `top` best by the ranking model (gemm_sweep.RANK_MODEL: kernel_model for the baseline plans, S5 for the region
+    sweep), plus seeds fitted the same way: upstream's opt() with the region as mesh, and the earlier full-chip sweep
+    pick if its groups fit the region. est_ns of every candidate, seeds included, is the ranking model on the region
+    with the run's HBM edges (plan_runs.fit, plan_runs.gemm_edges; S4c)."""
     cfg = run["cfg"]
     M, N, K = cfg["m_size"], cfg["n_size"], cfg["k_size"]
-    pool = square_all(M, N, K) + S.enumerate_all(M, N, K)
+    edges = PR.gemm_edges(run)
+    pool = square_all(M, N, K, region) + S.enumerate_all(M, N, K, region)
     fitted = {}
     for c in pool:
-        for f in PR.fit(c, cfg):
+        for f in PR.fit(c, cfg, region, edges):
             f.setdefault("m_iter", f["m_size"] // (f["scale_y"] * f["m_tile"]))
-            if f["scale_x"] != f["scale_y"] and f["m_iter"] > 1:
+            if not RG.gemm_legal(f, region, filters):
                 continue
             if f["cand"] not in fitted or f["est_ns"] < fitted[f["cand"]]["est_ns"]:
                 fitted[f["cand"]] = dict(f, source="sweep space")
     out = sorted(fitted.values(), key=lambda f: f["est_ns"])[:top]
     names = {f["cand"] for f in out}
-    extra = [(c, "upstream opt()") for c in opt(M, N, K)]
+    extra = [(c, "upstream opt()") for c in opt(M, N, K, None if region.is_full else region)]
     e = earlier_pick(logical)
     if e:
         extra.append((e, "earlier sweep pick"))
     for c, src in extra:
-        for f in PR.fit(c, cfg):
+        for f in PR.fit(c, cfg, region, edges):
             f.setdefault("m_iter", f["m_size"] // (f["scale_y"] * f["m_tile"]))
-            if f["scale_x"] != f["scale_y"] and f["m_iter"] > 1:
+            if not RG.gemm_legal(f, region, filters):
                 continue
             if f["cand"] not in names:
                 names.add(f["cand"])
-                out.append(dict(f, source=src))
+                out.append(RG.with_region(dict(f, source=src), region))
     return [(f, None) for f in out]
 
 
@@ -260,9 +335,21 @@ def row_cands(run):
     return out
 
 
-def write_cfg(path, key, run, c, logical):
+def row_default_cands(run, region=FULL):
+    """Row kernels on a region (D7): the kernel's default parameters only (no row tuning), with the region
+    attached; Eltwise with both schedules, default and pipelined (D7a: ELT_PIPELINE is a schedule switch, not
+    tuning), built as region_smoke.py's elt_pipeline cell (write_cfg sets `pipeline = 1`)."""
+    region.require_supported()
+    out = [(dict(cand="default", source="kernel default", fix="", pipeline=0, region=region), None)]
+    if run["kernel"] == "elt":
+        out.append((dict(cand="pipeline", source="ELT_PIPELINE", fix="", pipeline=1, region=region), None))
+    return out
+
+
+def write_cfg(path, key, run, c, logical, region=FULL):
     if run["kernel"] == "gemm":
         PR.write_gemm_cfg(path, run, c, logical)
+        path.write_text(RG.apply_region_cfg(path.read_text(), region))
         return
     if run["kernel"] == "attn":
         name = key.split(".", 1)[1].split("_p")[0].split("_", 1)[1]
@@ -273,6 +360,7 @@ def write_cfg(path, key, run, c, logical):
             s = path.read_text()
             assert "        self.dtype" in s, key
             path.write_text(s.replace("        self.dtype", "        self.pipeline                = 1\n        self.dtype", 1))
+    path.write_text(RG.apply_region_cfg(path.read_text(), region))
     PR._place(path, run)
 
 
@@ -339,7 +427,7 @@ def main():
                 continue
             logical = PR.logical_shape(plan, k)
             if run["kernel"] == "gemm":
-                cands = gemm_cands(run, logical, a.top)
+                cands = gemm_cands(run, logical, a.top, filters=RG.BASELINE_FILTERS)
             elif run["kernel"] == "attn":
                 cands = attn_cands(plan, k, run, a.attn_top, old)
             else:

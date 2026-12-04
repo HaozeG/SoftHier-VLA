@@ -78,8 +78,21 @@ repo.
 | `reproduce.py list\|run\|export` | re-runs the 51 recorded settings (`configs/h1/`) and compares with the recorded times; `export` (owner) refreshes `configs/h1/` |
 | `trace_summary.py` | per-cluster RedMulE / iDMA / Spatz busy fractions in the kernel window of each trace -> `results/trace_summary_h1.json` (read by the kernel mapping page) |
 | `serve_traces.py [--port 9001]` | serves `infra/workload-modeling/build/kernel-explorer.html` with the traces and run folders on 127.0.0.1, so the page can open traces in Perfetto |
-| `to_constants.py [--print]` | writes the `h1_kernels` section of `infra/workload-modeling/constants.yaml` |
+| `to_constants.py [--print]` | writes the generated sections of `infra/workload-modeling/constants.yaml`: `h1_kernels`, the plan groups (`h1_plan`, `h1_plan_w1b`, `h1_psweep`, `h1_psweep_w1b`; with the S2b revision of `baseline_s2b_h1.csv` applied) and the region plans `h1_region` (per region and W1 run key the pick of `region_pick_h1.csv` and, for the S7b regions, `region_pick_s7b_h1.csv`, `ref_8x8` = the revised h1_psweep W1 picks on the region kernels (S2 / S2b reruns), `composed.<R>.<stage \| W1>` sums) and `h1b_region` (hardware variant H1b, arch `h1b`, from `region_pick_h1b.csv`; never mixed with `h1_region`); source names the CSV and its commit, so commit the CSVs first. Runs made on another host (run_dir `$SHVLA_DATA/...`) need their `sim_stamp.json` copied home |
 | `hbm_channel_count.py` | requests per HBM channel from an `hbm_ctrl` trace |
+| `hbm_bytes.py [--force] [--only TEXT]` | kernel HBM bytes per edge of every run folder in the results CSVs, from `run.log`'s DRAMSys counters (Total Time in ns, or us / ms as SystemC prints long runs) minus the preload (`preload.h`) and the output-check reads; resumable (skips folders whose `run.log` is unchanged) -> `results/hbm_bytes_h1.csv` (read by the kernel mapping page: BWU, re-read, edge floor) |
+| `region_regress.py list\|run\|table` | S2 (stage1-submesh-mapping.md): every distinct pick of h1_psweep W1 / W1-b and h1_plan re-run unchanged (default region) on the region kernel branch (`KREPO`), delta per pick attributed (identical, R-C5b, placement) -> `results/region_regress_h1.csv`; run folders `$SHVLA_DATA/stage1-h1/region-s2/` |
+| `baseline_s2b.py list\|run\|table` | S2b: the stage-1 plan picks revised for the SummaGEMM splitK race fix (R-C5b, kernel `c4f8bcc`): splitK keys reselected among their stage-1 candidates (every candidate at or below the pick's fixed-kernel time rerun on the region kernels, default region; identical configs reuse S2), every pick's fixed-kernel time where there is one -> `results/region_s2b_h1.csv` (reruns) and `results/baseline_s2b_h1.csv` (per plan group and run key: stage-1 and revised pick and time), the overlay that `to_constants.py`, the explorer and the region plan apply to the unchanged stage-1 pick files; run folders `$SHVLA_DATA/stage1-h1/region-s2b/` |
+| `region_smoke.py gen\|run\|table [--wave A\|B] [--region RxR]` | S3: each kernel type (GEMM Nosplit / splitN / splitK, FlatAttention, RMSNorm, LayerNorm, Activation, Eltwise default and pipelined, RoPE) on every region of the set, one W1 shape each, setting from the S4 generators on the region (GEMM filters C4-C6 off), one run with the output check -> `results/region_smoke_h1.csv`; run folders `$SHVLA_DATA/stage1-h1/region-s3/<R>/<type>/` |
+| `region_sweep.py pools\|gen\|run\|table\|traces\|s7table [--set pilot\|gap\|s7] [--region RxR]...` | S6 / S7: per W1 run key and region, the legal candidate pool on R (S4 generators, h1_psweep padding and HBM layout), ranked by the S5 cost model; `--set pilot` (S6: whole pool or S5 top 20 + random 40) -> `results/region_pilot_h1.csv`, `region_pilot_summary_h1.csv`, `region_pilot_traces_h1.json`; `--set s7` (S7: S5 top 4 + seeds, row kernels at default parameters, Eltwise default and pipelined) -> `results/region_sweep_h1.csv` (every run), and `s7table` -> `results/region_pick_h1.csv` (per key x region the fastest checked run, its S5 rank, gap of the S5 first choice, 8 x 8 reference) and `region_sweep_summary_h1.csv` (composed per region and stage); run folders `$SHVLA_DATA/stage1-h1/region-s6/` and `region-s7/`. Read by `to_constants.py` (`h1_region`) and the explorer / [region-mapping-h1.md](../../docs/analysis/region-mapping-h1.md) |
+
+Cluster regions (design `docs/designs/stage1-submesh-mapping.md`, step S4): the candidate generators of
+`gemm_sweep.py`, `gemm_smallm_sweep.py`, `gemm_upstream.opt`, `plan_sweep.py` (`square_all`, `gemm_cands`,
+`attn_space`, `attn_cands`, `row_default_cands`) and `upstream_rules.attn_opt` take a region
+`workload_modeling.region.Region(x0, y0, rx, ry)`, default `FULL` (the chip mesh from `constants.yaml`), where they
+give the candidates of before (`tests/test_region.py`). The GEMM legality filters (C4, C5, C6) and their on/off
+switches are in `workload_modeling/region.py`; the region fields of a kernel config come from
+`region.region_cfg_fields` only (nothing at `FULL`).
 
 Recorded values come from `final_h1.csv` (GEMM, row kernels) and `attn_sweep_h1.csv` (FlatAttention), on one
 simulator stamp (patches 0001-0012) and the frozen kernel build (worktree diff kept as
@@ -88,3 +101,26 @@ simulator stamp (patches 0001-0012) and the frozen kernel build (worktree diff k
 an optional absolute-tolerance GEMM check, the same binary for configs that do not set it (re-run of a
 frozen-build pick: 32,353 ns, unchanged); the splitK picks set it. Sweep candidates may span builds (spec §4.3
 item 11).
+
+## FA32: FlatAttention paper point and mesh scale on the unpatched simulator (summary only)
+
+Study of 2026-12-03 (LOG.md rows "FA32 + patch hunt"), run on the second simulation host; the simulator trees, run
+folders and logs stay there (not in git). `results/fa32_summary.csv` keeps one row per run: MHA prefill
+S = 1024, d = 64, FlatAttention async with an 8 x 8 group.
+
+- `set = scale`: upstream `soft_hier_je@4610405` without any local patch. `path = make` is upstream's attention
+  make flow with preload data and its own check. `path = flow` is upstream's LLM flow exactly as the paper's
+  `prefill_mha.sh` runs it (mapping by `attn_auto.opt()`, no preload data, so no check; `flatten_numer 0`, which
+  sets the RedMulE compute type and the collectives to "NONE"). `fp16_big_arch` is the paper's 32 x 32 mesh
+  (16 groups of 8 x 8, 965 MHz).
+- `set = patch`: release-tree bisection of our patch series on a 4-head benchmark with our kernel (`3a24d2c`).
+  `safe` = base + the wall-time and numerics patches 0001 0002 0004 0007 0008 0011 0012 0013. Patch 0010 (instruction
+  memory `width_log2` default, so instruction fetch is bandwidth-limited; upstream keeps unlimited fetch) is the only
+  one that changes ns: +30.4 % on arch_8x8 (RedMulE 32 x 16), +48.9 % on arch_h1.
+- Labels: `ns` is *measured* (each run's kernel timer, "Execution period", checked against the logs on 2026-12-04).
+  `util_pct` = 4 S^2 d heads / (ns x clock x RedMulE peak per cycle) is *estimate* (65,536 FLOP/cycle at 1 GHz for
+  arch_8x8, 131,072 for arch_h1, 1,048,576 at 0.965 GHz for fp16_big_arch). `check` is the run's own output check.
+- Readings (*inference*): the paper flow reaches its 82.8 % at 64 heads per group (`Af`). At 4 heads per group the
+  32 x 32 mesh costs +3.0 % cycles against one 8 x 8 group (`B1` vs `A1f`). Paper flow vs make path (-6.5 %) comes
+  only from the RedMulE "NONE" compute type (`A1r`, `A1c`). Unpatched vs our full series is patch 0010 alone
+  (`h64_ours_p13_minus0010` = je `A` within 0.08 %). H1b (`H1B_README.md`) drops patch 0010 for this reason.

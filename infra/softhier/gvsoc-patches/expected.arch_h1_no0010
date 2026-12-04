@@ -1,0 +1,10 @@
+# Expectation for builds with infra/kernel-runs/arch/arch_h1_no0010.py (stamp.py expected_file): upstream base + the series
+# WITHOUT patch 0010 (instr_mem width_log2 stays -1, as upstream je); owner decision 2026-12-03 (H1b).
+# TREE = base + series (TREE of ./expected, commit 60bd4a7) with 0010 reverted (git revert ec095e0); the series files
+# themselves are unchanged (full-series hash = SERIES_SHA256 of ./expected, recorded in stamps as series_sha256_all).
+# SERIES_SHA256 here is the applied-set hash: `series` plus every patch except OMIT (owner decision 2026-12-04;
+# stamp.py series-hash <arch>). OMIT may list several patch files, comma- or space-separated.
+OMIT=0010-G3.3-gvsoc-instr_mem-width_log2-default-fetch-bandwi.patch
+BASE=d806a84c5785237547f504c2e34a4d9f230cb437
+TREE=6b82d29fe8bd9a19ae0f7e5261c8208cf14cccaa
+SERIES_SHA256=513836daf75fde55df7a53e0885fdd9550529b226a6f8815dea80e6fb3a3c17e

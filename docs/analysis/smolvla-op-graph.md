@@ -7,17 +7,17 @@ each simulated alone, and lists every operator of the call with its compute and 
 
 ## Results at a glance
 
-**39.16 ms per policy call, MFU 16.3 %** (estimate; premises below).
+**39.65 ms per policy call, MFU 16.1 %** (estimate; premises below).
 
 | stage | time, ms | share of time, % | GFLOP | MFU, % |
 | --- | ---: | ---: | ---: | ---: |
-| vision | 20.98 | 54 | 645.4 | 23.5 |
-| connector | 0.10 | 0 | 4.5 | 36.1 |
-| prefix | 2.92 | 7 | 79.6 | 20.8 |
-| expert | 15.16 | 39 | 107.5 | 5.4 |
-| **all** | **39.16** | 100 | 836.9 | **16.3** |
+| vision | 20.98 | 53 | 645.4 | 23.5 |
+| connector | 0.10 | 0 | 4.5 | 35.6 |
+| prefix | 2.97 | 7 | 79.6 | 20.4 |
+| expert | 15.61 | 39 | 107.5 | 5.3 |
+| **all** | **39.65** | 100 | 836.9 | **16.1** |
 
-By kind of operator: matrix products (GEMM) take 54 % of the time at MFU 25.2 %,
+By kind of operator: matrix products (GEMM) take 55 % of the time at MFU 24.6 %,
 attention 22 % at MFU 11.4 %, and row operators (norms, activations, elementwise; they
 run on the vector cores, not the matrix unit) 23 %. Judge row operators by their time, not their MFU:
 their few FLOP are divided by the matrix-unit peak, so their MFU (0.2 %) is near zero by construction.
@@ -74,10 +74,10 @@ transposes K on chip, so their time is counted on the `qk` row.
 | stage | GEMM, µs | attention, µs | row operators, µs | total, µs | GFLOP | MFU, % | done inside another operator's kernel | no kernel time |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
 | vision | 9,474.8 | 5,051.9 | 6,451.2 | 20,977.8 | 645.4 | 23.5 | `transpose_k`, `softmax`, `pv` (timed in `qk`) | none |
-| connector | 73.5 | 0.0 | 22.2 | 95.7 | 4.5 | 36.1 | none | none |
-| prefix | 1,897.1 | 416.0 | 608.5 | 2,921.6 | 79.6 | 20.8 | `softmax`, `pv` (timed in `qk`) | `lang_embed_scale` (host), `state_proj` (host), `bias_state` (host) |
-| expert | 9,880.4 | 3,269.2 | 2,011.1 | 15,160.6 | 107.5 | 5.4 | `self_pv`, `self_softmax` (timed in `self_qk`); `cross_pv`, `cross_softmax` (timed in `cross_qk`) | none |
-| **all** | 21,325.7 | 8,737.1 | 9,092.9 | **39,155.8** | 836.9 | **16.3** | | |
+| connector | 74.8 | 0.0 | 22.2 | 97.0 | 4.5 | 35.6 | none | none |
+| prefix | 1,947.6 | 416.0 | 608.5 | 2,972.1 | 79.6 | 20.4 | `softmax`, `pv` (timed in `qk`) | `lang_embed_scale` (host), `state_proj` (host), `bias_state` (host) |
+| expert | 10,327.1 | 3,269.2 | 2,011.1 | 15,607.3 | 107.5 | 5.3 | `self_pv`, `self_softmax` (timed in `self_qk`); `cross_pv`, `cross_softmax` (timed in `cross_qk`) | none |
+| **all** | 21,824.2 | 8,737.1 | 9,092.9 | **39,654.3** | 836.9 | **16.1** | | |
 
 ## Totals
 
@@ -131,6 +131,8 @@ Hardware: H1, `infra/kernel-runs/arch/arch_h1.py` (`constants.yaml` section `arc
 | Activation, LayerNorm, RMSNorm, Eltwise, RoPE | residual adds (Activation `none` + bias), norms, activations, elementwise, RoPE (upstream kernel, head-major view) | yes, bit-exact against a replay golden (RMSNorm 32 ULP) | one run per shape at default parameters |
 
 Every time comes from a run whose output check passed on all 64 clusters. Where upstream's own setting fails the check, the nearest passing setting is used and recorded per run (`results/plan_runs_h1.csv`, column fix).
+
+**Revised baseline (S2b):** the stage-1 splitK times were revised for the SummaGEMM splitK race fix (R-C5b, kernel `c4f8bcc`): picks timed on the fixed kernels where S2 / S2b reran them, splitK keys reselected (`infra/kernel-runs/results/baseline_s2b_h1.csv`). Stage-1 composed values: `h1_plan` 39.156 ms, `h1_psweep` 32.713 ms.
 
 It is on H1 with DRAMSys HBM, not PR1's arch with ideal HBM.
 
@@ -186,7 +188,7 @@ the NoC broadcast and the transpose engine, which have no trace track and come f
 | op | layers | class | shape | count | GFLOP | memory traffic, MB | weights read, MB | FLOP per weight byte | PR1: unit | stage 1: hand-written kernel | stage 1: units | stage 1: time per call, µs |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | ---: |
 | `pixel_shuffle` | - | data | 3072 x 768 | 1 | 0.000 | 9.44 | 0.00 |  | Snitch cores and iDMA | Eltwise (pixel_shuffle) | iDMA only (one 2D copy per output row) | 19.95 |
-| `connector_proj` | - | gemm | M 192, N 960, K 12288 | 1 | 4.530 | 28.68 | 23.59 | 192 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 73.49 |
+| `connector_proj` | - | gemm | M 192, N 960, K 12288 | 1 | 4.530 | 28.68 | 23.59 | 192 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 74.79 |
 | `embed_scale` | - | elementwise | 192 x 960 | 1 | 0.000 | 0.74 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (scale) | Spatz on 4 cores, data by iDMA | 2.29 |
 
 
@@ -206,9 +208,9 @@ the NoC broadcast and the transpose engine, which have no trace track and come f
 | `state_proj` | embed | gemm | M 1, N 960, K 32 | 1 | 0.000 | 0.06 | 0.06 | 1 | host (PR1 prepare step) | none |  |  |
 | `bias_state` | embed | elementwise | 1 x 960 | 1 | 0.000 | 0.01 | 0.00 | 0 | host (PR1 prepare step) | none |  |  |
 | `rmsnorm_attn` | 0-15 | norm | 241 x 960 | 16 | 0.015 | 14.84 | 0.03 | 482 | Snitch cores (scalar; Spatz off in PR1) | RMSNorm | Spatz on 1 core (upstream kernel), data by iDMA | 4.64 |
-| `q_proj` | 0-15 | gemm | M 241, N 960, K 960 | 16 | 7.107 | 44.30 | 29.49 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 13.84 |
-| `k_proj` | 0-15 | gemm | M 241, N 320, K 960 | 16 | 2.369 | 19.70 | 9.83 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 10.35 |
-| `v_proj` | 0-15 | gemm | M 241, N 320, K 960 | 16 | 2.369 | 19.70 | 9.83 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 10.35 |
+| `q_proj` | 0-15 | gemm | M 241, N 960, K 960 | 16 | 7.107 | 44.30 | 29.49 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 14.51 |
+| `k_proj` | 0-15 | gemm | M 241, N 320, K 960 | 16 | 2.369 | 19.70 | 9.83 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 11.07 |
+| `v_proj` | 0-15 | gemm | M 241, N 320, K 960 | 16 | 2.369 | 19.70 | 9.83 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 11.07 |
 | `rope_q` | 0-15 | elementwise | 241 x 960 | 16 | 0.011 | 14.81 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (rope) | Spatz on 4 cores, data by iDMA | 5.42 |
 | `rope_k` | 0-15 | elementwise | 241 x 320 | 16 | 0.004 | 4.94 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (rope) | Spatz on 4 cores, data by iDMA | 3.38 |
 | `qk` | 0-15 | attn | h 15, Sq 241, Skv 241, d 64 | 16 | 1.784 | 9.87 | 0.00 |  | RedMulE | FlatAttention; masking not supported | RedMulE (QK^T, P.V), Spatz (softmax); data by iDMA | 26.00 |
@@ -217,10 +219,10 @@ the NoC broadcast and the transpose engine, which have no trace track and come f
 | `o_proj` | 0-15 | gemm | M 241, N 960, K 960 | 16 | 7.107 | 44.30 | 29.49 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 12.72 |
 | `residual_attn` | 0-15 | elementwise | 241 x 960 | 16 | 0.004 | 22.21 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (add) | Spatz on 4 cores, data by iDMA | 4.59 |
 | `rmsnorm_mlp` | 0-15 | norm | 241 x 960 | 16 | 0.015 | 14.84 | 0.03 | 482 | Snitch cores (scalar; Spatz off in PR1) | RMSNorm | Spatz on 1 core (upstream kernel), data by iDMA | 4.64 |
-| `mlp_gate` | 0-15 | gemm | M 241, N 2560, K 960 | 16 | 18.953 | 105.79 | 78.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 25.30 |
-| `mlp_up` | 0-15 | gemm | M 241, N 2560, K 960 | 16 | 18.953 | 105.79 | 78.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 25.30 |
+| `mlp_gate` | 0-15 | gemm | M 241, N 2560, K 960 | 16 | 18.953 | 105.79 | 78.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 25.52 |
+| `mlp_up` | 0-15 | gemm | M 241, N 2560, K 960 | 16 | 18.953 | 105.79 | 78.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 25.52 |
 | `silu_mul` | 0-15 | acti | 241 x 2560 | 16 | 0.049 | 59.23 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Activation (SiLU + gate) | Spatz on 4 cores, data by iDMA | 10.47 |
-| `mlp_down` | 0-15 | gemm | M 241, N 960, K 2560 | 16 | 18.953 | 105.79 | 78.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 20.73 |
+| `mlp_down` | 0-15 | gemm | M 241, N 960, K 2560 | 16 | 18.953 | 105.79 | 78.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 21.32 |
 | `residual_mlp` | 0-15 | elementwise | 241 x 960 | 16 | 0.004 | 22.21 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (add) | Spatz on 4 cores, data by iDMA | 4.59 |
 | `rmsnorm_final` | tail | norm | 241 x 960 | 1 | 0.001 | 0.93 | 0.00 | 482 | Snitch cores (scalar; Spatz off in PR1) | RMSNorm | Spatz on 1 core (upstream kernel), data by iDMA | 4.64 |
 
@@ -237,20 +239,20 @@ the NoC broadcast and the transpose engine, which have no trace track and come f
 
 | op | layers | class | shape | count | GFLOP | memory traffic, MB | weights read, MB | FLOP per weight byte | PR1: unit | stage 1: hand-written kernel | stage 1: units | stage 1: time per call, µs |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | ---: |
-| `cross_k_proj` | cross (1,3..15) | gemm | M 241, N 320, K 320 | 8 | 0.395 | 4.11 | 1.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 10.53 |
-| `cross_v_proj` | cross (1,3..15) | gemm | M 241, N 320, K 320 | 8 | 0.395 | 4.11 | 1.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 10.53 |
-| `action_in_proj` | embed | gemm | M 50, N 720, K 32 | 10 | 0.023 | 1.21 | 0.46 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 3.75 |
+| `cross_k_proj` | cross (1,3..15) | gemm | M 241, N 320, K 320 | 8 | 0.395 | 4.11 | 1.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 10.93 |
+| `cross_v_proj` | cross (1,3..15) | gemm | M 241, N 320, K 320 | 8 | 0.395 | 4.11 | 1.64 | 241 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 10.93 |
+| `action_in_proj` | embed | gemm | M 50, N 720, K 32 | 10 | 0.023 | 1.21 | 0.46 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 4.18 |
 | `bias_action_in` | embed | elementwise | 50 x 720 | 10 | 0.000 | 1.45 | 0.01 | 25 | Snitch cores (scalar; Spatz off in PR1) | Eltwise (bias) | Spatz on 4 cores, data by iDMA | 1.44 |
-| `time_mlp_in` | embed | gemm | M 50, N 720, K 1440 | 10 | 1.037 | 22.90 | 20.74 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 8.95 |
+| `time_mlp_in` | embed | gemm | M 50, N 720, K 1440 | 10 | 1.037 | 22.90 | 20.74 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 9.40 |
 | `bias_time_in` | embed | elementwise | 50 x 720 | 10 | 0.000 | 1.45 | 0.01 | 25 | Snitch cores (scalar; Spatz off in PR1) | Eltwise (bias) | Spatz on 4 cores, data by iDMA | 1.44 |
 | `time_silu` | embed | acti | 50 x 720 | 10 | 0.001 | 1.44 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Activation (SiLU) | Spatz on 4 cores, data by iDMA | 1.17 |
-| `time_mlp_out` | embed | gemm | M 50, N 720, K 720 | 10 | 0.518 | 11.81 | 10.37 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 6.10 |
+| `time_mlp_out` | embed | gemm | M 50, N 720, K 720 | 10 | 0.518 | 11.81 | 10.37 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 6.51 |
 | `bias_time_out` | embed | elementwise | 50 x 720 | 10 | 0.000 | 1.45 | 0.01 | 25 | Snitch cores (scalar; Spatz off in PR1) | Eltwise (bias) | Spatz on 4 cores, data by iDMA | 1.37 |
 | `rmsnorm_attn` | 0-15 | norm | 50 x 720 | 160 | 0.023 | 23.27 | 0.23 | 100 | Snitch cores (scalar; Spatz off in PR1) | RMSNorm | Spatz on 1 core (upstream kernel), data by iDMA | 1.59 |
-| `self_q_proj` | self (0,2..14) | gemm | M 50, N 960, K 720 | 80 | 5.530 | 124.03 | 110.59 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 9.49 |
-| `self_k_proj` | self (0,2..14) | gemm | M 50, N 320, K 720 | 80 | 1.843 | 45.18 | 36.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 6.07 |
-| `self_v_proj` | self (0,2..14) | gemm | M 50, N 320, K 720 | 80 | 1.843 | 45.18 | 36.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 6.07 |
-| `q_proj` | cross (1,3..15) | gemm | M 50, N 960, K 720 | 80 | 5.530 | 124.03 | 110.59 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 9.49 |
+| `self_q_proj` | self (0,2..14) | gemm | M 50, N 960, K 720 | 80 | 5.530 | 124.03 | 110.59 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 9.81 |
+| `self_k_proj` | self (0,2..14) | gemm | M 50, N 320, K 720 | 80 | 1.843 | 45.18 | 36.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 6.24 |
+| `self_v_proj` | self (0,2..14) | gemm | M 50, N 320, K 720 | 80 | 1.843 | 45.18 | 36.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 6.24 |
+| `q_proj` | cross (1,3..15) | gemm | M 50, N 960, K 720 | 80 | 5.530 | 124.03 | 110.59 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 9.81 |
 | `rope_q` | 0-15 | elementwise | 50 x 960 | 160 | 0.023 | 30.72 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (rope) | Spatz on 4 cores, data by iDMA | 3.10 |
 | `rope_k` | self (0,2..14) | elementwise | 50 x 320 | 80 | 0.004 | 5.12 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (rope) | Spatz on 4 cores, data by iDMA | 1.18 |
 | `self_qk` | self (0,2..14) | attn | h 15, Sq 50, Skv 291, d 64 | 80 | 2.235 | 22.58 | 0.00 |  | RedMulE | FlatAttention; masking not supported | RedMulE (QK^T, P.V), Spatz (softmax); data by iDMA | 24.62 |
@@ -259,16 +261,16 @@ the NoC broadcast and the transpose engine, which have no trace track and come f
 | `cross_qk` | cross (1,3..15) | attn | h 15, Sq 50, Skv 241, d 64 | 80 | 1.851 | 20.02 | 0.00 |  | RedMulE | FlatAttention; masking not supported | RedMulE (QK^T, P.V), Spatz (softmax); data by iDMA | 16.24 |
 | `cross_pv` | cross (1,3..15) | attn | h 15, Sq 50, Skv 241, d 64 | 80 | 1.851 | 20.02 | 0.00 |  | RedMulE | FlatAttention; masking not supported | RedMulE (QK^T, P.V), Spatz (softmax); data by iDMA | timed in `cross_qk` |
 | `cross_softmax` | cross (1,3..15) | softmax | 750 x 241 | 80 | 0.072 | 57.84 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | FlatAttention (part of the QK^T call) | Spatz (vfredmax, vfexp), inside FlatAttention | timed in `cross_qk` |
-| `o_proj` | 0-15 | gemm | M 50, N 720, K 960 | 160 | 11.059 | 248.06 | 221.18 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 9.19 |
+| `o_proj` | 0-15 | gemm | M 50, N 720, K 960 | 160 | 11.059 | 248.06 | 221.18 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 9.51 |
 | `residual_attn` | 0-15 | elementwise | 50 x 720 | 160 | 0.006 | 34.56 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (add) | Spatz on 4 cores, data by iDMA | 1.35 |
 | `rmsnorm_mlp` | 0-15 | norm | 50 x 720 | 160 | 0.023 | 23.27 | 0.23 | 100 | Snitch cores (scalar; Spatz off in PR1) | RMSNorm | Spatz on 1 core (upstream kernel), data by iDMA | 1.59 |
-| `mlp_gate` | 0-15 | gemm | M 50, N 2048, K 720 | 160 | 23.593 | 516.15 | 471.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 11.94 |
-| `mlp_up` | 0-15 | gemm | M 50, N 2048, K 720 | 160 | 23.593 | 516.15 | 471.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 11.94 |
+| `mlp_gate` | 0-15 | gemm | M 50, N 2048, K 720 | 160 | 23.593 | 516.15 | 471.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 12.65 |
+| `mlp_up` | 0-15 | gemm | M 50, N 2048, K 720 | 160 | 23.593 | 516.15 | 471.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 12.65 |
 | `silu_mul` | 0-15 | acti | 50 x 2048 | 160 | 0.082 | 98.30 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Activation (SiLU + gate) | Spatz on 4 cores, data by iDMA | 2.40 |
-| `mlp_down` | 0-15 | gemm | M 50, N 720, K 2048 | 160 | 23.593 | 516.15 | 471.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 10.71 |
+| `mlp_down` | 0-15 | gemm | M 50, N 720, K 2048 | 160 | 23.593 | 516.15 | 471.86 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 11.13 |
 | `residual_mlp` | 0-15 | elementwise | 50 x 720 | 160 | 0.006 | 34.56 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (add) | Spatz on 4 cores, data by iDMA | 1.35 |
 | `rmsnorm_final` | out | norm | 50 x 720 | 10 | 0.001 | 1.45 | 0.01 | 100 | Snitch cores (scalar; Spatz off in PR1) | RMSNorm | Spatz on 1 core (upstream kernel), data by iDMA | 1.59 |
-| `action_out_proj` | out | gemm | M 50, N 32, K 720 | 10 | 0.023 | 1.21 | 0.46 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 3.06 |
+| `action_out_proj` | out | gemm | M 50, N 32, K 720 | 10 | 0.023 | 1.21 | 0.46 | 50 | RedMulE (operands moved by iDMA) | SummaGEMM | RedMulE; operands by iDMA and NoC (SUMMA broadcast) | 3.36 |
 | `bias_action_out` | out | elementwise | 50 x 32 | 10 | 0.000 | 0.06 | 0.00 | 25 | Snitch cores (scalar; Spatz off in PR1) | Eltwise (bias) | Spatz on 4 cores, data by iDMA | 1.21 |
 | `euler_update` | out | elementwise | 50 x 32 | 10 | 0.000 | 0.10 | 0.00 |  | Snitch cores (scalar; Spatz off in PR1) | Eltwise (axpy) | Spatz on 4 cores, data by iDMA | 1.11 |
 

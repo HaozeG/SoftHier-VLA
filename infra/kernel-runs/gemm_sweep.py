@@ -18,6 +18,9 @@ Candidates per shape:
   - ranked by a rough model, max(RedMulE time, HBM time) plus a per-call overhead (estimate, only to order the
     candidates), and the top N run; upstream's opt() choice (soft_hier_je gemm_auto.py, tiles 4 x RedMulE height,
     group = M/m_tile, N/n_tile rounded to a power of 2 and capped at the mesh) is always added if it is valid.
+Region (stage1-submesh-mapping.md, step S4): candidates(), upstream_opt() and write_cfg() take a cluster region
+(workload_modeling.region.Region, default FULL = the whole chip): scales up to min(Rx, Ry), groups * scale^2 up to
+Rx * Ry. At FULL they give the candidates and configs of before.
 Raw results: results/gemm_sweep_h1.csv (one row per run). Run folders: $SHVLA_DATA/stage1-h1/gemm/<shape>/<cand>/.
 """
 import argparse
@@ -36,7 +39,6 @@ DATA = Path(os.environ.get("SHVLA_DATA", Path.home() / ".cache/softhier-vla"))
 RUNS = DATA / "stage1-h1/gemm"
 CSV = HERE / "results/gemm_sweep_h1.csv"
 
-MESH = 8
 CE = 32                       # RedMulE 32 x 32
 TILES = tuple(range(32, 257, 32))   # multiples of the RedMulE width
 SCALES = (1, 2, 4, 8)
@@ -74,13 +76,33 @@ FIELDS = ["shape", "cand", "m_size", "n_size", "k_size", "m_tile", "n_tile", "k_
 
 sys.path.insert(0, str(HERE.parents[0] / "workload-modeling"))
 from workload_modeling import kernel_model as KM   # noqa: E402
+from workload_modeling.region import FULL, Region, apply_region_cfg  # noqa: E402,F401
 
 ARCH = KM.arch()           # constants.yaml arch.h1: RedMulE blocks, call overhead, HBM bandwidth
+MESH = FULL.rx             # chip side (H1: 8, square); region-aware code takes a Region instead
 
 
-def model_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy):
-    """The one GEMM model (estimate): kernel_model.gemm_ns, shared with gemm_smallm_sweep and the kernel explorer."""
-    return KM.gemm_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy, ARCH)["est_ns"]
+# Ranking model switch (plan step S5): "kernel_model" (default: the baseline plans h1_plan / h1_psweep keep their
+# candidate lists) or "s5" (workload_modeling.cost_model: sync, splitK reduction, DMA and per-edge HBM terms, fitted to
+# the checked runs; the region sweep uses it). Pass model= per call, or set RANK_MODEL for a whole driver.
+RANK_MODEL = "kernel_model"
+_S5 = None
+
+
+def model_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy, model=None, region=FULL, edges=None):
+    """GEMM model time (estimate) used to rank candidates. kernel_model: kernel_model.gemm_ns, shared with
+    gemm_smallm_sweep and the kernel explorer (region ignored, as before). s5: cost_model.gemm_ns on the region, tensor
+    edges (X, W, Z) as the sweeps place them unless given."""
+    model = model or RANK_MODEL
+    if model == "kernel_model":
+        return KM.gemm_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy, ARCH)["est_ns"]
+    if model == "s5":
+        global _S5
+        from workload_modeling import cost_model as CM
+        _S5 = _S5 or CM.params()
+        return CM.gemm_ns(Mp, Np, Kp, mt, nt, kt, sx, sy, g, strategy, ARCH, _S5, region,
+                          edges or CM.EDGES_GEMM)["est_ns"]
+    raise ValueError(f"unknown ranking model {model!r}")
 
 
 def up(x, a):
@@ -91,7 +113,7 @@ def pow2_up(n):
     return 1 if n < 1 else 1 << (n - 1).bit_length()
 
 
-def make_cand(M, N, K, mt, nt, kt, s, g, strategy):
+def make_cand(M, N, K, mt, nt, kt, s, g, strategy, region=FULL):
     Mp, Np, Kp = up(M, s * mt), up(N, g * s * nt), up(K, kt)
     if 2 * 2 * (mt * kt + nt * kt + mt * nt) > L1_BUDGET:
         return None
@@ -100,36 +122,42 @@ def make_cand(M, N, K, mt, nt, kt, s, g, strategy):
         return None
     # model (estimate, ranking only): workload_modeling.kernel_model, parameters from constants.yaml arch.h1
     active = g * s * s
-    est = model_ns(Mp, Np, Kp, mt, nt, kt, s, s, g, strategy)
+    est = model_ns(Mp, Np, Kp, mt, nt, kt, s, s, g, strategy, region=region)   # region: S5 model only
     return dict(m_size=Mp, n_size=Np, k_size=Kp, m_tile=mt, n_tile=nt, k_tile=kt, scale=s, groups=g,
                 strategy=strategy, work_ratio=round(work, 3), est_ns=int(est), active=active)
 
 
-def upstream_opt(M, N, K):
+def upstream_opt(M, N, K, region=FULL):
     """Tile and scale of soft_hier_je opt() for a square group, run here as Nosplit only (opt() itself runs splitK
     and splitN first: gemm_upstream.py ports it in full). Kept so the earlier runs flagged upstream_opt stay
-    reproducible."""
+    reproducible. Scales capped at the region sides (the chip by default)."""
     t = 4 * CE
     mt, nt = min(t, M), min(t, N)
-    sy = min(pow2_up(-(-M // mt)), MESH)
-    sx = min(pow2_up(-(-N // nt)), MESH)
+    sy = min(pow2_up(-(-M // mt)), region.ry)
+    sx = min(pow2_up(-(-N // nt)), region.rx)
     if sx != sy:
         return None           # this kernel needs square groups (X_tile_M_iter_offset uses summa_group_x)
     return (mt, nt, min(t, K), sx)
 
 
-def candidates(M, N, K, top):
+def scales(region=FULL):
+    """Square group sides that fit the region."""
+    return tuple(s for s in SCALES if region.fits_group(s, s))
+
+
+def candidates(M, N, K, top, region=FULL):
+    region.require_supported()
     out = []
     for mt in TILES:
         for nt in TILES:
             for kt in TILES:
-                for s in SCALES:
-                    c = make_cand(M, N, K, mt, nt, kt, s, 1, "Nosplit")
+                for s in scales(region):
+                    c = make_cand(M, N, K, mt, nt, kt, s, 1, "Nosplit", region)
                     if c:
                         out.append(c)
                     g = 2
-                    while g * s * s <= MESH * MESH:
-                        c = make_cand(M, N, K, mt, nt, kt, s, g, "splitN")
+                    while g * s * s <= region.n_clusters:
+                        c = make_cand(M, N, K, mt, nt, kt, s, g, "splitN", region)
                         if c and c["n_size"] // (g * s * nt) >= 1:
                             out.append(c)
                         g *= 2
@@ -150,11 +178,11 @@ def candidates(M, N, K, top):
                     and c["k_tile"] in (64, 128, 256) and c not in picked:
                 picked.append(c)
     # keep the best of each scale in the list, so the sweep does not rest on the model's scale preference alone
-    for s in SCALES:
+    for s in scales(region):
         best = next((c for c in out if c["scale"] == s), None)   # best of each scale, if not in yet
         if best and best not in picked:
             picked.append(best)
-    u = upstream_opt(M, N, K)
+    u = upstream_opt(M, N, K, region)
     if u:
         mt, nt, kt, s = u
         c = make_cand(M, N, K, mt, nt, kt, s, 1, "Nosplit") or None
@@ -167,10 +195,10 @@ def candidates(M, N, K, top):
     for c in picked:
         c.setdefault("upstream_opt", 0)
         c["cand"] = f"{c['strategy']}_s{c['scale']}g{c['groups']}_t{c['m_tile']}x{c['n_tile']}x{c['k_tile']}"
-    return picked
+    return [c if region.is_full else dict(c, region=region) for c in picked]
 
 
-def write_cfg(path, M, N, K, c):
+def write_cfg(path, M, N, K, c, region=FULL):
     s = TEMPLATE.read_text()
     vals = dict(m_size=c["m_size"], n_size=c["n_size"], k_size=c["k_size"], m_tile=c["m_tile"],
                 n_tile=c["n_tile"], k_tile=c["k_tile"], summa_scale_x=c["scale"], summa_scale_y=c["scale"],
@@ -187,7 +215,7 @@ def write_cfg(path, M, N, K, c):
         assert n == 1, k
     s = s.replace("        self.dtype", f"        self.m_valid = {M}\n        self.n_valid = {N}\n"
                   f"        self.k_valid = {K}\n        self.dtype", 1)
-    path.write_text(s)
+    path.write_text(apply_region_cfg(s, region))
 
 
 def load_csv():

@@ -15,13 +15,17 @@ so the report builds without them.
 import csv
 import json
 import re
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "workload-modeling"))
+from workload_modeling.region import FULL  # noqa: E402
+
 TRACES_CSV = HERE / "results/traces_h1.csv"
 OUT = HERE / "results/trace_summary_h1.json"
 UNITS = ("redmule", "idma", "spatz")
-MESH = 64
+MESH = FULL.n_clusters     # cluster ids index the whole chip (arrays per chip cluster id), whatever region ran
 
 
 def unit_of(tid):

@@ -7,7 +7,8 @@ to SmolVLA:
   tables; H1 south); producer and consumer use the same address;
 - attention operands head-major, (heads, rows per head, d): q/k/v projections write them through the GEMM option
   RESHA_Z_TO (TALL, chunk d) and o_proj (and the cross-attention K/V projections) read them through RESHA_X_FROM;
-- KV concatenation for expert self-attention is not modelled (as upstream);
+- KV concatenation for expert self-attention is not modelled (as upstream, whose split_concat is an untimed stub;
+  decision wiki://memories/decisions/2026-12-02-w1-plan-no-expert-kv-concat.md);
 - kernels as upstream's plan names them: residual add = Activation 'none' with a full-size bias ("addi"), RoPE
   kernel on head-major data, separate gate / up and q / k / v products.
 
@@ -120,6 +121,8 @@ class Plan:
         self._t("expert.q", A, ht, es.q_pad); self._t("expert.o", A, ht, es.q_pad)
         # self-attention keys: prefix cache + own 50 tokens; the concatenation is not modelled, so the projection
         # writes its own head-major tensor and no consumer fixes its row count
+        # (wiki://memories/decisions/2026-12-02-w1-plan-no-expert-kv-concat.md; a chained functional check
+        # would see only 50 real key rows here, the rest unmasked padding)
         self._t("expert.k_self", B, hk, None); self._t("expert.v_self", B, hk, None)
         self._t("expert.k_cross", B, hk, ec.kv_pad); self._t("expert.v_cross", B, hk, ec.kv_pad)
         assert p.kv_pad == ec.kv_pad, "cross K/V projections read prefix K/V and write cross K/V at the same M"

@@ -126,7 +126,9 @@ Hardware: {{ kp.arch_text }}. Values read from the arch file are measured; total
 | {{ k[0] }} | {{ k[1] }} | {{ k[2] }} | {{ k[3] }} |
 {% endfor %}
 {{ kp.checks }}
-
+{% if rev_note %}
+{{ rev_note }}
+{% endif %}
 {{ kp.platform }}
 {% for name in stages %}
 ## Operators: {{ name }}

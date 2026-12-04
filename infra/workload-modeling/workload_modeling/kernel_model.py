@@ -15,9 +15,16 @@ candidates for simulation, the simulated time decides.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+import os
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 from . import constants
+
+# H1b (SHVLA_HW=h1b): the RedMulE call overhead calibrated on H1b traces (workload_modeling.cost_fit_h1b,
+# results/cost_params_h1b.json "arch"); H1's constants.yaml value until that file exists.
+H1B_PARAMS = Path(__file__).resolve().parents[3] / "infra" / "kernel-runs" / "results" / "cost_params_h1b.json"
 
 
 def _up(x: int, a: int) -> int:
@@ -44,6 +51,13 @@ class Arch:
 
 
 def arch(c: constants.Constants | None = None, name: str = "h1") -> Arch:
+    A = _arch(c, name)
+    if name == "h1" and os.environ.get("SHVLA_HW", "h1") == "h1b" and H1B_PARAMS.exists():
+        A = replace(A, **json.loads(H1B_PARAMS.read_text()).get("arch", {}))
+    return A
+
+
+def _arch(c: constants.Constants | None = None, name: str = "h1") -> Arch:
     c = c or constants.load()
     a = f"arch.{name}."
     v = lambda k: c.value(a + k)  # noqa: E731

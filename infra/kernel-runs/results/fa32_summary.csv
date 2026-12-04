@@ -1,0 +1,21 @@
+set,run,arch,mesh,redmule,heads,heads_per_group,path,numer_types,simulator,kernel,ns,util_pct,check
+scale,A1_8x8_h4,arch_8x8,8x8,32x16,4,4,make,1 / FP16,"upstream soft_hier_je@4610405, no local patches",upstream je,29489,55.6,MSE 0.0039 (head 0)
+scale,A_8x8_h64,arch_8x8,8x8,32x16,64,64,make,1 / FP16,"upstream soft_hier_je@4610405, no local patches",upstream je,349674,75.0,MSE 0.0039 (head 0)
+scale,A1f_8x8_b4nh1_flow,arch_8x8,8x8,32x16,4,4,"flow (attn_auto: 8x8, 1024, async)",0 / NONE,"upstream soft_hier_je@4610405, no local patches",upstream je,27561,59.4,none (no preload data)
+scale,Af_8x8_b32nh2_flow,arch_8x8,8x8,32x16,64,64,flow,0 / NONE,"upstream soft_hier_je@4610405, no local patches",upstream je,316487,82.8,none (no preload data)
+scale,B1_32x32_b32nh2_flow,fp16_big_arch,32x32 (16 groups of 8x8),32x16,64,4,flow,0 / NONE,"upstream soft_hier_je@4610405, no local patches",upstream je,29407,57.7,none (no preload data)
+scale,A1n0_8x8_h4_numer0,arch_8x8,8x8,32x16,4,4,make,0 / NONE,"upstream soft_hier_je@4610405, no local patches",upstream je,27553,59.5,no dump
+scale,A1b4_8x8_b4h1_numer1,arch_8x8,8x8,32x16,4,4,make (b 4 x nh 1),1 / FP16,"upstream soft_hier_je@4610405, no local patches",upstream je,29487,55.6,ok
+scale,A1r_redmule_none_only,arch_8x8,8x8,32x16,4,4,"make, attn.h edited","1 / RedMulE NONE, collectives FP16","upstream soft_hier_je@4610405, no local patches",upstream je,27439,59.7,
+scale,A1c_coll_none_only,arch_8x8,8x8,32x16,4,4,"make, attn.h edited","1 / RedMulE FP16, collectives NONE","upstream soft_hier_je@4610405, no local patches",upstream je,29489,55.6,
+patch,h4_ours_p00_base,arch_8x8,8x8,32x16,4,4,run_kernel (8x8 group),1 / FP16,"release base d806a84, no patches",ours 3a24d2c,29471,55.6,bad 1562 (no numerics fixes)
+patch,h4_ours_safe,arch_8x8,8x8,32x16,4,4,run_kernel (8x8 group),1 / FP16,safe = base + 0001 0002 0004 0007 0008 0011 0012 0013,ours 3a24d2c,29471,55.6,bad 0
+patch,h4_ours_safe_p0003,arch_8x8,8x8,32x16,4,4,run_kernel (8x8 group),1 / FP16,safe + 0003,ours 3a24d2c,29471,55.6,bad 0
+patch,h4_ours_safe_p0003_0005,arch_8x8,8x8,32x16,4,4,run_kernel (8x8 group),1 / FP16,safe + 0003 + 0005,ours 3a24d2c,29471,55.6,bad 0
+patch,h4_ours_safe_p0006,arch_8x8,8x8,32x16,4,4,run_kernel (8x8 group),1 / FP16,safe + 0006,ours 3a24d2c,29471,55.6,bad 0
+patch,h4_ours_safe_p0009,arch_8x8,8x8,32x16,4,4,run_kernel (8x8 group),1 / FP16,safe + 0009,ours 3a24d2c,29471,55.6,bad 0
+patch,h4_ours_safe_p0010,arch_8x8,8x8,32x16,4,4,run_kernel (8x8 group),1 / FP16,safe + 0010,ours 3a24d2c,38432,42.6,bad 0
+patch,h4_ours_p13_full,arch_8x8,8x8,32x16,4,4,run_kernel (8x8 group),1 / FP16,"60bd4a7, full series 0001-0013",ours 3a24d2c,38432,42.6,bad 0
+patch,h64_ours_p13_minus0010,arch_8x8,8x8,32x16,64,64,run_kernel (8x8 group),1 / FP16,60bd4a7 minus 0010 (loo-0010),ours 3a24d2c,349955,74.9,bad 0
+patch,h1arch_h4_ours_safe,arch_h1,8x8,32x32,4,4,run_kernel (8x8 group),1 / FP16,safe,ours 3a24d2c,24387,33.6,bad 0
+patch,h1arch_h4_ours_safe_p0010,arch_h1,8x8,32x32,4,4,run_kernel (8x8 group),1 / FP16,safe + 0010,ours 3a24d2c,36306,22.6,bad 0

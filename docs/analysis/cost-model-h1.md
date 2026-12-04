@@ -98,7 +98,7 @@ The search space is larger than two settings, so a model is needed to choose wha
 ```mermaid
 flowchart LR
   S["GEMM shape"] --> E["enumerate valid settings<br/>tiles 32-256, scales 1-8, groups, split;<br/>L1 fits, padded work <= 2.5x"]
-  E --> M["rank with kernel_model<br/>(estimate)"]
+  E --> M["rank with kernel_model or S5<br/>(estimate)"]
   M -->|"top N + K-tile variants<br/>+ best of each scale"| SIM["GVSoC runs<br/>with output check"]
   U["upstream opt() settings"] --> SIM
   TR["transposed GEMM<br/>(where block fill < 1)"] --> SIM
@@ -108,15 +108,19 @@ flowchart LR
 | | upstream | ours |
 | --- | --- | --- |
 | candidates | rules give 1-2 | every valid setting (hundreds to thousands per shape) |
-| filter | none | `kernel_model` ranking, top N simulated |
+| filter | none | model ranking (`kernel_model` for the baseline plans, the S5 model for the region sweep), top N simulated |
 | decision | fastest simulated | fastest simulated that passes the output check |
 | needs a cost model | no | yes, for ranking only |
 
 Rules for the W1 preset (`infra/kernel-runs/final_runs.py`): per kernel, the fastest checked run over every result set (stage-1 sweeps, upstream settings, transposed GEMM, pipelined Eltwise), re-run once on the current kernel build, then written to `constants.yaml` by `to_constants.py`. A run with wrong output is never a pick.
 
-## 3. The model (`workload_modeling/kernel_model.py`)
+Two ranking models exist (section 3). The switch is `gemm_sweep.RANK_MODEL` / `model_ns(..., model=)` for GEMM and `plan_sweep.ATTN_RANK` / `attn_space(..., rank=)` for FlatAttention. Both default to today's ranking (`kernel_model`, padded work per busy cluster), so the baseline plans h1_plan and h1_psweep keep their candidate lists (`tests/test_region.py`); the region sweep (plan steps S6, S7) passes `s5`.
 
-One model, used by the GEMM sweeps to rank candidates (`gemm_sweep.model_ns`) and by the kernel explorer (model time in the candidate tooltips, the block fill in the MFU split).
+## 3. The models
+
+### 3.1 kernel_model (`workload_modeling/kernel_model.py`): the baseline plans' ranking
+
+Used by the GEMM sweeps of the baseline plans to rank candidates (`gemm_sweep.model_ns`, default) and by the kernel explorer (model time in the candidate tooltips, the block fill in the MFU split).
 
 **RedMulE call.** The simulator's rule (1.4) plus a fixed overhead per call, clock `f`:
 
@@ -156,13 +160,111 @@ c_o = \frac{t_{busy}}{M_{it} N_{it} K_{it}}\,f - T_{array}(m_t, n_t, k_t)
 
 median 160 cycles; 29 of 30 runs within 160 ± 15 cycles (range 160 to 256). The array part follows the simulator's rule exactly; the overhead is constant per call whatever the tile.
 
-Not modelled: NoC broadcast and reduction traffic, barriers, pipeline fill and drain, the store of the last tile. These are why the absolute times are short (section 5).
+Not modelled in kernel_model: NoC broadcast and reduction traffic, barriers, pipeline fill and drain, the store of the last tile. These are why its absolute times are short (section 5.1); the S5 model (3.2) adds them.
 
 **MFU split** in the kernel explorer (measured MFU, with the model's block fill):
 
 ```math
 \text{MFU} = \underbrace{\frac{1}{\text{work ratio}}\, f_{array}}_{f_{pad}} \cdot \underbrace{\frac{\text{active clusters}}{64}}_{f_{occ}} \cdot f_{rest}
 ```
+
+### 3.2 S5 model, GEMM (`workload_modeling/cost_model.py` `gemm_ns`)
+
+Plan step S5 (`stage1-submesh-mapping.md` §5.4, §9.1). It follows one cluster through `SummaGEMMRun` (SummaGEMM.h): per output step `(m, n)` the first X / W tiles are loaded before any RedMulE call; each later K step's DMA (X load + row multicast, W load + column multicast, on the same DM core) overlaps the running call; every K step ends with a group barrier and a RedMulE wait; the Z tile is stored (splitK: reduced over the groups first) during the next step, and the last one after the loop by every storing cluster at once. Symbols as in 3.1; `L` NoC link bandwidth, `P_e` HBM peak of edge `e`, `b(r)` the bytes a row of `r` bytes moves in whole DRAM bursts.
+
+**Transfers.** A load of `B` bytes while `n` clusters load the same tensor from edge `e`, and a multicast:
+
+```math
+\mathrm{ld}(B, n, e) = \lambda_{dma} + \max\!\left(\frac{B}{L},\ \frac{n B}{P_e}\right),\qquad \mathrm{bc}(B) = \lambda_{bc} + \frac{B}{L}
+```
+
+with tile bytes `B_X = m_t b(2k_t)`, `B_W = k_t b(2n_t)`, `B_Z = m_t b(2n_t)`; X is loaded by `g s_y` clusters, W by `g s_x`:
+
+```math
+t_{dma} = \mathrm{ld}(B_X, g s_y, e_X) + [s_x{>}1]\,\mathrm{bc}(B_X) + \mathrm{ld}(B_W, g s_x, e_W) + [s_y{>}1]\,\mathrm{bc}(B_W),\qquad t_k = \max(t_{call},\ t_{dma})
+```
+
+**splitK reduction** of a Z tile over the groups, `ρ` = reductions sharing a link (groups numbered row-major on the region's group grid: along a column `s_y`, along a row `s_x`, both `max(s_x, s_y)`; read from the traces, 4.2):
+
+```math
+t_{red} = [\text{splitK}]\left(\lambda_{red} + \rho\,\frac{B_Z}{L}\right)
+```
+
+**Stores.** `n_last = s_x s_y` (splitK: group 0 only) or `g s_x s_y` clusters store the last tile at once; during the loop `store_step = ⌈s_x / K_it⌉` clusters per group row store per K step (`n_mid = n_last min(s_x, store_step) / s_x`). The part of a mid store not hidden behind the call:
+
+```math
+x_{mid} = \begin{cases} \max\!\left(0,\ \mathrm{ld}(B_Z, n_{mid}, e_Z) + t_{red} - \max(0, t_{call} - t_{dma})\right) & K_{it} > 1 \\ \mathrm{ld}(B_Z, n_{mid}, e_Z) + t_{red} & K_{it} = 1 \end{cases}
+```
+
+**Pipeline**, `S = M_it N_it` output steps, fitted constants `c_0` per call, `c_k` per K step, `c_mn` per output step, `c_{mn,red}` per splitK output step: since the race fix R-C5b of the region kernels (plan step S1, kernel `c4f8bcc`) every cluster waits for its RedMulE before the end-of-step global barrier of a splitK step, so the last call of the step no longer overlaps the barrier (fitted to the S2 reruns, 4.2):
+
+```math
+t_{pipe} = c_0 + S\left(t_{dma} + (K_{it}-1)\,t_k + t_{call}\right) + (S-1)\,x_{mid} + \mathrm{ld}(B_Z, n_{last}, e_Z) + t_{red} + c_k\, S K_{it} + c_{mn} S + c_{mn,red}\,[\text{splitK}]\, S
+```
+
+**HBM per edge.** Bytes the kernel moves: X and W tiles re-read per group and K step, Z written once (splitK by group 0), each row in whole bursts; tensors on the edge their run placed them (sweeps: X and Z west, W south; transposed and some plan runs: X south, `tensor_edges_h1.csv`):
+
+```math
+B_X = g\, S K_{it}\, s_y B_X^{tile},\quad B_W = g\, S K_{it}\, s_x B_W^{tile},\quad B_Z = g_Z\, S\, s_x s_y B_Z^{tile},\qquad t_{HBM} = \max_e \frac{\sum_{T \text{ on } e} B_T}{P_e}
+```
+
+**Time** (estimate):
+
+```math
+t = \max(t_{pipe},\ t_{HBM})
+```
+
+Cost: a few dozen arithmetic operations per candidate, closed form (thousands of candidates per shape in well under a second).
+
+### 3.3 S5 model, FlatAttention (`cost_model.attn_ns`)
+
+New (there was none: the sweeps ranked attention by padded work per busy cluster). From `flatcoll_run` (FlatAttention.h): rows of one KV head `Y = q_pad H_q / H_kv`, blocks `T_r = Y / B_r`, `T_c = kv_pad / B_c`, per-cluster slices `B_rs = B_r / s_y`, `B_cs = B_c / s_x`, `d = 64`; groups on region `R` and head rounds:
+
+```math
+G = \frac{|R|}{s_x s_y},\qquad \text{rounds} = \left\lceil \frac{H_{kv}}{G} \right\rceil,\qquad G_a = \left\lceil \frac{H_{kv}}{\text{rounds}} \right\rceil
+```
+
+`G_a` = busy groups: the region kernels give each group `⌈H_kv / G⌉` heads in group order and disable the groups after the last head (`region.attn_group_heads`, R-C9b), so `G_a` can be below `min(G, H_kv)` (5 heads on 4 groups: 3 busy). On the full-mesh runs both rules agree; on the W1 attention shapes over the 15 regions the S5 order of `attn_space` keeps every first choice (S5b check).
+
+Per iteration `(head, i, j)`: K and V slice loads (`B_KV = 2 B_cs d`, by `G_a s_x` clusters) and column multicast, score call `B_rs x B_cs x d` and output call `B_rs x d x B_cs`, row max and row sum reduction + broadcast when `s_x > 1`, Spatz softmax `σ` per score element:
+
+```math
+t_{kv} = 2\,\mathrm{ld}(B_{KV}, G_a s_x, e_K) - \lambda_{dma} + [s_y{>}1]\,\mathrm{bc}(2B_{KV}),\quad t_{comp} = t_{call}(B_{rs}, B_{cs}, d) + t_{call}(B_{rs}, d, B_{cs}) + [s_x{>}1]\, 2\left(\lambda_{red} + \lambda_{bc} + \frac{4 B_{rs}}{L}\right)
+```
+
+```math
+t_{it} = \begin{cases} t_{kv} + t_{comp} + \sigma B_{rs} B_{cs} & \text{collective} \\ \max(t_{kv},\ t_{comp},\ \sigma B_{rs} B_{cs}) & \text{async (two heads in flight)} \end{cases}
+```
+
+Per row block `(head, i)`: Q load (`B_Q = 2 B_rs d`, by `G_a s_y` clusters), row multicast and output row reduction when `s_x > 1`, O store:
+
+```math
+t_{row} = \mathrm{ld}(B_Q, G_a s_y, e_Q) + [s_x{>}1]\left(\mathrm{bc}(B_Q) + \lambda_{red} + \frac{s_x B_Q}{L}\right) + \mathrm{ld}(B_Q, G_a s_y, e_O)
+```
+
+```math
+t_{pipe} = c_a + \text{rounds}\cdot T_r\left(T_c\,(t_{it} + c_{it}) + t_{row} + c_{row}\right),\qquad t = \max\!\left(t_{pipe},\ \max_e \frac{B_e}{P_e}\right)
+```
+
+with HBM bytes Q and O `H_kv Y d · 2` each, K and V `H_kv T_r kv_pad d · 2` each (K / V re-read per row block).
+
+### 3.4 Region terms
+
+Every S5 function takes a `Region` (`workload_modeling.region`, plan step S4). The terms a region changes, each equal to the full-mesh behaviour at `FULL` (checked on the region runs in 5.4):
+
+* reachable edge bandwidth `min(P_e, κ links L)`, one NoC link per region row into the west edge and per region column into the south edge, `κ` fitted to the region runs (S5b; 1.25). The cap binds only on narrow sides: side 1: 160 B/ns, side 2: 320 B/ns, side 4: 512 B/ns, side 8: 512 B/ns (edge peak 512 B/ns); at `FULL` it equals `P_e`;
+* the splitK reduction factor `ρ` on the region's group grid (rule of 3.2, unchanged);
+* attention groups `G = |R| / (s_x s_y)`, head rounds and busy groups (exact from the kernel, not a fit).
+
+### 3.5 Row kernels (`cost_model.row_ns`)
+
+Row kernels run at default parameters (D7), so they need no ranking model; composing a region plan needs their time on each region. Each kernel deals rows round-robin over the region's clusters (`sw/common/region.h` `region_row_rank`; LayerNorm in blocks of 4 rows), so the busiest cluster has `n_loc = b ⌈⌈M / b⌉ / |R|⌉` rows (`b` = 4 for LayerNorm, else 1) of `N` elements each; per type:
+
+```math
+t_{row} = c_{type} + n_{loc}\, N\, e_{type}
+```
+
+`c` and `e` fitted per type on its 15 S3 runs (one W1 shape on 15 regions). For a W1 row key on a region the anchored form starts from the key's measured full-mesh time (S2 rerun) and adds only the extra rows: `t_8x8 + (n_loc(R) - n_loc(8x8)) N e_type` (`row_anchored_ns`); it covers shapes and ops the fit did not see. Estimates, for composition only, not for tuning.
 
 ## 4. Parameters
 
@@ -175,7 +277,7 @@ From `constants.yaml` `arch.h1` (the model reads nothing else). Label: measured 
 | `p` | `arch.h1.redmule_pipe` | 1 stage | measured | arch_h1.py:55 redmule_ce_pipe (GVSoC LightRedmule times a call in output blocks of redmule_h rows x redmule_w * (redmule_pipe + 1) columns (light_redmule.cpp init_redmule_meta_data)) |
 | `f` | `arch.h1.clock_hz` | 1.0e9 Hz | measured | GVSoC soft_hier_release pulp/pulp/chips/flex_cluster/flex_cluster.py (1 GHz cluster clock, as arch.stage1) |
 | `c_o` | `arch.h1.redmule_call_overhead` | 160 cycle | estimate | RedMulE busy time per call minus the array time, over the traced GEMM runs (trace_summary_h1.json); computed in workload_modeling/cost_model_doc.py Data.overhead_fit, shown in docs/analysis/cost-model-h1.md section 3 (per RedMulE call; used by workload_modeling.kernel_model (GEMM ranking model and kernel explorer)) |
-| `t_red` | `arch.h1.splitk_reduce_step` | 300 ns | estimate | gemm_smallm_sweep.py ranking model, 2026-11-21 (a guess, not fitted) (FlooNoC group reduction of one Z tile per N step in splitK; ranking only) |
+| `t_red` | `arch.h1.splitk_reduce_step` | 300 ns | estimate | gemm_smallm_sweep.py ranking model, 2026-11-21 (a guess, not fitted) (FlooNoC group reduction of one Z tile per N step in splitK; ranking only. Kept for kernel_model (the baseline plans); superseded by reduce_latency in the S5 model (workload_modeling.cost_model)) |
 | `n_ch` | `arch.h1.hbm_channels` | 16  | measured | arch_h1.py:69 hbm_chan_placement = [8,0,0,8] (8 west, 8 south); one controller per edge (num_node_per_ctrl = hbm_node_aliase = 8, XOR scrambling) |
 | `b_ch` | `arch.h1.hbm_bw_per_channel` | 64 GB/s | measured | as arch.stage1.hbm_bw_per_channel (DRAMSys MAX BW 64.00 GB/s per controller in every H1 run; memspec 2 pseudo-channels x 64 bit x 4000 MT/s) (16 channels x 64 = 1,024 GB/s; no upstream selection rule uses it (opt(), attn_auto and the deployment flow have no bandwidth term; only analyze_results.py's roofline plot does)) |
 | `` | `arch.h1.clusters_x` | 8  | measured | arch_h1.py:27 |
@@ -184,7 +286,132 @@ From `constants.yaml` `arch.h1` (the model reads nothing else). Label: measured 
 
 Derived: block 32 x 64 x 32; RedMulE peak 1,024 MAC/ns per cluster; HBM 1,024 GB/s. Sweep limits (driver constants, `gemm_sweep.py`): tiles 32-256 in steps of 32, scales (1, 2, 4, 8), L1 budget 352 KiB for the double buffers, padded work at most 2.5x.
 
+### 4.1 S5 model parameters
+
+Measured values from the arch file; fitted values (estimate) by `workload_modeling/cost_fit.py` from the committed results, in the order below. The page recomputes the fit and checks it against `constants.yaml` (last column).
+
+| symbol | key | value | label | fit now | source |
+| --- | --- | ---: | --- | ---: | --- |
+| `L` | `arch.h1.noc_link_bits` | 1024 bit | measured |  | arch_h1.py:75 |
+| `P_e` | `arch.h1.hbm_channels_west` | 8  | measured |  | arch_h1.py:69 hbm_chan_placement = [8,0,0,8] (west, north, east, south) |
+| `P_e` | `arch.h1.hbm_channels_south` | 8  | measured |  | arch_h1.py:69 hbm_chan_placement = [8,0,0,8] (west, north, east, south) |
+| `b` | `arch.h1.dram_burst` | 64 B | estimate | 64 | DRAM access granularity: of 32, 64 and 128 B, the size whose traffic model (each 2D row rounded up to whole bursts) has the smallest mean |error| against the measured kernel bytes per edge (hbm_bytes_h1.csv) of the 689 checked GEMM runs; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `λ_dma` | `arch.h1.dma_latency` | 87.5 ns | estimate | 87.5 | median over 136 HBM loads (one entry per tensor per distinct traced GEMM run, 68 runs, trace_dma_h1.json) of the transfer time minus max(bytes / NoC link, concurrent loaders x bytes / edge peak); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `λ_bc` | `arch.h1.bcast_latency` | 10.0 ns | estimate | 10 | median over 67 traced GEMM runs of the multicast time minus bytes / NoC link (trace_dma_h1.json); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `λ_red` | `arch.h1.reduce_latency` | 16.0 ns | estimate | 16 | median over 25 traced splitK runs of the group reduction time minus bytes x reduction factor / NoC link (trace_dma_h1.json); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_0` | `arch.h1.gemm_call_const` | 510 ns | estimate | 510.1 | weighted least squares (relative error) of the measured times of the 409 checked GEMM runs of the sweep sources (gemm_sweep, gemm_smallm, gemm_upstream, gemm_transpose) on the S5 pipeline terms, splitK times made post-fix (R-C5b: pre-fix time + gemm_mnstep_red x output steps, estimate; the sweep sources were not rerun), refit in S5b; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_k` | `arch.h1.gemm_kstep_sync` | 538 ns | estimate | 537.6 | same fit as gemm_call_const (409 sweep-source GEMM runs, post-fix splitK times); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_mn` | `arch.h1.gemm_mnstep_sync` | 820 ns | estimate | 819.6 | same fit as gemm_call_const (409 sweep-source GEMM runs, post-fix splitK times); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_mn,red` | `arch.h1.gemm_mnstep_red_sync` | 359 ns | estimate | 359 | R-C5b (S5b): median over the 20 distinct S2 rerun pairs attributed to R-C5b (results/region_regress_h1.csv: same setting before and after the splitK race fix, kernel c4f8bcc) of (new - old time) / output steps; new - old 3 to 1306 ns per pair; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_a` | `arch.h1.attn_call_const` | 2334 ns | estimate | 2334 | weighted least squares (relative error) of the measured times of the 42 checked attn_sweep runs on the S5 FlatAttention terms; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_it` | `arch.h1.attn_iter_const` | 3672 ns | estimate | 3672 | same fit as attn_call_const (42 attn_sweep runs); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_row` | `arch.h1.attn_row_const` | 0 ns | estimate | 0 | same fit as attn_call_const; clipped at 0 by the least squares (no per-row-block constant beyond the modelled Q load, O reduction and store); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `σ` | `arch.h1.attn_spatz_elem` | 0.167 ns | estimate | 0.1669 | same fit as attn_call_const (42 attn_sweep runs); cross-check: Spatz busy time per score element in the traced attention runs (trace_summary_h1.json) is 0.156 to 0.281 ns; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `κ` | `arch.h1.edge_link_factor` | 1.25  | estimate | 1.25 | S5b: of kappa in 1, 1.25, ..., 4, the value with the smallest mean |model / measured - 1| over the 37 GEMM and FlatAttention region runs outside the small-group class (one-cluster or one-row GEMM groups with at most 8 active clusters, one-cluster attention groups; S3 smoke on 15 regions, S1 sanity runs that are not splitK; results/region_runs_h1.csv), all other constants fixed; with the small-group runs included the grid gives 2 (the two effects are confounded); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_rmsnorm` | `arch.h1.row_rmsnorm_const` | 774 ns | estimate | 773.7 | S5b: least squares (relative error) of t = c + n_loc N e over the 15 S3 runs of this row kernel (one W1 shape, 15 regions; results/region_runs_h1.csv); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_layernorm` | `arch.h1.row_layernorm_const` | 2833 ns | estimate | 2833 | S5b: least squares (relative error) of t = c + n_loc N e over the 15 S3 runs of this row kernel (one W1 shape, 15 regions; results/region_runs_h1.csv); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_activation` | `arch.h1.row_activation_const` | 682 ns | estimate | 682 | S5b: least squares (relative error) of t = c + n_loc N e over the 15 S3 runs of this row kernel (one W1 shape, 15 regions; results/region_runs_h1.csv); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_elt_default` | `arch.h1.row_elt_default_const` | 835 ns | estimate | 835.1 | S5b: least squares (relative error) of t = c + n_loc N e over the 15 S3 runs of this row kernel (one W1 shape, 15 regions; results/region_runs_h1.csv); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_elt_pipeline` | `arch.h1.row_elt_pipeline_const` | 816 ns | estimate | 815.9 | S5b: least squares (relative error) of t = c + n_loc N e over the 15 S3 runs of this row kernel (one W1 shape, 15 regions; results/region_runs_h1.csv); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `c_rope` | `arch.h1.row_rope_const` | 939 ns | estimate | 939.1 | S5b: least squares (relative error) of t = c + n_loc N e over the 15 S3 runs of this row kernel (one W1 shape, 15 regions; results/region_runs_h1.csv); workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `e_rmsnorm` | `arch.h1.row_rmsnorm_elem` | 1.1772 ns | estimate | 1.177 | same fit as row_rmsnorm_const; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `e_layernorm` | `arch.h1.row_layernorm_elem` | 0.5749 ns | estimate | 0.5749 | same fit as row_layernorm_const; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `e_activation` | `arch.h1.row_activation_elem` | 0.5854 ns | estimate | 0.5854 | same fit as row_activation_const; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `e_elt_default` | `arch.h1.row_elt_default_elem` | 0.6784 ns | estimate | 0.6784 | same fit as row_elt_default_const; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `e_elt_pipeline` | `arch.h1.row_elt_pipeline_elem` | 0.4828 ns | estimate | 0.4828 | same fit as row_elt_pipeline_const; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+| `e_rope` | `arch.h1.row_rope_elem` | 0.6858 ns | estimate | 0.6858 | same fit as row_rope_const; workload_modeling/cost_fit.py, shown in docs/analysis/cost-model-h1.md section 4 |
+
+Stored values match the fit (within rounding: 1 % or 0.5 ns).
+
+### 4.2 How each value was fitted
+
+1. **DRAM burst.** Mean |error| of the model's kernel bytes per edge against the measured bytes (`hbm_bytes_h1.csv`, 689 checked GEMM runs, both edges) for each burst size: 32 B: 0.7 %, 64 B: 0.4 %, 128 B: 11.0 %. Chosen: 64 B (64 B also equals 2 pseudo-channels x 64 bit x burst length 4 of the memspec). Error distribution per run source and edge with that burst (measured / model - 1):
+
+| source | edge | runs | median | p10 | p90 | min | max | |error| <= 2 % |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| gemm_smallm_sweep | south | 87 | 0.1 % | -0.0 % | 1.9 % | -0.0 % | 3.8 % | 80 |
+| gemm_smallm_sweep | west | 87 | 0.2 % | -0.1 % | 0.9 % | -0.6 % | 1.5 % | 87 |
+| gemm_sweep | south | 220 | 0.0 % | -0.1 % | 0.2 % | -1.9 % | 4.5 % | 213 |
+| gemm_sweep | west | 220 | 0.0 % | -0.1 % | 0.4 % | -1.2 % | 1.7 % | 220 |
+| gemm_transpose | south | 83 | 0.1 % | -0.1 % | 7.7 % | -0.5 % | 11.7 % | 59 |
+| gemm_transpose | west | 83 | 0.0 % | -0.1 % | 1.6 % | -0.7 % | 5.0 % | 81 |
+| gemm_upstream | south | 19 | 0.0 % | -0.1 % | 0.1 % | -0.2 % | 4.4 % | 18 |
+| gemm_upstream | west | 19 | 0.1 % | -0.2 % | 6.4 % | -0.4 % | 12.1 % | 13 |
+| plan_runs | south | 37 | -0.0 % | -0.1 % | 0.3 % | -0.4 % | 2.0 % | 37 |
+| plan_runs | west | 36 | 0.0 % | -0.2 % | 1.8 % | -0.6 % | 14.5 % | 33 |
+| plan_sweep | south | 243 | 0.0 % | -0.1 % | 0.2 % | -0.4 % | 2.1 % | 242 |
+| plan_sweep | west | 224 | 0.0 % | -0.1 % | 0.6 % | -2.2 % | 14.5 % | 220 |
+
+Over all 1358 (run, edge) pairs: 1303 within 2 %, 1335 within 5 %, largest 14.5 %. The remaining excess is on splitK and upstream settings with short or misaligned rows (k_t = 4, 45, 90; n_t = 80, 104) and on the transposed `241x2560x960` and `50x1600x720` (W rows of 64 B re-read across many groups): traffic the burst rule does not capture fully (inference).
+
+2. **Latencies** from the traced GEMM runs (`trace_dma_h1.json`, 68 distinct runs): `λ_dma` = median of (load time - max(B / L, n B / P_e)) over 136 (run, tensor) loads = 87.5 ns; `λ_bc` = median of (multicast time - B / L) over 67 runs = 10.0 ns; `λ_red` = median of (reduction time - ρ B / L) over 25 splitK runs = 16.0 ns. The reduction factor `ρ` (3.2) is read from the same traces: group reductions along a column run at about L / s_y, 2D ones at about L / max(s_x, s_y). Per traced splitK run (median reduction of the run; model = λ_red + ρ B / L):
+
+| setting | ρ | bytes | measured ns | model ns |
+| --- | ---: | ---: | ---: | ---: |
+| `splitK_x8y1g8` | 1 | 6,400 | 70 | 66 |
+| `splitK_x8y1g8` | 1 | 8,192 | 80 | 80 |
+| `splitK_x8y1g8` | 1 | 9,600 | 91 | 91 |
+| `splitK_x8y1g8` | 1 | 9,600 | 91 | 91 |
+| `splitK_x8y1g8` | 1 | 9,600 | 94 | 91 |
+| `splitK_x8y1g8` | 1 | 9,600 | 95 | 91 |
+| `splitK_x8y1g8` | 1 | 12,800 | 121 | 116 |
+| `splitK_x8y1g8` | 1 | 16,384 | 146 | 144 |
+| `splitK_x8y1g8` | 1 | 24,576 | 212 | 208 |
+| `splitK_x1y2g32` | 2 | 2,048 | 52 | 48 |
+| `splitK_x8y2g4` | 2 | 8,192 | 145 | 144 |
+| `splitK_x8y2g4` | 2 | 16,384 | 269 | 272 |
+| `splitK_x8y2g4` | 2 | 16,384 | 270 | 272 |
+| `splitK_x8y2g4` | 2 | 32,768 | 530 | 528 |
+| `splitK_x8y2g4` | 2 | 32,768 | 530 | 528 |
+| `splitK_x8y2g4` | 2 | 32,768 | 530 | 528 |
+| `splitK_x4y1g16` | 4 | 6,400 | 194 | 216 |
+| `splitK_x4y1g16` | 4 | 24,576 | 730 | 784 |
+| `splitK_x4y2g8` | 4 | 12,288 | 340 | 400 |
+| `splitK_x4y2g8` | 4 | 12,288 | 336 | 400 |
+| `splitK_x4y2g8` | 4 | 12,288 | 340 | 400 |
+| `splitK_x4y2g8` | 4 | 12,288 | 336 | 400 |
+| `splitK_x4y2g8` | 4 | 12,288 | 354 | 400 |
+| `splitK_x4y2g8` | 4 | 16,384 | 279 | 528 |
+| `splitK_x4y2g8` | 4 | 16,384 | 494 | 528 |
+
+This replaces the 300 ns guess `t_red` of kernel_model.
+
+3. **splitK after the race fix R-C5b** (S5b). The S2 rerun (`region_regress_h1.csv`) ran the plan picks with the region kernels; the splitK picks got slower because the first core now waits for RedMulE before the end-of-step global barrier. 20 distinct (setting, pre-fix time) pairs are attributed to R-C5b; per pair the difference new - old over the output steps `S`: 3 to 1306 ns, median **359 ns** = `c_mn,red` (median, not least squares, so the one large pair does not set it; a form `a S + b S K_it` lowers the mean error from about 200 to 150 ns, driven by the K_it = 24 pair alone, and is not used). The difference is not proportional to the call time (it exceeds it on `50x32x720`), so it is a step constant: barrier time no longer hidden behind the last call.
+
+| key | setting | build of the old run | S | K_it | old ns | new ns | new - old | model term |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `prefix.gemm_241x960x960_xfrom` | `splitK_x8y2g4_t128x128x64` | 70ccdd5+dirty | 1 | 4 | 12,717 | 12,720 | +3 | +359 |
+| `expert.gemm_50x320x720_zto_pZs` | `splitK_x4y1g16_t50x64x45` | 70ccdd5+dirty | 2 | 1 | 6,068 | 6,236 | +168 | +718 |
+| `expert.gemm_50x960x720_zto` | `splitK_x8y1g8_t128x64x90` | 70ccdd5+dirty | 2 | 1 | 9,491 | 9,810 | +319 | +718 |
+| `expert.gemm_50x960x720_zto` | `splitK_x8y1g8_t64x64x90` | 3a24d2c | 2 | 1 | 7,904 | 8,290 | +386 | +718 |
+| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | `splitK_x4y2g8_t128x64x32` | 70ccdd5+dirty | 2 | 2 | 10,526 | 10,929 | +403 | +718 |
+| `expert.gemm_50x720x960_xfrom` | `splitK_x4y2g8_t32x192x64` | 3a24d2c | 1 | 2 | 7,330 | 7,555 | +225 | +359 |
+| `expert.gemm_50x32x720` | `splitK_x1y2g32_t32x32x32` | 3a24d2c | 1 | 1 | 3,059 | 3,363 | +304 | +359 |
+| `expert.gemm_50x720x960_xfrom` | `splitK_x8y1g8_t128x96x64` | 70ccdd5 | 1 | 2 | 9,188 | 9,509 | +321 | +359 |
+| `prefix.gemm_241x960x960_zto` | `splitK_x8y2g4_t128x64x120` | 70ccdd5+dirty | 2 | 2 | 13,843 | 14,506 | +663 | +718 |
+| `expert.gemm_50x2048x720` | `splitK_x8y1g8_t50x128x90` | 3a24d2c | 2 | 1 | 11,937 | 12,648 | +711 | +718 |
+| `prefix.gemm_241x320x960_zto_pZs` | `splitK_x4y2g8_t128x64x120` | 70ccdd5+dirty | 2 | 1 | 10,345 | 11,070 | +725 | +718 |
+| `expert.gemm_50x2048x720` | `splitK_x8y2g4_t32x256x96` | 3a24d2c | 1 | 2 | 11,768 | 12,158 | +390 | +359 |
+| `expert.gemm_50x720x720` | `splitK_x8y1g8_t50x96x90` | 3a24d2c | 1 | 1 | 6,103 | 6,507 | +404 | +359 |
+| `expert.gemm_50x720x2048` | `splitK_x8y1g8_t50x96x128` | 3a24d2c | 1 | 2 | 10,712 | 11,135 | +423 | +359 |
+| `expert.gemm_50x720x32_pXs` | `splitK_x8y1g8_t50x96x4` | 3a24d2c | 1 | 1 | 3,754 | 4,178 | +424 | +359 |
+| `expert.gemm_50x720x720` | `splitK_x4y2g8_t32x192x96` | 3a24d2c | 1 | 1 | 6,031 | 6,462 | +431 | +359 |
+| `expert.gemm_50x720x1440` | `splitK_x8y1g8_t50x96x96` | 3a24d2c | 1 | 2 | 8,950 | 9,397 | +447 | +359 |
+| `expert.gemm_50x320x720_zto_pZs` | `splitK_x8y1g8_t50x64x96` | 3a24d2c | 1 | 1 | 4,383 | 4,832 | +449 | +359 |
+| `prefix.gemm_241x960x2560` | `splitK_x8y2g4_t128x128x128` | 3a24d2c | 1 | 5 | 20,728 | 21,319 | +591 | +359 |
+| `connector.gemm_192x960x12288` | `splitK_x8y2g4_t128x128x128` | 3a24d2c | 1 | 24 | 73,486 | 74,792 | +1,306 | +359 |
+
+The pre-fix splitK times are then made post-fix (estimate where not rerun): the 28 plan runs the S2 rerun repeated take their S2 time; the other 97 checked splitK runs (sweep sources and the plan candidates S2 did not rerun) take their pre-fix time plus `c_mn,red S`. Every fit and validation below uses these post-fix times unless marked S5a. The smallest pair (`241x960x960_xfrom`, +3 ns, K_it = 4) is not explained; code placement (M1, up to 7 %) and old builds of some pre-fix runs are part of the spread.
+
+4. **GEMM constants** `c_0, c_k, c_mn`: weighted least squares (relative error) of the post-fix times on the pipeline terms (with `c_mn,red S` in the base), over the 409 checked GEMM runs of the sweep sources (gemm_sweep, gemm_smallm_sweep, gemm_upstream, gemm_transpose); 409 rows used (runs whose model is HBM-bound are left out of the fit: 0); a negative coefficient is clipped at 0 and the rest refitted. The plan sources are not used (held out, 5.2). S5a (pre-fix times, `c_mn,red` a fourth free constant, clipped at 0) had `c_0` 539, `c_k` 538, `c_mn` 793 ns; S5b: 510, 538, 820 ns.
+
+5. **FlatAttention constants** `c_a, c_it, c_row, σ`: the same least squares over the 42 checked `attn_sweep` runs (`c_row` clipped at 0). Cross-check of `σ`: the Spatz busy time per score element in the traced attention runs (`trace_summary_h1.json`) is 0.156 to 0.281 ns (median 0.176, 12 runs), the fit gives 0.167 ns. The async form (Spatz overlapping RedMulE) rests on one checked async run in the training set (`12x1024x1024x64 async_s8x4_b1024x1024`); a second one (36 heads) is in the held-out plan runs.
+
+6. **Region terms** (S5b) on the region runs (`region_runs_h1.csv`, written by `cost_inputs.py` from the run folders: S3 smoke runs on 15 regions, S1 sanity runs at origin (0, 0) that are not splitK), all other constants fixed: `κ` = the value in 1, 1.25, ..., 4 with the smallest mean |model / measured - 1| over the GEMM and attention region runs (1: 6.2 %, 1.5: 5.8 %, 2: 6.3 %, 2.5: 6.4 %, 3: 6.5 %, 4: 6.7 %; chosen 1.25); row kernels: `c`, `e` per type by the step-4 least squares on the 15 S3 runs of the type.
+
 ## 5. Validation against the checked runs
+
+### 5.1 kernel_model
 
 409 checked GEMM runs (gemm_sweep, gemm_smallm_sweep, upstream settings, transposed runs on their run shape). A ranking model has to order the settings of one shape; its absolute level matters less.
 
@@ -220,11 +447,379 @@ Held-out check: 10 runs were added because kernel_model ranked them above the sh
 | `3072x768x3072` | 13 | 0.73 | 0.95 | 1.00 | 1.00 | 1.10 |
 | `3072x3072x768` | 12 | 0.92 | 0.93 | 1.00 | 1.00 | 1.32 |
 
+### 5.2 S5 model against kernel_model (GEMM, full mesh)
+
+**Before and after the R-C5b refit** (S5b). Sweep shapes: mean rank correlation and first choice within 6 % of the fastest, per shape (21 shapes, transposed runs left out); plan: the same per plan variant (held out); leave one shape out: GEMM constants refitted without the shape; clean plan: nothing fitted on plan runs (latencies from sweep traces, constants refitted). Post-fix times: S2 time where rerun, otherwise pre-fix + `c_mn,red S` (estimate, 4.2 step 3).
+
+| model and data | sweep corr. | sweep within 6 % | plan corr. | plan within 6 % | leave one out corr. | within 6 % | clean plan corr. | within 6 % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| S5a on pre-fix times (as published before S5b) | 0.943 | 19 / 21 | 0.862 | 26 / 31 | 0.944 | 19 / 21 | 0.859 | 27 / 31 |
+| S5a constants on post-fix times (leave-one-out / clean: free `c_mn,red` refits) | 0.942 | 18 / 21 | 0.860 | 28 / 31 | 0.945 | 18 / 21 | 0.851 | 28 / 31 |
+| S5b refit on post-fix times (stored) | 0.945 | 18 / 21 | 0.843 | 28 / 31 | 0.945 | 18 / 21 | 0.844 | 28 / 31 |
+
+The refit changes the ranking little: the R-C5b term adds the same `c_mn,red S` to the model and to the corrected times, so only splitK runs move against their Nosplit / splitN neighbours. The one first choice lost (`50x1600x720`, 19 to 18 of 21) is lost by the data change alone (S5a constants on post-fix times lose it too): its model pick is a splitK run whose post-fix time is now 9 % above the fastest. The plan rows are not fully held out for splitK any more: `c_mn,red` is the median over 20 plan picks rerun in S2, and those picks carry their S2 times.
+
+Per shape, S5b on post-fix times: mean rank correlation **0.95** (kernel_model 0.84 and S5a 0.94 on the pre-fix times); first choice within 6 % of the fastest on **18 of 21** shapes (kernel_model 17, S5a 19). Measured / model of each shape's fastest run: 0.68x to 1.07x (median 0.96x; kernel_model 1.1x to 13.1x). Plan acceptance (no worse than kernel_model: mean correlation >= 0.84, >= 17 of 21 within 6 %): **met**. These are training rows for the GEMM constants (and the traced runs for the latencies); the held-out checks follow the table.
+
+| shape | runs | rank corr. kernel_model | rank corr. S5a | rank corr. S5b | top choice kernel_model | top choice S5a | top choice S5b | measured / model kernel_model | measured / model S5b |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `50x32x720` | 7 | 0.61 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 5.84 | 1.07 |
+| `50x720x32` | 21 | 0.83 | 0.52 | 0.55 | 1.02 | 1.08 | 1.08 | 13.13 | 1.04 |
+| `50x720x720` | 30 | 0.92 | 0.96 | 0.97 | 1.03 | 1.03 | 1.03 | 4.48 | 0.96 |
+| `50x720x960` | 22 | 0.95 | 0.94 | 0.94 | 1.00 | 1.00 | 1.00 | 4.42 | 1.05 |
+| `50x720x1440` | 20 | 0.92 | 0.98 | 0.98 | 1.00 | 1.00 | 1.00 | 3.54 | 0.98 |
+| `50x720x2048` | 19 | 0.90 | 0.98 | 0.98 | 1.00 | 1.00 | 1.00 | 3.20 | 0.97 |
+| `50x960x720` | 17 | 0.88 | 0.97 | 0.98 | 1.02 | 1.02 | 1.02 | 4.05 | 0.99 |
+| `50x1600x720` | 21 | 0.81 | 0.87 | 0.87 | 1.12 | 1.06 | 1.09 | 2.24 | 0.71 |
+| `50x4096x720` | 25 | 0.70 | 0.93 | 0.94 | 1.26 | 1.04 | 1.04 | 1.76 | 0.68 |
+| `192x960x12288` | 11 | 0.65 | 0.94 | 0.94 | 1.00 | 1.00 | 1.00 | 1.38 | 0.76 |
+| `241x320x320` | 11 | 0.85 | 0.96 | 0.96 | 1.00 | 1.00 | 1.00 | 5.92 | 1.07 |
+| `241x320x960` | 13 | 0.88 | 0.98 | 0.98 | 1.00 | 1.00 | 1.00 | 3.27 | 0.96 |
+| `241x960x960` | 12 | 0.81 | 0.97 | 0.97 | 1.25 | 1.00 | 1.00 | 2.51 | 0.93 |
+| `241x960x2560` | 11 | 0.74 | 0.94 | 0.94 | 1.00 | 1.00 | 1.00 | 1.83 | 0.86 |
+| `241x2560x960` | 12 | 0.81 | 0.94 | 0.94 | 1.09 | 1.09 | 1.09 | 1.43 | 0.78 |
+| `1024x768x768` | 12 | 0.73 | 0.97 | 0.97 | 1.03 | 1.03 | 1.03 | 1.55 | 0.91 |
+| `1024x768x3072` | 12 | 0.97 | 0.99 | 0.99 | 1.00 | 1.00 | 1.00 | 1.17 | 0.92 |
+| `1024x3072x768` | 12 | 0.99 | 0.99 | 0.99 | 1.00 | 1.00 | 1.00 | 1.48 | 0.99 |
+| `3072x768x768` | 13 | 0.90 | 0.98 | 0.98 | 1.00 | 1.00 | 1.00 | 1.36 | 0.95 |
+| `3072x768x3072` | 13 | 0.95 | 0.99 | 0.99 | 1.00 | 1.00 | 1.00 | 1.10 | 0.92 |
+| `3072x3072x768` | 12 | 0.93 | 0.99 | 0.99 | 1.00 | 1.00 | 1.00 | 1.32 | 1.00 |
+
+kernel_model and S5a columns: pre-fix times (as in 5.1); S5b: post-fix times.
+
+![S5 model time against measured time for every checked GEMM run](cost-model-h1-scatter-s5.svg)
+
+First-choice misses of S5b: `50x720x32` 1.08x (S5b picks `splitN_x4y2g2_t32x96x32`, fastest `splitN_x4y2g4_t32x64x32`); `50x1600x720` 1.09x (S5b picks `splitK_x8y1g8_t64x224x96`, fastest `splitN_x4y1g16_t64x32x256`); `241x2560x960` 1.09x (S5b picks `splitN_s4g4_t64x160x192`, fastest `splitN_x8y2g4_t128x80x128`).
+
+**Held out** (S5b, post-fix times).
+
+* *Another run source* (the plan runs, `plan_runs_h1.csv` and `plan_sweep_h1.csv`: the plan's padded, head-major shapes, 280 checked GEMM runs, ranked per plan variant with at least 4 runs, 31 variants). The three GEMM constants are not fitted on them; the three latencies use the traces of plan runs too (38 of 68 distinct traced runs) and `c_mn,red` the S2 reruns of plan picks. With the stored parameters: mean rank correlation 0.84 for S5b against 0.60 for kernel_model; first choice within 6 % on 28 against 21 of 31; measured / model of the fastest run 0.77x to 1.25x (kernel_model 1.10x to 13.25x). With the latencies from the 30 sweep-source traces only (GEMM constants refitted): 0.84, 28 of 31 within 6 %. Those sweep-only latencies are `λ_dma` 96.2 ns, `λ_bc` 7.5 ns and `λ_red` -40.8 ns: the sweep traces hold only 6 reductions, all 2D, where `ρ = max(s_x, s_y)` overestimates the time, so the 1D part of the reduction rule rests on plan traces. The plan sweep's candidates were themselves chosen by kernel_model's ranking, which favours kernel_model here.
+* *Leave one shape out* (the GEMM constants refitted 21 times without the shape scored; burst, latencies and `c_mn,red` kept): mean rank correlation 0.95, first choice within 6 % on 18 of 21, measured / model of the fastest run 0.68x to 1.17x.
+
+**Which terms help** (same least squares where a variant has constants; post-fix times):
+
+| model | mean rank corr. (sweep shapes) | within 6 % | mean rank corr. (plan, held out) | within 6 % |
+| --- | ---: | ---: | ---: | ---: |
+| kernel_model (today) | 0.84 | 17 / 21 | 0.60 | 21 / 31 |
+| kernel_model + fitted sync constants | 0.93 | 18 / 21 | 0.70 | 20 / 31 |
+| S5 pipeline (DMA, multicast, reduction, store), no fitted constants | 0.85 | 13 / 21 | 0.65 | 27 / 31 |
+| S5 with the single-pool HBM term | 0.95 | 18 / 21 | 0.84 | 28 / 31 |
+| S5 (full) | 0.95 | 18 / 21 | 0.84 | 28 / 31 |
+
+Fitted synchronisation constants alone lift kernel_model on its own training shapes but not on the held-out plan runs; the transfer terms (load latency and edge contention, multicast, reduction, stores) alone do not rank better, together with the constants they do, on both sets. The per-edge HBM term changes no ranking on the full mesh (0 of 689 checked runs are HBM-bound in the model); its bytes match the counters (4.2) and it is kept for regions, where the reachable edge bandwidth drops.
+
+### 5.3 FlatAttention: S5 model against today's ranking
+
+Today's ranking (`plan_sweep.attn_space`, `attn_sweep.candidates`): padded work per busy cluster, then larger per-cluster blocks. Per shape (attn_sweep, training rows of the four constants) and per plan variant (plan_sweep attention rows, held out), runs with status ok and bad = 0, groups with at least 3 runs.
+
+| set | shape / variant | runs | rank corr. padded work | rank corr. S5 | top choice padded work | top choice S5 | measured / model S5 (fastest) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| attn_sweep | `12x1024x1024x64` | 10 | 0.83 | 0.88 | 1.44 | 1.00 | 0.95 |
+| attn_sweep | `15x241x241x64` | 10 | 0.88 | 0.84 | 1.00 | 1.00 | 0.99 |
+| attn_sweep | `15x50x241x64` | 11 | 0.63 | 0.93 | 1.00 | 1.00 | 1.03 |
+| attn_sweep | `15x50x291x64` | 11 | 0.45 | 0.95 | 1.00 | 1.00 | 0.94 |
+| plan_sweep (held out) | `expert.flatattention_15x50x241x64@64x256` | 4 | 0.40 | 1.00 | 1.00 | 1.00 | 1.03 |
+| plan_sweep (held out) | `expert.flatattention_15x50x291x64@64x320` | 4 | 0.40 | 0.60 | 1.13 | 1.13 | 1.01 |
+| plan_sweep (held out) | `expert.flatattention_15x50x291x64@64x384` | 4 | 1.00 | 0.80 | 1.00 | 1.00 | 0.95 |
+| plan_sweep (held out) | `prefix.flatattention_15x241x241x64@256x256` | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 0.99 |
+| plan_sweep (held out) | `prefix.flatattention_15x241x241x64@256x288` | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 0.96 |
+| plan_sweep (held out) | `vision.flatattention_12x1024x1024x64@1024x1024` | 5 | 1.00 | 1.00 | 1.00 | 1.00 | 0.95 |
+| plan_sweep (held out) | `vision.flatattention_36x1024x1024x64@1024x1024` | 5 | 0.50 | 1.00 | 1.62 | 1.00 | 0.86 |
+| attn_sweep, mean | | | 0.70 | 0.90 | 3 / 4 within 6 % | 4 / 4 within 6 % | |
+| plan_sweep, mean | | | 0.76 | 0.91 | 5 / 7 within 6 % | 6 / 7 within 6 % | |
+
+Plan variants have 4 or 5 runs each, so their rank correlations move in large steps. The `12x1024x1024x64@1024x1024` variant repeats settings of attn_sweep (other run folders, same times), so it is not independent of the training rows; the others are other paddings or the 36-head call. The 5 checked attention rows of `plan_runs_h1.csv` are not used: that file has no padding or block columns for attention (they are only in each run folder's `attn_cfg.py`), and plan_sweep covers the same keys.
+
+### 5.4 Regions (S5b)
+
+Region runs: the S3 smoke runs (148 passing runs, one W1 shape per kernel type on 15 regions at origin (0, 0): GEMM `expert 50x720x720` Nosplit / splitN / splitK, FlatAttention `expert 15x50x241` collective, six row kernels at default parameters) and the S1 sanity runs at origin (0, 0) that are not splitK (10 runs on 2x4 and 4x4); settings as built from each run's `kernel_cfg.py` (`region_runs_h1.csv`; padding differs per setting, e.g. 50x768x768 for Nosplit x2y1). All runs use the region kernels (`aef360b`; S1: `b8aecc7` / `3eb5bb0`, before the splitK fix, so S1 splitK runs are left out). No new simulation.
+
+**Mean |model / measured - 1| per kernel type** (S3 runs). S5a: pre-fix constants with the stub edge term (`κ` = 1); before: S5b constants, `κ` = 1; after: stored parameters (`κ` fitted, row-kernel model; in-sample: `κ` and the row constants are fitted on these runs); anchored: row kernels from their S2 full-mesh time (3.5). Held-out region points: none for GEMM / attention, the two S1 RMSNorm runs for row kernels.
+
+| type | runs | S5a | before region terms | after | anchored |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| gemm_nosplit | 15 | 8.5 % | 8.6 % | 8.5 % | - |
+| gemm_splitN | 14 | 11.0 % | 11.0 % | 8.9 % | - |
+| gemm_splitK | 14 | 9.8 % | 12.7 % | 9.3 % | - |
+| attn | 15 | 11.6 % | 11.6 % | 10.9 % | - |
+| rmsnorm | 15 | - | - | 1.3 % | 1.4 % |
+| layernorm | 15 | - | - | 0.4 % | 2.9 % |
+| activation | 15 | - | - | 2.8 % | 3.5 % |
+| elt_default | 15 | - | - | 1.5 % | 3.1 % |
+| elt_pipeline | 15 | - | - | 3.1 % | 6.2 % |
+| rope | 15 | - | - | 4.9 % | 5.7 % |
+| S1 sanity (GEMM, attention, RMSNorm) | 10 | | 6.5 % | 5.5 % | |
+
+**Ranking on a region** (D4: the model ranks, the simulator decides). Per S3 region the three GEMM runs of `50x720x720` (Nosplit, splitN, splitK, each kernel_model's best of its strategy; 1x1 has Nosplit only): regions where the model's pick is the measured fastest, within 6 %, and the mean 3-point rank correlation. Three points per region; S6 (every legal candidate) is the real check. Attention has one setting per region in S3, so no ranking check until S6.
+
+| model | regions | pick = fastest | pick within 6 % | mean rank corr. (3 points) |
+| --- | ---: | ---: | ---: | ---: |
+| kernel_model | 14 | 12 | 12 | 0.86 |
+| S5a | 14 | 12 | 12 | 0.93 |
+| S5b, `κ` = 1 | 14 | 12 | 12 | 0.93 |
+| S5b (stored) | 14 | 12 | 12 | 0.93 |
+
+**Edge bandwidth a region reaches.** Measured kernel bytes per edge over the run time stay below the S5a stub `min(P_e, links L)` on every S3 run (largest 0.62 of it, splitN on 1x8 and 1x4): an average over the run cannot show a peak cap, it only does not contradict it. The model's traffic matches the counters on every S3 GEMM run (largest per-edge error 1.3 %). The check that tells the forms apart is the run time where the edge term binds in the model: on 17 GEMM / attention runs (regions with a side of 1 or 2), median measured / model - 1 and mean |model / measured - 1|: stub (`κ` = 1) -12.9 %, 14.5 %; no edge cap at all 4.5 %, 9.9 % (up to 1.40x under-predicted); `κ` = 1.25 -9.0 %, 10.4 %; the runs the edge term does not touch: -3.2 %. Most runs where the edge term binds have one-cluster or one-row groups, which sit low for another reason (sync paragraph below); fitted on all region runs the grid gives `κ` = 2, on the runs outside that class 1.25 (stored; 4.2 step 6). So a region reaches somewhat more than one link per region row (west) or column (south); with `κ` = 1.25 the cap binds only on sides of 1 and 2 (estimate; which NoC paths carry it is not modelled).
+
+**Reduction factor ρ on the region's group grid.** The S3 runs have no traces, so ρ shows only in the total time. splitK runs on S3 with ρ > 1 (the rest have ρ = 1): 8x4 `splitK_x4y1g8_t64x192x96` ρ = 4: measured / model 0.99 (ρ = 1: 1.07); 8x2 `splitK_x4y1g4_t64x192x192` ρ = 4: measured / model 0.96 (ρ = 1: 1.02); 8x1 `splitK_x4y1g2_t64x192x192` ρ = 4: measured / model 0.89 (ρ = 1: 0.94); 4x1 `splitK_x2y1g2_t64x192x192` ρ = 2: measured / model 0.91 (ρ = 1: 0.92). The reduction is a small part of these runs; both forms are within the spread of the other region runs. Consistent with the rule, not isolated by these runs (S6 traces could).
+
+**Do the fitted sync constants depend on group or region size?** GEMM measured / model (after) by group shape and active clusters (`g s_x s_y`), S3 and S1 runs:
+
+| group | active clusters | runs | median | min | max | residual per K step, median (ns) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 cluster | <= 8 | 14 | 0.89 | 0.88 | 0.95 | -494 |
+| 1 row (s_y = 1) | <= 8 | 8 | 0.87 | 0.82 | 0.95 | -386 |
+| 1 row (s_y = 1) | >= 16 | 5 | 0.99 | 0.87 | 1.04 | -88 |
+| 2D | <= 8 | 14 | 0.98 | 0.94 | 1.12 | -59 |
+| 2D | >= 16 | 7 | 1.10 | 0.90 | 1.23 | +219 |
+
+Groups of one cluster or one row with at most 8 active clusters run faster than the model (median 0.89, residual about 493 ns per K step against `c_k` = 538 ns); 2D groups and groups with 16 or more active clusters sit at median 0.99. The full-mesh runs do not show it: splitting `c_k` by multicast direction on the sweep sources gives `c_k0` 488, `+[s_x > 1]` 34, `+[s_y > 1]` 26 ns, i.e. no group-shape dependence (on the full mesh one-cluster groups come with 64 groups and heavy edge contention, so the two causes are confounded there). **Not fitted; open for a decision.** It is a consistent offset of about 11 % on one GEMM shape, defined on the same runs it would be fitted to, with no held-out run, and confounded with `κ` (both act on the same narrow regions); its cause (cheap synchronisation in small groups or a smaller transfer cost per load when few clusters share an edge) is not isolated. A joint fit (`κ` and a factor on `c_k` for this class; option, not stored) gives `κ` 1.5, the class paying 0.25 of `c_k`, mean error 5.8 % on the GEMM / attention region runs against 9.1 % stored; S6 runs (other shapes, traces) should decide. FlatAttention: s1x1 0.87; s2x1 0.94; s2x2 1.08; s4x1 1.01; s8x1 1.21 (median measured / model by group shape); with 5 head rounds and `s_x` >= 4: 4x1 `attn_s4x1_b192x256` 1.14, 8x1 `attn_s8x1_b192x256` 1.21: the per-round collective cost along `s_x` is under-counted when rounds repeat. The full-mesh training set has no `s_x = 1` setting, so `c_it` cannot be split there either; reported, not fitted. Ranking inside one region is what S6 checks.
+
+**Row kernels** (3.5). Fitted per type on the S3 runs:
+
+| type | S3 shape | c (ns) | e (ns per element) | S3 mean error | full-mesh runs of the op at other shapes: measured / model |
+| --- | --- | ---: | ---: | ---: | --- |
+| rmsnorm | rmsnorm 50x720 | 774 | 1.1772 | 1.3 % | 50x720 0.98, 241x960 0.88 |
+| layernorm | layernorm 1024x768 | 2833 | 0.5749 | 0.4 % | 1024x768 1.14, 3072x768 1.16 |
+| activation | silu 50x720 | 682 | 0.5854 | 2.8 % | 50x720 1.06 |
+| elt_default | bias 50x720 | 835 | 0.6784 | 1.5 % | 50x32 1.42, 50x720 1.09, 50x720 1.03, 1024x3072 0.96, 1024x768 1.08, 1024x768 0.96 |
+| elt_pipeline | bias 50x720 | 816 | 0.4828 | 3.1 % | 50x32 1.40, 50x720 1.16, 1024x3072 1.18, 1024x768 1.16, 1024x768 1.04, 3072x3072 1.17, 3072x768 1.59, 3072x768 1.01 |
+| rope | rope 64x960 | 939 | 0.6858 | 4.9 % | 50x320 1.02, 128x960 1.38, 64x960 1.10, 256x320 1.86, 256x960 1.52 |
+
+On its own shape the form `c + n_loc N e` holds within a few % from 1 to 50 rows per cluster (15 regions). Carried to other shapes at 8 x 8 (S2 reruns) it is off by up to 1.9x (RoPE view mode, pipelined Eltwise on `3072x768` with input and output on one edge, where the HBM edge, absent from the row model, binds), which is why composition uses the anchored form: each W1 key's own full-mesh time plus the per-row cost of the extra rows. Held out: the two S1 RMSNorm runs (2x4, 4x4): 2x4 0.98 (anchored 0.98), 4x4 1.01 (anchored 1.02) (measured / model).
+
+**Every region run** (measured / model; before = `κ` 1, after = stored parameters):
+
+| src | region | type | setting | measured ns | S5a | before | after | anchored |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| s3 | 4x8 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,683 | 0.98 | 0.98 | 0.98 | - |
+| s3 | 8x4 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,386 | 0.97 | 0.97 | 0.97 | - |
+| s3 | 2x8 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,705 | 0.98 | 0.98 | 0.98 | - |
+| s3 | 4x4 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,672 | 0.98 | 0.98 | 0.98 | - |
+| s3 | 8x2 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,761 | 0.98 | 0.98 | 0.98 | - |
+| s3 | 1x8 | gemm_nosplit | `Nosplit_x1y1g1_t64x192x256 @64x768x768` | 48,191 | 0.89 | 0.89 | 0.89 | - |
+| s3 | 2x4 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,707 | 0.98 | 0.98 | 0.98 | - |
+| s3 | 4x2 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,472 | 0.97 | 0.97 | 0.97 | - |
+| s3 | 8x1 | gemm_nosplit | `Nosplit_x8y1g1_t50x96x128 @50x768x768` | 11,001 | 0.84 | 0.84 | 0.85 | - |
+| s3 | 1x4 | gemm_nosplit | `Nosplit_x1y1g1_t64x192x256 @64x768x768` | 48,190 | 0.89 | 0.89 | 0.89 | - |
+| s3 | 2x2 | gemm_nosplit | `Nosplit_x2y2g1_t32x192x256 @64x768x768` | 20,956 | 0.99 | 0.99 | 0.99 | - |
+| s3 | 4x1 | gemm_nosplit | `Nosplit_x4y1g1_t50x96x128 @50x768x768` | 20,121 | 0.83 | 0.83 | 0.83 | - |
+| s3 | 1x2 | gemm_nosplit | `Nosplit_x1y1g1_t64x192x256 @64x768x768` | 48,193 | 0.89 | 0.89 | 0.89 | - |
+| s3 | 2x1 | gemm_nosplit | `Nosplit_x2y1g1_t50x96x128 @50x768x768` | 39,017 | 0.82 | 0.82 | 0.82 | - |
+| s3 | 1x1 | gemm_nosplit | `Nosplit_x1y1g1_t64x192x256 @64x768x768` | 47,877 | 0.89 | 0.88 | 0.88 | - |
+| s3 | 4x8 | gemm_splitN | `splitN_x4y2g4_t32x64x256 @64x1024x768` | 8,573 | 0.90 | 0.90 | 0.90 | - |
+| s3 | 8x4 | gemm_splitN | `splitN_x8y2g2_t32x64x256 @64x1024x768` | 8,344 | 0.91 | 0.91 | 0.91 | - |
+| s3 | 2x8 | gemm_splitN | `splitN_x2y2g4_t32x96x256 @64x768x768` | 13,458 | 1.13 | 1.13 | 1.23 | - |
+| s3 | 4x4 | gemm_splitN | `splitN_x2y2g4_t32x96x256 @64x768x768` | 10,639 | 1.11 | 1.11 | 1.11 | - |
+| s3 | 8x2 | gemm_splitN | `splitN_x2y2g4_t32x96x256 @64x768x768` | 10,275 | 0.97 | 0.97 | 1.01 | - |
+| s3 | 1x8 | gemm_splitN | `splitN_x1y2g4_t32x192x256 @64x768x768` | 14,957 | 0.84 | 0.84 | 0.94 | - |
+| s3 | 2x4 | gemm_splitN | `splitN_x2y2g2_t32x192x256 @64x768x768` | 13,329 | 1.01 | 1.01 | 1.09 | - |
+| s3 | 4x2 | gemm_splitN | `splitN_x2y2g2_t32x192x256 @64x768x768` | 11,366 | 0.99 | 0.99 | 1.01 | - |
+| s3 | 8x1 | gemm_splitN | `splitN_x1y1g8_t64x96x256 @64x768x768` | 12,096 | 0.81 | 0.81 | 0.89 | - |
+| s3 | 1x4 | gemm_splitN | `splitN_x1y1g4_t64x192x256 @64x768x768` | 14,983 | 0.88 | 0.88 | 0.95 | - |
+| s3 | 2x2 | gemm_splitN | `splitN_x1y1g4_t64x192x256 @64x768x768` | 13,631 | 0.89 | 0.89 | 0.92 | - |
+| s3 | 4x1 | gemm_splitN | `splitN_x1y1g4_t64x192x256 @64x768x768` | 14,112 | 0.91 | 0.91 | 0.93 | - |
+| s3 | 1x2 | gemm_splitN | `splitN_x1y1g2_t64x192x256 @64x768x768` | 24,970 | 0.86 | 0.86 | 0.88 | - |
+| s3 | 2x1 | gemm_splitN | `splitN_x1y1g2_t64x192x256 @64x768x768` | 24,903 | 0.89 | 0.88 | 0.89 | - |
+| s3 | 4x8 | gemm_splitK | `splitK_x4y1g8_t64x192x96 @64x768x768` | 7,102 | 1.10 | 1.04 | 1.04 | - |
+| s3 | 8x4 | gemm_splitK | `splitK_x4y1g8_t64x192x96 @64x768x768` | 7,292 | 1.04 | 0.99 | 0.99 | - |
+| s3 | 2x8 | gemm_splitK | `splitK_x2y1g8_t64x192x96 @64x768x768` | 10,636 | 0.86 | 0.81 | 0.87 | - |
+| s3 | 4x4 | gemm_splitK | `splitK_x4y1g4_t64x192x192 @64x768x768` | 8,231 | 1.07 | 1.02 | 1.02 | - |
+| s3 | 8x2 | gemm_splitK | `splitK_x4y1g4_t64x192x192 @64x768x768` | 8,465 | 0.98 | 0.94 | 0.96 | - |
+| s3 | 1x8 | gemm_splitK | `splitK_x1y1g8_t64x256x96 @64x768x768` | 19,176 | 0.88 | 0.84 | 0.91 | - |
+| s3 | 2x4 | gemm_splitK | `splitK_x2y1g4_t64x192x192 @64x768x768` | 12,433 | 0.84 | 0.80 | 0.85 | - |
+| s3 | 4x2 | gemm_splitK | `splitK_x4y1g2_t64x192x192 @64x768x768` | 9,535 | 0.98 | 0.94 | 0.95 | - |
+| s3 | 8x1 | gemm_splitK | `splitK_x4y1g2_t64x192x192 @64x768x768` | 9,850 | 0.90 | 0.88 | 0.89 | - |
+| s3 | 1x4 | gemm_splitK | `splitK_x1y1g4_t64x256x192 @64x768x768` | 22,550 | 0.85 | 0.82 | 0.88 | - |
+| s3 | 2x2 | gemm_splitK | `splitK_x2y1g2_t64x192x192 @64x768x768` | 16,380 | 0.91 | 0.87 | 0.89 | - |
+| s3 | 4x1 | gemm_splitK | `splitK_x2y1g2_t64x192x192 @64x768x768` | 16,537 | 0.94 | 0.90 | 0.91 | - |
+| s3 | 1x2 | gemm_splitK | `splitK_x1y1g2_t64x256x192 @64x768x768` | 28,200 | 0.89 | 0.85 | 0.88 | - |
+| s3 | 2x1 | gemm_splitK | `splitK_x1y1g2_t64x256x192 @64x768x768` | 28,465 | 0.94 | 0.91 | 0.92 | - |
+| s3 | 4x8 | attn | `attn_s4x1_b192x256 @64x256` | 12,384 | 1.00 | 1.00 | 1.00 | - |
+| s3 | 8x4 | attn | `attn_s4x1_b192x256 @64x256` | 12,465 | 1.01 | 1.01 | 1.01 | - |
+| s3 | 2x8 | attn | `attn_s2x1_b192x256 @64x256` | 14,701 | 0.91 | 0.91 | 0.92 | - |
+| s3 | 4x4 | attn | `attn_s2x1_b192x256 @64x256` | 14,612 | 0.94 | 0.94 | 0.94 | - |
+| s3 | 8x2 | attn | `attn_s2x1_b192x256 @64x256` | 14,787 | 0.92 | 0.92 | 0.93 | - |
+| s3 | 1x8 | attn | `attn_s1x1_b192x128 @64x256` | 23,446 | 0.84 | 0.84 | 0.85 | - |
+| s3 | 2x4 | attn | `attn_s1x1_b192x128 @64x256` | 22,573 | 0.84 | 0.84 | 0.85 | - |
+| s3 | 4x2 | attn | `attn_s1x1_b192x128 @64x256` | 23,082 | 0.87 | 0.87 | 0.87 | - |
+| s3 | 8x1 | attn | `attn_s8x1_b192x256 @64x256` | 55,821 | 1.21 | 1.21 | 1.21 | - |
+| s3 | 1x4 | attn | `attn_s1x1_b192x128 @64x256` | 43,511 | 0.84 | 0.84 | 0.85 | - |
+| s3 | 2x2 | attn | `attn_s1x1_b192x128 @64x256` | 43,353 | 0.86 | 0.86 | 0.87 | - |
+| s3 | 4x1 | attn | `attn_s4x1_b192x256 @64x256` | 56,495 | 1.14 | 1.14 | 1.14 | - |
+| s3 | 1x2 | attn | `attn_s1x1_b192x128 @64x256` | 64,181 | 0.86 | 0.86 | 0.87 | - |
+| s3 | 2x1 | attn | `attn_s2x1_b192x256 @64x256` | 66,912 | 1.01 | 1.01 | 1.01 | - |
+| s3 | 1x1 | attn | `attn_s1x1_b192x128 @64x256` | 106,859 | 0.89 | 0.89 | 0.89 | - |
+| s1 | 4x4 | attn | `attn_s2x2_b192x128 @64x128` | 9,684 | 1.02 | 1.02 | 1.02 | - |
+| s1 | 4x4 | attn | `attn_s2x2_b192x128 @64x128` | 17,711 | 1.08 | 1.08 | 1.08 | - |
+| s1 | 2x4 | attn | `attn_s2x2_b192x128 @64x128` | 25,844 | 1.11 | 1.11 | 1.11 | - |
+| s3 | 4x8 | rmsnorm | `rmsnorm 50x720` | 2,414 | - | - | 0.98 | 0.99 |
+| s3 | 8x4 | rmsnorm | `rmsnorm 50x720` | 2,499 | - | - | 1.01 | 1.02 |
+| s3 | 2x8 | rmsnorm | `rmsnorm 50x720` | 4,211 | - | - | 1.01 | 1.02 |
+| s3 | 4x4 | rmsnorm | `rmsnorm 50x720` | 4,211 | - | - | 1.01 | 1.02 |
+| s3 | 8x2 | rmsnorm | `rmsnorm 50x720` | 4,259 | - | - | 1.02 | 1.03 |
+| s3 | 1x8 | rmsnorm | `rmsnorm 50x720` | 6,818 | - | - | 1.02 | 1.02 |
+| s3 | 2x4 | rmsnorm | `rmsnorm 50x720` | 6,560 | - | - | 0.98 | 0.98 |
+| s3 | 4x2 | rmsnorm | `rmsnorm 50x720` | 6,560 | - | - | 0.98 | 0.98 |
+| s3 | 8x1 | rmsnorm | `rmsnorm 50x720` | 6,692 | - | - | 1.00 | 1.00 |
+| s3 | 1x4 | rmsnorm | `rmsnorm 50x720` | 11,622 | - | - | 0.99 | 0.99 |
+| s3 | 2x2 | rmsnorm | `rmsnorm 50x720` | 11,821 | - | - | 1.00 | 1.00 |
+| s3 | 4x1 | rmsnorm | `rmsnorm 50x720` | 11,735 | - | - | 1.00 | 1.00 |
+| s3 | 1x2 | rmsnorm | `rmsnorm 50x720` | 21,862 | - | - | 1.00 | 1.00 |
+| s3 | 2x1 | rmsnorm | `rmsnorm 50x720` | 21,973 | - | - | 1.00 | 1.00 |
+| s3 | 1x1 | rmsnorm | `rmsnorm 50x720` | 44,096 | - | - | 1.02 | 1.02 |
+| s1 | 4x4 | rmsnorm | `rmsnorm 50x720` | 4,211 | - | - | 1.01 | 1.02 |
+| s1 | 2x4 | rmsnorm | `rmsnorm 50x720` | 6,560 | - | - | 0.98 | 0.98 |
+| s3 | 4x8 | layernorm | `layernorm 1024x768` | 16,841 | - | - | 0.99 | 0.92 |
+| s3 | 8x4 | layernorm | `layernorm 1024x768` | 17,131 | - | - | 1.01 | 0.93 |
+| s3 | 2x8 | layernorm | `layernorm 1024x768` | 30,924 | - | - | 0.99 | 0.95 |
+| s3 | 4x4 | layernorm | `layernorm 1024x768` | 30,886 | - | - | 0.99 | 0.95 |
+| s3 | 8x2 | layernorm | `layernorm 1024x768` | 31,040 | - | - | 1.00 | 0.96 |
+| s3 | 1x8 | layernorm | `layernorm 1024x768` | 59,794 | - | - | 1.01 | 0.98 |
+| s3 | 2x4 | layernorm | `layernorm 1024x768` | 59,489 | - | - | 1.00 | 0.98 |
+| s3 | 4x2 | layernorm | `layernorm 1024x768` | 59,622 | - | - | 1.00 | 0.98 |
+| s3 | 8x1 | layernorm | `layernorm 1024x768` | 59,507 | - | - | 1.00 | 0.98 |
+| s3 | 1x4 | layernorm | `layernorm 1024x768` | 115,963 | - | - | 1.00 | 0.99 |
+| s3 | 2x2 | layernorm | `layernorm 1024x768` | 115,658 | - | - | 1.00 | 0.99 |
+| s3 | 4x1 | layernorm | `layernorm 1024x768` | 116,005 | - | - | 1.00 | 0.99 |
+| s3 | 1x2 | layernorm | `layernorm 1024x768` | 228,332 | - | - | 1.00 | 0.99 |
+| s3 | 2x1 | layernorm | `layernorm 1024x768` | 228,436 | - | - | 1.00 | 0.99 |
+| s3 | 1x1 | layernorm | `layernorm 1024x768` | 453,644 | - | - | 1.00 | 0.99 |
+| s3 | 4x8 | activation | `silu 50x720` | 1,543 | - | - | 1.01 | 0.97 |
+| s3 | 8x4 | activation | `silu 50x720` | 1,534 | - | - | 1.01 | 0.97 |
+| s3 | 2x8 | activation | `silu 50x720` | 2,299 | - | - | 0.97 | 0.95 |
+| s3 | 4x4 | activation | `silu 50x720` | 2,399 | - | - | 1.01 | 0.99 |
+| s3 | 8x2 | activation | `silu 50x720` | 2,400 | - | - | 1.01 | 0.99 |
+| s3 | 1x8 | activation | `silu 50x720` | 3,536 | - | - | 0.97 | 0.96 |
+| s3 | 2x4 | activation | `silu 50x720` | 3,548 | - | - | 0.98 | 0.96 |
+| s3 | 4x2 | activation | `silu 50x720` | 3,578 | - | - | 0.99 | 0.97 |
+| s3 | 8x1 | activation | `silu 50x720` | 3,788 | - | - | 1.04 | 1.02 |
+| s3 | 1x4 | activation | `silu 50x720` | 5,828 | - | - | 0.95 | 0.94 |
+| s3 | 2x2 | activation | `silu 50x720` | 6,326 | - | - | 1.03 | 1.02 |
+| s3 | 4x1 | activation | `silu 50x720` | 6,272 | - | - | 1.02 | 1.01 |
+| s3 | 1x2 | activation | `silu 50x720` | 10,703 | - | - | 0.95 | 0.95 |
+| s3 | 2x1 | activation | `silu 50x720` | 11,728 | - | - | 1.05 | 1.04 |
+| s3 | 1x1 | activation | `silu 50x720` | 22,750 | - | - | 1.05 | 1.04 |
+| s3 | 4x8 | elt_default | `bias 50x720` | 1,820 | - | - | 1.00 | 0.95 |
+| s3 | 8x4 | elt_default | `bias 50x720` | 1,851 | - | - | 1.02 | 0.96 |
+| s3 | 2x8 | elt_default | `bias 50x720` | 2,858 | - | - | 1.02 | 0.99 |
+| s3 | 4x4 | elt_default | `bias 50x720` | 2,729 | - | - | 0.98 | 0.94 |
+| s3 | 8x2 | elt_default | `bias 50x720` | 2,747 | - | - | 0.99 | 0.95 |
+| s3 | 1x8 | elt_default | `bias 50x720` | 4,303 | - | - | 1.01 | 0.99 |
+| s3 | 2x4 | elt_default | `bias 50x720` | 4,136 | - | - | 0.97 | 0.95 |
+| s3 | 4x2 | elt_default | `bias 50x720` | 4,191 | - | - | 0.99 | 0.96 |
+| s3 | 8x1 | elt_default | `bias 50x720` | 4,224 | - | - | 0.99 | 0.97 |
+| s3 | 1x4 | elt_default | `bias 50x720` | 7,138 | - | - | 0.99 | 0.98 |
+| s3 | 2x2 | elt_default | `bias 50x720` | 7,084 | - | - | 0.99 | 0.97 |
+| s3 | 4x1 | elt_default | `bias 50x720` | 7,252 | - | - | 1.01 | 0.99 |
+| s3 | 1x2 | elt_default | `bias 50x720` | 13,134 | - | - | 1.01 | 1.00 |
+| s3 | 2x1 | elt_default | `bias 50x720` | 13,248 | - | - | 1.02 | 1.01 |
+| s3 | 1x1 | elt_default | `bias 50x720` | 25,780 | - | - | 1.02 | 1.02 |
+| s3 | 4x8 | elt_pipeline | `bias 50x720` | 1,459 | - | - | 0.97 | 0.86 |
+| s3 | 8x4 | elt_pipeline | `bias 50x720` | 1,474 | - | - | 0.98 | 0.87 |
+| s3 | 2x8 | elt_pipeline | `bias 50x720` | 2,245 | - | - | 1.02 | 0.94 |
+| s3 | 4x4 | elt_pipeline | `bias 50x720` | 2,260 | - | - | 1.02 | 0.95 |
+| s3 | 8x2 | elt_pipeline | `bias 50x720` | 2,194 | - | - | 0.99 | 0.92 |
+| s3 | 1x8 | elt_pipeline | `bias 50x720` | 3,197 | - | - | 0.98 | 0.93 |
+| s3 | 2x4 | elt_pipeline | `bias 50x720` | 3,378 | - | - | 1.04 | 0.98 |
+| s3 | 4x2 | elt_pipeline | `bias 50x720` | 3,319 | - | - | 1.02 | 0.97 |
+| s3 | 8x1 | elt_pipeline | `bias 50x720` | 3,320 | - | - | 1.02 | 0.97 |
+| s3 | 1x4 | elt_pipeline | `bias 50x720` | 5,251 | - | - | 0.98 | 0.95 |
+| s3 | 2x2 | elt_pipeline | `bias 50x720` | 5,475 | - | - | 1.03 | 0.99 |
+| s3 | 4x1 | elt_pipeline | `bias 50x720` | 5,547 | - | - | 1.04 | 1.01 |
+| s3 | 1x2 | elt_pipeline | `bias 50x720` | 9,554 | - | - | 1.01 | 0.99 |
+| s3 | 2x1 | elt_pipeline | `bias 50x720` | 10,078 | - | - | 1.06 | 1.04 |
+| s3 | 1x1 | elt_pipeline | `bias 50x720` | 16,222 | - | - | 0.89 | 0.88 |
+| s3 | 4x8 | rope | `rope 64x960` | 2,353 | - | - | 1.04 | 0.98 |
+| s3 | 8x4 | rope | `rope 64x960` | 2,309 | - | - | 1.02 | 0.96 |
+| s3 | 2x8 | rope | `rope 64x960` | 3,553 | - | - | 0.99 | 0.95 |
+| s3 | 4x4 | rope | `rope 64x960` | 3,601 | - | - | 1.01 | 0.97 |
+| s3 | 8x2 | rope | `rope 64x960` | 3,364 | - | - | 0.94 | 0.90 |
+| s3 | 1x8 | rope | `rope 64x960` | 5,702 | - | - | 0.92 | 0.90 |
+| s3 | 2x4 | rope | `rope 64x960` | 6,510 | - | - | 1.05 | 1.02 |
+| s3 | 4x2 | rope | `rope 64x960` | 6,614 | - | - | 1.07 | 1.04 |
+| s3 | 8x1 | rope | `rope 64x960` | 5,817 | - | - | 0.94 | 0.91 |
+| s3 | 1x4 | rope | `rope 64x960` | 11,035 | - | - | 0.96 | 0.95 |
+| s3 | 2x2 | rope | `rope 64x960` | 12,491 | - | - | 1.09 | 1.07 |
+| s3 | 4x1 | rope | `rope 64x960` | 10,634 | - | - | 0.93 | 0.91 |
+| s3 | 1x2 | rope | `rope 64x960` | 23,802 | - | - | 1.08 | 1.07 |
+| s3 | 2x1 | rope | `rope 64x960` | 23,124 | - | - | 1.05 | 1.04 |
+| s3 | 1x1 | rope | `rope 64x960` | 43,196 | - | - | 1.00 | 1.00 |
+| s1 | 4x4 | gemm | `splitN_x2y2g4_t64x64x64 @128x512x128` | 4,761 | 1.10 | 1.10 | 1.10 | - |
+| s1 | 4x4 | gemm | `Nosplit_x4y2g1_t64x64x64 @256x256x128` | 8,161 | 1.12 | 1.12 | 1.12 | - |
+| s1 | 4x4 | gemm | `Nosplit_x4y4g1_t64x64x64 @256x256x128` | 4,510 | 1.11 | 1.11 | 1.11 | - |
+| s1 | 2x4 | gemm | `splitN_x1y2g4_t32x64x64 @64x256x128` | 3,684 | 0.99 | 0.99 | 1.00 | - |
+| s1 | 2x4 | gemm | `Nosplit_x2y4g1_t32x64x64 @256x128x128` | 6,903 | 1.03 | 1.03 | 1.03 | - |
+
+### 5.5 Upstream's rule against the S5 optimum (W1, 8 x 8)
+
+How far upstream's rule (section 1) is from the best setting, per W1 GEMM and FlatAttention key on the whole chip, at the plan's padding and HBM placement. The method follows Tensor Seeks Layout (`wiki://resources/hardware/tensor-seeks-layout.md`): the optimality gap is computed under the model, where the whole pool can be scored, and checked against measured runs, which split the gap from model error. Generated by `infra/kernel-runs/upstream_gap.py` (`results/upstream_gap_h1.csv`, no simulation).
+
+* **S5 optimum**: the best S5 time over the key's whole legal pool (`region_sweep.pool` on 8 x 8: tiles 32 to 256 in steps of 32, power-of-2 scales and groups, padded work <= 2.5x, the L1 budget, the plan's FlatAttention padding, the legality filters of `workload_modeling.region`). It is optimal under the model over this pool, not a hardware optimum, and S5 was fitted on many of these runs (4.2). Arch H1.
+* **Upstream**: `opt()` on the run's GEMM shape fitted to the plan (`plan_runs.fit`, up to 2 settings plus reshape tile variants), or `attn_opt` with its stage-1 fixes. Upstream simulates its settings and keeps the faster, so its model time is the best S5 time among them.
+* **Measured** times are on the fixed kernel (R-C5b): the S2b or S2 rerun of the same setting, else for splitK the stage-1 time plus `c_mn,red S` (marked †, estimate; 3 keys), else the stage-1 time (code placement moves those by up to 0.9 %). **Pick** = the revised h1_psweep pick (S2b), the fastest of our simulated top N. Upstream / pick is therefore a lower bound on upstream / the hardware optimum.
+
+**Result.** Upstream's rule lands on the S5 optimum for 8 of 26 keys (8 of 22 GEMM, 0 of 4 FlatAttention). On the other 18 its S5 time is 1.03x to 1.80x the optimum. Measured, upstream is within 2 % of our pick on 13 of 25 keys with a run. Counting keys hides where the time goes: keys differ in call count and length, and the loss sits in a few of them. Measured gap (count x (upstream - pick)) by key, largest first: `vision.flatattention_12x1024x1024x64` 1.89x, 2.38 ms (43%); `expert.flatattention_15x50x291x64` 1.75x, 0.85 ms (15%); `vision.gemm_1024x3072x768` 1.41x, 0.84 ms (15%); `expert.flatattention_15x50x241x64` 1.35x, 0.34 ms (6%); `expert.gemm_50x320x720_zto_pZs` 1.40x, 0.31 ms (6%); these 5 keys are 84% of the 5.6 ms.
+
+Composed over the keys (sum of count x time; row kernels and layout reshapes left out). Model columns: all keys; measured columns: the keys with the S5 optimum, upstream and the pick all measured, with the model ratio over the same keys for comparison:
+
+| kernels | keys | S5 optimum (model) | upstream (model) | upstream / optimum (model) | keys measured | S5 optimum (meas.) | upstream (meas.) | pick (meas.) | upstream / optimum, same keys (model) | upstream / pick (meas.) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| GEMM | 22 | 19.84 | 22.64 | 1.14x | 20 | 19.73 | 21.33 | 19.45 | 1.14x | 1.10x |
+| FlatAttention ‡ | 4 | 5.22 | 8.95 | 1.71x | 4 | 5.03 | 8.74 | 5.03 | 1.71x | 1.74x |
+| all | 26 | 25.06 | 31.58 | 1.26x | 24 | 24.76 | 30.07 | 24.48 | 1.26x | 1.23x |
+
+Times in ms; model times are estimates. ‡ two of the FlatAttention keys use `attn_opt`'s own padding (another layout, see the table below), so the FlatAttention row is not at the plan's padding throughout.
+
+Left out of the measured columns: `expert.gemm_50x720x32_pXs`, `expert.gemm_50x32x720` (upstream's setting or the S5 optimum not run in this plan). Model and measured ratios agree within each class: GEMM 1.14x (model) against 1.10x (measured), FlatAttention 1.71x against 1.74x. FlatAttention is 3.7 of the 5.6 ms measured gap. The S5 optimum, run, is 1.01x our pick.
+
+**Whole W1 call** (all 52 kernel keys of one SmolVLA policy call, row kernels included; composed = sum of count x measured time, estimate, no single end-to-end simulation): with our picks 33.11 ms; the same plan with upstream's GEMM and FlatAttention settings swapped in 38.71 ms, +5.60 ms or 1.17x. Row kernels (8.57 ms) are the same in both; `expert.gemm_50x32x720` has no upstream run and takes pick x model gap. Our pick bounds the optimum from above, so the hardware optimum is at most 33.11 ms and upstream's rule costs at least 5.60 ms per call at this plan. Upstream's full deployment plan h1_plan (39.65 ms, R-C5b revision, `baseline_rev`) is +0.94 ms from the swapped plan. Both plans have the same operators, HBM placement and reshapes (decision 2026-11-25); the difference is the head padding that upstream's `attn_opt` sets (expert query rows padded to 128 instead of 64, carried by the head-major expert GEMMs and RoPE) and the Eltwise schedule (h1_psweep may pick the pipelined one).
+
+**Where model and measurement disagree** (model gap and measured gap differ by more than 10 %; 6 keys): `prefix.gemm_241x320x960_zto_pZs` model 1.33x, measured 1.00x; `prefix.gemm_241x2560x960` model 1.21x, measured 1.00x; `expert.gemm_241x320x320_xfrom_zto_pXsZs` model 1.46x, measured 1.23x †; `expert.gemm_50x720x32_pXs` model 1.19x, measured 1.38x †; `expert.gemm_50x320x720_zto_pZs` model 1.59x, measured 1.40x †; `expert.gemm_50x2048x720` model 1.17x, measured 1.04x. These are model error on the candidates involved (TSL's split: measured = objective + model error), not a search gap.
+
+S5 optimum never simulated: `expert.gemm_50x720x32_pXs`.
+
+| key | count | pool | S5 optimum | µs (model) | upstream | µs (model) | rank | gap (model) | optimum µs (meas.) | upstream µs (meas.) | pick µs (meas.) | upstream / pick (meas.) |
+| --- | ---: | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `vision.gemm_1024x768x768` | 3 | 6,450 | `Nosplit_x8y8g1_t128x96x256` | 21.8 | `Nosplit_x8y8g1_t128x96x128` | 22.5 | 3 | 1.03x | 21.1 | 20.5 | 20.5 | 1.00x |
+| `vision.gemm_1024x768x768_zto` | 36 | 1,434 | `Nosplit_x8y8g1_t128x64x256` | 27.8 | `Nosplit_x8y8g1_t128x64x128` | 29.9 | 4 | 1.08x | 29.1 | 33.5 | 29.1 | 1.15x |
+| `vision.gemm_1024x768x768_zto_pZs` | 72 | 1,434 | `Nosplit_x8y8g1_t128x64x256` | 27.8 | `Nosplit_x8y8g1_t128x64x128` | 29.9 | 4 | 1.08x | 27.3 | 31.2 | 27.3 | 1.14x |
+| `vision.flatattention_12x1024x1024x64` | 36 | 120 | `attn_s8x4_b1024x1024_async` | 78.4 | `attn_s8x8_b1024x1024` | 141.1 | 18 | 1.80x | 74.3 | 140.3 | 74.3 | 1.89x |
+| `vision.gemm_1024x768x768_xfrom` | 36 | 1,211 | `Nosplit_x8y8g1_t128x96x64` | 26.0 | `Nosplit_x8y8g1_t128x96x64` | 26.0 | 1 | 1.00x | 25.0 | 25.0 | 25.0 | 1.00x |
+| `vision.gemm_1024x3072x768` | 36 | 8,868 | `Nosplit_x8y8g1_t128x192x192` | 57.0 | `Nosplit_x8y8g1_t128x96x128` | 79.6 | 59 | 1.40x | 56.4 | 79.6 | 56.4 | 1.41x |
+| `vision.gemm_1024x768x3072` | 36 | 6,951 | `Nosplit_x8y8g1_t128x96x256` | 64.9 | `Nosplit_x8y8g1_t128x96x128` | 71.9 | 8 | 1.11x | 59.8 | 60.9 | 59.8 | 1.02x |
+| `connector.gemm_192x960x12288` | 1 | 6,360 | `splitK_x8y2g4_t128x128x128` | 96.9 | `splitK_x8y2g4_t128x128x128` | 96.9 | 1 | 1.00x | 74.8 | 74.8 | 74.8 | 1.00x |
+| `prefix.gemm_241x960x960_zto` | 16 | 1,402 | `splitN_x4y4g4_t64x64x192` | 16.6 | `splitK_x8y2g4_t128x64x120` | 17.4 | 4 | 1.05x | 17.4 | 14.5 | 14.5 | 1.00x |
+| `prefix.gemm_241x320x960_zto_pZs` | 32 | 990 | `Nosplit_x8y8g1_t32x64x256` | 10.1 | `splitK_x4y2g8_t128x64x120` | 13.5 | 10 | 1.33x | 11.2 | 11.1 | 11.1 | 1.00x |
+| `prefix.flatattention_15x241x241x64` | 16 | 72 | `attn_s2x4_b768x256` | 17.3 | `attn_s2x4_b256x256` | 27.7 | 4 | 1.61x | 17.1 | 26.0 | 17.1 | 1.52x |
+| `prefix.gemm_241x960x960_xfrom` | 16 | 1,182 | `splitK_x8y2g4_t128x128x64` | 13.6 | `splitK_x8y2g4_t128x128x64` | 13.6 | 1 | 1.00x | 12.7 | 12.7 | 12.7 | 1.00x |
+| `prefix.gemm_241x2560x960` | 32 | 7,515 | `splitN_x4y4g4_t64x160x192` | 26.9 | `splitN_x8y2g4_t128x80x128` | 32.5 | 17 | 1.21x | 27.6 | 25.5 | 25.5 | 1.00x |
+| `prefix.gemm_241x960x2560` | 16 | 6,446 | `splitK_x8y2g4_t128x128x128` | 24.6 | `splitK_x8y2g4_t128x128x128` | 24.6 | 1 | 1.00x | 21.3 | 21.3 | 21.3 | 1.00x |
+| `expert.gemm_241x320x320_xfrom_zto_pXsZs` | 16 | 206 | `Nosplit_x8y8g1_t32x64x64` | 7.3 | `splitK_x4y2g8_t128x64x32` | 10.7 | 6 | 1.46x | 9.1 | 11.2 † | 9.1 | 1.23x |
+| `expert.gemm_50x720x32_pXs` | 10 | 172 | `splitN_x4y2g2_t32x96x32` | 2.8 | `splitK_x8y1g8_t50x96x4` | 3.3 | 49 | 1.19x | – | 4.1 † | 3.0 | 1.38x |
+| `expert.gemm_50x720x1440` | 10 | 2,848 | `splitK_x8y1g8_t50x96x96` | 9.4 | `splitK_x8y1g8_t50x96x96` | 9.4 | 1 | 1.00x | 9.4 | 9.4 | 9.4 | 1.00x |
+| `expert.gemm_50x720x720` | 10 | 2,461 | `splitK_x8y1g8_t50x96x90` | 6.1 | `splitK_x8y1g8_t50x96x90` | 6.1 | 1 | 1.00x | 6.5 | 6.5 | 6.5 | 1.01x |
+| `expert.gemm_50x960x720_zto` | 160 | 968 | `splitN_x8y2g2_t32x64x256` | 9.2 | `splitK_x8y1g8_t64x64x90` | 9.6 | 5 | 1.05x | 8.1 | 8.3 | 8.1 | 1.02x |
+| `expert.gemm_50x320x720_zto_pZs` | 160 | 580 | `splitK_x8y1g8_t50x64x96` | 5.0 | `splitK_x4y1g16_t50x64x45` | 7.9 | 30 | 1.59x | 4.8 | 6.8 † | 4.8 | 1.40x |
+| `expert.flatattention_15x50x291x64` | 80 | 12 | `attn_s4x1_b192x384` | 14.8 | `attn_s4x2_b128x384` ‡ | 26.5 | 5 | 1.79x | 14.1 | 24.6 | 14.1 | 1.75x |
+| `expert.flatattention_15x50x241x64` | 80 | 18 | `attn_s8x1_b192x256` | 11.7 | `attn_s2x2_b384x256` ‡ | 16.3 | 4 | 1.39x | 12.0 | 16.2 | 12.0 | 1.35x |
+| `expert.gemm_50x720x960_xfrom` | 160 | 751 | `splitK_x8y1g8_t64x96x64` | 7.7 | `splitK_x8y1g8_t64x96x64` | 7.7 | 1 | 1.00x | 7.8 | 7.8 | 7.6 | 1.04x |
+| `expert.gemm_50x2048x720` | 320 | 3,478 | `splitK_x8y1g8_t64x256x96` | 11.4 | `splitK_x8y1g8_t50x128x90` | 13.3 | 11 | 1.17x | 12.5 | 12.6 | 12.2 | 1.04x |
+| `expert.gemm_50x720x2048` | 160 | 2,969 | `splitK_x8y1g8_t50x96x128` | 11.4 | `splitK_x8y1g8_t50x96x128` | 11.4 | 1 | 1.00x | 11.1 | 11.1 | 11.1 | 1.00x |
+| `expert.gemm_50x32x720` | 10 | 73 | `splitK_x1y2g32_t32x32x32` | 3.2 | `splitK_x1y1g16_t50x32x45` | 3.3 | 5 | 1.04x | 3.4 | – | 3.4 | – |
+
+† splitK time corrected for R-C5b (estimate). ‡ outside the pool: `attn_opt` pads differently from the plan (another layout), scored with the same model; its measured run is in another plan variant of the key.
+
 ## 6. Limits and next steps
 
-* **Fixed costs.** No term for barriers, NoC collectives or pipeline fill: the fastest run of a shape takes 1.1x to 13.1x the model time, most for M = 50. Next: fit a per-kernel constant and a per-step synchronisation cost to the traced runs.
-* **splitK reduction.** `t_red` = 300 ns is a guess, not fitted; splitK runs are the most underestimated. Next: read the reduction time from traces of splitK picks.
-* **Correctness is not modelled.** splitK with idle clusters or more than 2 N steps per group gives wrong output (`wrong-output-runs-h1.md`); the model ranks such settings as if they worked, and only the output check removes them.
-* **FlatAttention has no model.** `attn_sweep.py` ranks by padded work per busy cluster; upstream's rule is 1.9x to 2.9x slower than the sweep's best. A FlatAttention model (RedMulE calls of the score and output GEMMs, Spatz softmax, NoC row reductions) would make the same split possible.
+* **Absolute level.** S5 is within 0.68x to 1.07x of the fastest run of each shape (kernel_model: 1.1x to 13.1x). Its synchronisation constants are fitted, not derived from the barrier implementation. On regions, groups of one cluster or one row with few active clusters run about 10 % faster than the model and FlatAttention with repeated head rounds and `s_x` >= 4 up to 21 % slower (5.4); both reported, not fitted.
+* **Region terms** (5.4): `κ` fitted on one GEMM shape and one attention shape per region; `ρ` on regions consistent but not isolated (no traces); the row-kernel model holds on its own shape, other shapes go through the anchored form. S6 (several shapes per stage, every legal candidate, traces) is the check of ranking on a region: first-choice gap and rank correlation per region.
+* **splitK times.** The sweep sources were not rerun after the race fix R-C5b; their splitK times are pre-fix times plus `c_mn,red S` (estimate, from 20 S2 pairs with a spread of 3 to 1306 ns).
+* **Async FlatAttention** rests on one checked async run (training) plus one held out.
+* **Kernel build.** The full-mesh constants come from runs of the kernels before the region branch, corrected for R-C5b (4.2 step 3); code placement moves times by up to 7 % (M1).
+* **Correctness is not modelled.** splitK with idle clusters or more than 2 N steps per group gives wrong output (`wrong-output-runs-h1.md`); the legality filters in `workload_modeling.region` remove such settings, the model ranks what remains.
+* **Upstream's FlatAttention rule** is 1.9x to 2.9x slower than the sweep's best (1.3); with the S5 model the split model-ranks / simulator-decides now covers attention too.
+* **Optimality gap under the model** (5.5): the S5 optimum is optimal under the model, not on hardware. The pick (best of our top N) bounds the hardware optimum only from above, so upstream / pick is a lower bound on upstream / optimum. A reference closer to the optimum needs runs the model did not choose: every candidate where the pool is small (FlatAttention, small expert GEMMs), model-independent random samples where it is large.
 * **Layouts.** Transposed GEMM times do not include producing X^T or consuming Z^T.
+* **The baseline plans keep kernel_model** (switch in section 2), so their candidate lists and the kernel explorer's model times are unchanged.
 

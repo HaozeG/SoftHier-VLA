@@ -56,8 +56,12 @@ the arch file path and SHA-256; the commit of GVSoC and of each nested submodule
 --untracked-files=no`; and the model folders softhier-mlir's `run_sim` picks at run time
 (whether `install/models_fast` and `install/models_fix` exist, a SHA-256 over their `.so` files,
 and the values of `SOFTHIER_MODEL_DIR` and `SOFTHIER_STOCK_MODELS`).
-It also records the GVSoC patch series: SHA-256 of `series` and the listed patches, the base commit, the expected
-tree and the tree of `HEAD`. `check` fails if the series files differ from the SHA-256 in `gvsoc-patches/expected`,
+It also records the GVSoC patch series: `omit` (patches the build leaves out, from the expectation's `OMIT`; `[]` for
+H1), `series_sha256` (SHA-256 of `series` and the patches actually applied, i.e. series minus omit),
+`series_sha256_all` (same over the full series), the base commit, the expected tree and the tree of `HEAD`.
+A hardware variant on its own tree uses `gvsoc-patches/expected.<arch stem>` (e.g. `expected.arch_h1b`: `OMIT=0010-...`).
+`check` fails if `OMIT` names a patch not in the series, if the applied-set SHA-256 differs from `SERIES_SHA256` in
+`gvsoc-patches/expected` (or the variant file),
 if `HEAD^{tree}` is not the expected tree (the tree of base + series), or if the base is not an ancestor of `HEAD`;
 commit ids of the applied patches do not matter, the tree does.
 Where the tree is: `SOFTHIER_HOME` (`infra/env.sh`) is the worktree's own `third_party/gvsoc` if it is initialised, otherwise one shared tree at `$SHVLA_DATA/gvsoc` that every worktree uses. `setup.sh` clones the shared tree (submodule URL, upstream base) when it is missing, then applies the series as for the submodule. `build_arch.sh` and every run take the tree's lock (`.shvla_lock`).

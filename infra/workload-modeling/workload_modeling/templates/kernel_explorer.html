@@ -114,6 +114,7 @@ svg .ink { fill: var(--text-primary); }
 .note.warn { border-left-color: var(--warning); }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; font-size: 13px; }
 .kv div:nth-child(odd) { color: var(--text-secondary); }
+.hbmBlock .factor { grid-template-columns: 56px 1fr 52px; }
 .factor { display: grid; grid-template-columns: 110px 1fr 56px; align-items: center; gap: 8px; margin: 3px 0; font-size: 13px; }
 .bar { height: 10px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--s1); border-radius: 0 4px 4px 0; }
@@ -146,6 +147,31 @@ details summary { cursor: pointer; color: var(--text-secondary); }
   </div>
 
   <div class="panes" id="panes"></div>
+
+  <div class="card" id="regionCard">
+    <h2>Region plan <span class="muted" style="font-weight:400">(stage1-submesh-mapping.md, W1)</span></h2>
+    <p class="sec" style="margin-top:0">Each operator alone on a cluster region R = Rx x Ry at (0, 0), the other clusters idle; h1_psweep's run keys, padding and HBM layout on every region. Per key the fastest checked run of the region sweep (<code>constants.yaml h1_region.&lt;R&gt;</code>) next to the 8 x 8 reference (the S2 rerun of the h1_psweep pick on the region kernels, <code>h1_region.ref_8x8</code>). Times measured; composed times are sums (estimate, no overlap). MFU against the region's peak (Rx x Ry clusters); BWU_traffic against the chip's edge peak. Results page: <code>docs/analysis/region-mapping-h1.md</code>.</p>
+    <div class="row" style="gap:10px;align-items:center"><span class="sec" style="margin:0">Hardware</span><div class="seg" id="regionHwSeg"></div></div>
+    <p class="sec" id="regionHwNote" style="display:none;border-left:3px solid var(--sel);padding-left:8px"></p>
+    <div class="seg chips" id="regionSeg"></div>
+    <div class="scroll" style="margin-top:10px"><table id="regionStages"></table></div>
+    <h3 style="margin:14px 0 2px">HBM utilization per stage and region <span class="muted" style="font-weight:400">(estimate)</span></h3>
+    <p class="sec" style="margin-top:0">BWU_traffic per edge: calls x measured kernel HBM bytes of each region's picks / (composed stage time x the chip's 512 GB/s edge peak, D9); a sum with no overlap, as the stage times. Each cell: west bar over south bar, bar length = share of the edge peak. Click a region header to select it.</p>
+    <div class="legend" id="regionHbmLegend"></div>
+    <div class="scroll"><table id="regionHbm"></table></div>
+    <h3 style="margin:14px 0 2px">By kernel class</h3>
+    <p class="sec" style="margin-top:0">Calls x measured time per class and stage, 8 x 8 reference above the selected region (shared scale); the table gives each class's share of the stage and its time on the region / at 8 x 8. Inside-kernel breakdown from traces: <code>docs/analysis/trace-breakdown-h1.md</code>.</p>
+    <div class="legend" id="regionKindLegend"></div><svg id="regionKinds" width="100%" height="200"></svg>
+    <div class="scroll"><table id="regionKindTable"></table></div>
+    <div class="row" style="align-items:flex-start;gap:16px;margin-top:12px">
+      <div class="grow" style="min-width:0;flex-basis:560px">
+        <div class="row"><h3 class="grow" style="margin:0">Run keys on this region</h3><div class="seg" id="regionKindSeg"></div></div>
+        <p class="sec">Click a header to sort, a row for its mapping on both meshes.</p>
+        <div class="scroll" style="max-height:560px"><table id="regionKeys"></table></div></div>
+      <div style="min-width:0;flex-basis:400px" class="grow"><div id="regionDetail"></div></div>
+    </div>
+    <div id="regionVariants"></div>
+  </div>
 
   <div class="card" id="checkLine"></div>
 
@@ -199,7 +225,7 @@ function hover(node, html) { node.addEventListener("mouseenter", e => showTip(e,
 const TECH_COLOR = { "Nosplit": "--s1", "splitN, square groups": "--s2", "splitN, non-square groups": "--s3",
   "splitK, square groups": "--s4", "splitK, non-square groups": "--s5", "collective": "--s1", "async": "--s2" };
 const BUDGET = [["ideal", "ideal", "--s1"], ["padding", "padding", "--s2"], ["idle", "idle clusters", "--s3"],
-  ["hbm", "HBM floor", "--s6"], ["rest", "rest beyond roofline", "--s4"], ["row", "row operators", "--s5"]];
+  ["rest", "rest", "--s4"], ["row", "row operators", "--s5"]];
 
 const PLANS = DATA.plans.slice();
 const newPaneState = () => ({ kind: "all", kernel: null, cand: null, overlay: "redmule", sort: "total", sortRev: false, meshMode: null });
@@ -251,7 +277,11 @@ function renderChecks() {
   const c = DATA.checks; const bad = c.filter(x => !x.ok);
   const kinds = {}; c.forEach(x => { kinds[x.kind] = kinds[x.kind] || [0, 0]; kinds[x.kind][x.ok ? 0 : 1]++; });
   const desc = { pick: "selected = fastest run that passed the output check; among the plan runs of the key (upstream's candidates and recorded fixes), = constants.yaml h1_plan / h1_plan_w1b", "own runs": "every plan-constrained pick is a passing run of its own sweep (plan_sweep_h1.csv), for the key and padded sizes it names; the plans share no runs", "reproducible": "a run both drivers made (same run variant and setting) has the same status and time in plan_runs_h1.csv and plan_sweep_h1.csv", constants: "sweep preset: final re-run time = constants.yaml h1_kernels",
-    placement: "mesh placement computed from the kernel source = clusters with RedMulE activity in the trace. Covers square groups (1x1, 2x2) and attention only: selected non-square / splitK expert mappings and scale-8 picks have no trace, their diagrams rest on the source", sum: "sum of kernel times = operator-graph total" };
+    placement: "mesh placement computed from the kernel source = clusters with RedMulE activity in the trace. Covers square groups (1x1, 2x2) and attention only: selected non-square / splitK expert mappings and scale-8 picks have no trace, their diagrams rest on the source", sum: "sum of kernel times = operator-graph total",
+    "region pick": "region plan: every key x region has a pick = the fastest passing run of region_sweep_h1.csv (= constants h1_region.<R>), built for that region",
+    "region ref": "region plan: the 8 x 8 reference of each key = the S2 rerun of the h1_psweep pick's run folder, check passed",
+    "region sum": "region plan: per region and stage, op graph x h1_region.<R> = constants composed = region_sweep_summary_h1.csv",
+    "hbm >= 0": "every pick (both plans, both pages, region plan) has measured kernel HBM bytes, none below zero beyond the counter resolution" };
   $("#checkSummary").innerHTML = Object.entries(kinds).map(([k, [ok, f]]) =>
     `<div style="margin:3px 0"><span class="badge ${f ? "fail" : "ok"}">${k}: ${ok} of ${ok + f}</span> <span class="sec">${desc[k] || ""}</span></div>`).join("")
     + (bad.length ? `<div class="note warn">${bad.length} check(s) fail: ${bad.map(x => esc(x.what)).join(", ")}</div>` : "");
@@ -270,11 +300,11 @@ function buildPanes() {
   state.views.forEach((id, j) => host.append(el("div", { class: `pane c${j}`, "data-j": j }, `
     <div class="card pane-head"></div>
     <div class="card"><h3 style="margin-top:0">Per stage, per policy call</h3>
-      <p class="sec" style="margin-top:0">Sums of this plan's measured kernel times (estimate). Weight reads and traffic: op model on logical shapes. Bars: one per stage, on the same scale in both columns.</p>
+      <p class="sec" style="margin-top:0">Sums of this plan's measured kernel times (estimate). AI, activation and weight size: op model on logical shapes, each tensor once. Bars: one per stage, on the same scale in both columns.</p>
       <div class="stageCharts"></div>
       <div class="scroll"><table class="stageTable"></table></div></div>
     <div class="card"><h3 style="margin-top:0">Where the time goes <span class="muted" style="font-weight:400">(estimate)</span></h3>
-      <p class="sec" style="margin-top:0">Matrix kernels split into ideal (true FLOP at peak), padding, idle clusters, HBM floor (unique bytes at ${fmt(DATA.arch.bw / 1e9, 0)} GB/s) and the rest beyond the roofline; row operators whole. Same scale in both columns.</p>
+      <p class="sec" style="margin-top:0">Matrix kernels split into ideal (true FLOP at peak), padding, idle clusters and the rest (data movement, NoC, sync, per-call overhead); row operators whole. Same scale in both columns.</p>
       <div class="legend budgetLegend"></div><svg class="budget" width="100%" height="190"></svg>
       <h4 style="margin:16px 0 4px">By kernel class</h4>
       <p class="sec" style="margin-top:0">Each stage's time split into GEMM, attention (FlatAttention) and row-operator kernels: count x measured time of this plan's kernels, summed (estimate, no overlap). Same scale in both columns.</p>
@@ -293,13 +323,13 @@ function renderPaneHead(P) {
 }
 function renderStages(P) {
   const n = (x, d) => `<td class="n">${x == null ? "" : fmt(x, d)}</td>`;
-  P.q(".stageTable").innerHTML = `<tr><th>stage</th><th class="n">ms</th><th class="n">share</th><th class="n">calls</th><th class="n">MFU, %</th><th class="n">weights read, MB</th><th class="n">traffic, MB</th><th class="n">GB/s</th></tr>` +
-    P.plan.stages.map(r => `<tr${r.kind === "stage" ? "" : ' class="sub"'}><td>${r.kind === "stage" ? `<b>${esc(r.label)}</b>` : `<span class="muted">↳</span> ${esc(r.label)}`}</td>${n(r.ms, 3)}<td class="n">${r.share == null ? "" : pct(r.share) + " %"}</td>${n(r.calls, 0)}${n(100 * r.mfu, 1)}${n(r.weights_mb, 1)}${n(r.traffic_mb, 1)}${n(r.gbps, 0)}</tr>`).join("");
+  P.q(".stageTable").innerHTML = `<tr><th>stage</th><th class="n">ms</th><th class="n">share</th><th class="n">calls</th><th class="n">MFU, %</th><th class="n" title="FLOP / (activation + weight bytes), op model, each tensor once">AI, FLOP/B</th><th class="n" title="inputs and outputs that are not weights, op model, each tensor once">activation, MB</th><th class="n" title="preloaded weights and tables, op model">weight, MB</th><th class="n" title="measured kernel HBM bytes of the selected runs / (time x peak), total and west / south (each at its own peak); estimate">BWU traffic, % (W / S)</th></tr>` +
+    P.plan.stages.map(r => `<tr${r.kind === "stage" ? "" : ' class="sub"'}><td>${r.kind === "stage" ? `<b>${esc(r.label)}</b>` : `<span class="muted">↳</span> ${esc(r.label)}`}</td>${n(r.ms, 3)}<td class="n">${r.share == null ? "" : pct(r.share) + " %"}</td>${n(r.calls, 0)}${n(100 * r.mfu, 1)}${n(r.ai, 1)}${n(r.act_mb, 1)}${n(r.weights_mb, 1)}<td class="n">${r.bwu_traffic == null ? "–" : `${pct(r.bwu_traffic)} (${Object.values(r.bwu_traffic_edge).map(v => pct(Math.max(0, v))).join(" / ")})`}</td></tr>`).join("");
 }
 
 // ------------------------------------------------------------------ per-stage bars (one bar per stage and metric)
 const STAGE_METRICS = [["ms", "time per call, ms", 2, 1], ["mfu", "MFU, %", 1, 100],
-                       ["weights_mb", "weights read, MB", 0, 1], ["traffic_mb", "HBM traffic, MB", 0, 1]];
+                       ["act_mb", "activation, MB", 0, 1], ["weights_mb", "weight, MB", 0, 1]];
 function renderStageCharts(P) {
   const host = P.q(".stageCharts"); host.innerHTML = "";
   const rows = v => v.stages.filter(r => r.kind === "stage");
@@ -408,7 +438,8 @@ function kernelRows(P) {
   const runs = r => r.k.n_own ?? r.k.candidates.length;
   const key = { name: r => r.k.name, calls: r => -r.calls, time: r => -r.k.time_ns, total: r => -r.total, share: r => -r.share,
     mfu: r => r.k.kind === "row" ? NA : -r.k.mfu, fac: r => r.k.kind === "row" ? NA : r.k.f_rest,
-    bound: r => r.k.kind === "row" ? "z" : r.k.bound, roof: r => r.k.kind === "row" ? NA : -r.k.time_ns / r.k.roof_ns, cand: r => r.k.selected.cand || "~",
+    bwu: r => r.k.hbm ? -r.k.hbm.bwu_traffic : NA,
+    ai: r => -r.k.ai, act: r => -r.k.act_call, wt: r => -r.k.weights_call, cand: r => r.k.selected.cand || "~",
     runs: r => -runs(r), trace: r => TR[r.k.trace_status] }[st.sort];
   const dir = st.sortRev ? -1 : 1;
   rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * dir || (b.total - a.total); });
@@ -421,7 +452,7 @@ function renderKernels(P) {
     const b = el("button", {}, l); if (k === st.kind) b.className = "on"; b.onclick = () => { st.kind = k; renderKernels(P); }; ks.append(b); });
   const t = P.q(".kernelTable"); const rows = kernelRows(P);
   const th = (k, l, n, title) => `<th class="sort ${n ? "n" : ""}" data-s="${k}"${title ? ` title="${title}"` : ""}>${l}${st.sort === k ? (st.sortRev ? " ▴" : " ▾") : ""}</th>`;
-  t.innerHTML = `<tr>${th("name", "run key")}${th("calls", "calls", 1)}${th("time", "µs", 1)}${th("total", "ms", 1)}${th("share", "share", 1)}${th("mfu", "MFU, %", 1)}${th("fac", "f_pad · f_occ · f_rest", 0, "sort by f_rest")}${th("bound", "bound")}${th("roof", "x roofline", 1)}${th("cand", "selected")}${th("runs", "runs", 1, "runs this plan's selection looked at for this key")}${th("trace", "trace")}</tr>`;
+  t.innerHTML = `<tr>${th("name", "run key")}${th("calls", "calls", 1)}${th("time", "µs", 1)}${th("total", "ms", 1)}${th("share", "share", 1)}${th("ai", "AI", 1, "arithmetic intensity: FLOP / (activation + weight bytes), op model, each tensor once")}${th("act", "act., MB", 1, "activation size per call: inputs and outputs that are not weights, op model")}${th("wt", "weight, MB", 1, "weight size per call: preloaded weights and tables, op model; 0 for attention and row kernels without weights")}${th("mfu", "MFU, %", 1)}${th("fac", "f_pad · f_occ · f_rest", 0, "sort by f_rest")}${th("bwu", "BWU, % (W / S)", 1, "BWU_traffic (estimate): measured kernel HBM bytes / (time x peak), total (1,024 GB/s) then west / south (each at its 512 GB/s edge peak); sorted by total; diagnostic, never a ranking")}${th("cand", "selected")}${th("runs", "runs", 1, "runs this plan's selection looked at for this key")}${th("trace", "trace")}</tr>`;
   t.querySelectorAll("th.sort").forEach(h => h.onclick = () => { st.sortRev = st.sort === h.dataset.s ? !st.sortRev : false; st.sort = h.dataset.s; renderKernels(P); });
   for (const r of rows) {
     const k = r.k; const tr = el("tr", { class: "click" + (st.kernel === k.name ? " on" : "") });
@@ -430,11 +461,34 @@ function renderKernels(P) {
     const tb = TRACE_BADGE[k.trace_status]; const n = k.n_runs;
     tr.innerHTML = `<td class="mono" title="${esc([...new Set(r.ops)].join(", "))}">${esc(k.name)}</td>
       <td class="n">${r.calls}</td><td class="n">${us(k.time_ns)}</td><td class="n">${fmt(r.total / 1e6, 3)}</td><td class="n">${pct(r.share)} %</td>
-      <td class="n">${k.kind === "row" ? "–" : pct(k.mfu)}</td><td>${fac}</td><td>${k.kind === "row" ? "–" : k.bound}</td><td class="n">${k.kind === "row" ? "–" : fmt(k.time_ns / k.roof_ns, 1)}</td>
+      <td class="n">${fmt(k.ai, 1)}</td><td class="n">${fmt(k.act_call / 1e6, 3)}</td><td class="n">${fmt(k.weights_call / 1e6, 3)}</td>
+      <td class="n">${k.kind === "row" ? "–" : pct(k.mfu)}</td><td>${fac}</td><td class="n">${bwuCell(k)}</td>
       <td class="mono">${esc(k.selected.cand || "")}</td><td class="n" title="${n ? (k.plan_sel === "constrained" ? `plan-constrained sweep ${n.sweep} (${n.sweep_ok} ok) over ${n.variants} padding(s) + upstream's ${n.upstream} (${n.upstream_ok} ok)` : `upstream rule: ${n.upstream} run(s), ${n.upstream_ok} passed the check`) : ""}">${k.n_own ?? k.candidates.length}</td><td><span class="badge ${tb[0]}">${tb[1]}</span></td>`;
     tr.onclick = () => selectKernel(P, k.name);
     t.append(tr);
   }
+}
+// BWU_traffic cell, the same on the plan and region tables: total (west / south); "missing" with its reason
+function bwuText(h, missing) {
+  if (!h) return `<span class="muted" title="${esc(missing || "no measured HBM bytes")}">missing</span>`;
+  return `${pct(Math.max(0, h.bwu_traffic))} <span class="muted">(${["west", "south"].map(e => pct(Math.max(0, h.edges[e].bwu_traffic))).join(" / ")})</span>`;
+}
+function bwuCell(k) { return bwuText(k.hbm, k.hbm_missing); }
+// HBM bandwidth lines of a kernel's detail (bytes measured; utilizations estimate)
+function hbmKv(k) {
+  const place = `<div>HBM placement</div><div>${["west", "south"].map(e => `${e}: ${tensorList((k.hbm_place || []).filter(t => t.edge === e))}`).join(" · ")} <span class="muted">(deployment plan)</span></div>`;
+  if (!k.hbm) return place + `<div>HBM bytes</div><div class="muted">missing: ${esc(k.hbm_missing || "no measured bytes for this run")}</div>`;
+  const h = k.hbm; const E = Object.entries(h.edges);
+  const per = f => E.map(([e, v]) => `${e} ${f(v)}`).join(" · ");
+  return place + `<div>BWU_traffic</div><div>${pct(h.bwu_traffic)} % total · ${per(v => pct(Math.max(0, v.bwu_traffic)) + " % of " + fmt(v.peak / 1e9, 0) + " GB/s")} <span class="muted">(estimate)</span></div>
+    <div>achieved bandwidth</div><div>${per(v => fmt(v.gbps, 1) + " GB/s")} <span class="muted">(bytes / kernel time, estimate)</span></div>
+    <div>kernel HBM bytes</div><div>${per(v => fmt(v.traffic / 1e6, 3) + " MB")} (measured, ±${fmt(h.res_edge / 1e3, 1)} kB per edge)</div>`;
+}
+// operator properties of a kernel's detail (op model, logical shapes, each tensor once)
+function opKv(k) {
+  return `<div>arithmetic intensity</div><div>${fmt(k.ai, 1)} FLOP/B (FLOP / (activation + weight bytes))</div>
+    <div>activation size</div><div>${fmt(k.act_call / 1e6, 3)} MB per call (inputs and outputs that are not weights)</div>
+    <div>weight size</div><div>${fmt(k.weights_call / 1e6, 3)} MB per call (preloaded weights and tables)</div>`;
 }
 function selectKernel(P, name) {
   P.st.kernel = name; P.st.cand = null; renderKernels(P); renderDetail(P);
@@ -463,8 +517,8 @@ async function openPerfetto(t, btn) {
 
 function factorBars(k) {
   if (k.kind === "row") return `<div class="kv">
-    <div>effective bandwidth</div><div>${fmt(k.hbm_eff_bw / 1e9, 0)} GB/s of ${fmt(DATA.arch.bw / 1e9, 0)} GB/s HBM (operator's unique bytes / time)</div>
-    <div>HBM lower bound</div><div>${us(k.t_hbm_min_ns)} µs vs ${us(k.time_ns)} µs measured</div>
+    ${opKv(k)}
+    ${hbmKv(k)}
     <div>MFU</div><div class="muted">not meaningful: few FLOP on the vector cores, divided by the matrix-unit peak</div></div>`;
   const f = (l, v, t) => `<div class="factor"><div>${l}</div><div class="bar" title="${esc(t)}"><span style="width:${Math.min(100, 100 * v)}%"></span></div><div class="mono">${v.toFixed(2)}</div></div>`;
   return f(`f_pad`, k.f_pad, `true / padded FLOP = shape padding x RedMulE block fill`)
@@ -473,9 +527,8 @@ function factorBars(k) {
     + `<div class="factor"><div><b>MFU</b></div><div class="bar"><span style="width:${100 * k.mfu}%;background:var(--s2)"></span></div><div class="mono">${pct(k.mfu)} %</div></div>
     <div class="kv" style="margin-top:8px">
       <div>ideal (FLOP at peak)</div><div>${us(k.t_ideal_ns)} µs</div>
-      <div>HBM lower bound</div><div>${us(k.t_hbm_min_ns)} µs (${fmt(k.bytes_call / 1e6, 2)} MB unique bytes at ${fmt(DATA.arch.bw / 1e9, 0)} GB/s)</div>
-      <div>roofline time</div><div>${us(k.roof_ns)} µs, ${k.bound}-bound · measured is ${fmt(k.time_ns / k.roof_ns, 1)}x the roofline</div>
-      <div>effective bandwidth</div><div>${fmt(k.hbm_eff_bw / 1e9, 0)} GB/s (unique bytes / measured time)</div></div>`;
+      ${opKv(k)}
+      ${hbmKv(k)}</div>`;
 }
 
 function techTable(k) {
@@ -570,14 +623,16 @@ function candTip(k, c) {
 }
 
 // ------------------------------------------------------------------ mesh
-function meshSvg(k, c, overlayTrace, overlay) {
-  const N = 8, cell = 40, pad = 30; const W = pad + N * cell + 10, H = N * cell + pad + 24;
+function meshSvg(k, c, overlayTrace, overlay, region, hb) {
+  // hb (optional): HBM edges along the west and south sides, from hbmView(): controller, channels, ingress links, edge tensors and BWU
+  const N = 8, cell = 40, pad = 30, eo = hb ? HB_EO : 0, top = hb ? 16 : 0, er = hb ? 124 : 0;
+  const W = pad + eo + N * cell + 10 + er, H = N * cell + pad + 24 + eo + top;
   const svg = sv("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
   const mesh = c ? c.mesh : null; const busy = overlayTrace ? overlayTrace.busy_frac[overlay] : null;
   const active = overlayTrace ? new Set(overlayTrace.active_clusters) : null;
   const qs = ["--q1", "--q2", "--q3", "--q4", "--q5"].map(css);
   for (let id = 0; id < 64; id++) {
-    const x = id % N, y = Math.floor(id / N); const px = pad + x * cell, py = (N - 1 - y) * cell + 4;
+    const x = id % N, y = Math.floor(id / N); const px = pad + eo + x * cell, py = top + (N - 1 - y) * cell + 4;
     let fill = css("--idle"), label = "", ink = css("--idle-ink"), info = `cluster ${id} (x ${x}, y ${y})`;
     if (busy) {
       const b = busy[id]; const on = b > 0;
@@ -586,8 +641,8 @@ function meshSvg(k, c, overlayTrace, overlay) {
       info += `<br>${overlay} busy ${pct(b)} % of the kernel window`;
     }
     if (mesh) { const m = mesh[id];
-      if (!busy) { if (m.g >= 0) { fill = css(m.g % 2 ? "--g-b" : "--g-a"); ink = css("--text-primary"); label = "g" + m.g; } }
-      info += m.g >= 0 ? `<br>group ${m.g}, position in group (${m.cx}, ${m.cy})` + gemmCellInfo(k, c, m) : `<br>idle in this mapping`;
+      if (!busy) { if (m.g >= 0) { fill = css(m.g % 2 ? "--g-b" : "--g-a"); ink = css("--text-primary"); label = m.label ?? "g" + m.g; } }
+      info += m.g >= 0 ? (m.info ?? `<br>group ${m.g}, position in group (${m.cx}, ${m.cy})` + (c.setting && c.setting.mt != null || k.kind === "attn" && c.setting && c.setting.Br_s != null ? gemmCellInfo(k, c, m) : "")) : `<br>idle in this mapping`;
     }
     const r = sv("rect", { x: px + 1, y: py + 1, width: cell - 2, height: cell - 2, rx: 4, fill });
     if (mesh && mesh[id].g >= 0 && busy) r.setAttribute("stroke", css("--sel")), r.setAttribute("stroke-width", 1.2);
@@ -595,11 +650,96 @@ function meshSvg(k, c, overlayTrace, overlay) {
     if (label !== "") { const t = sv("text", { x: px + cell / 2, y: py + cell / 2 + 4, "text-anchor": "middle", "font-size": 11, style: `fill:${ink};pointer-events:none` }); t.textContent = label; svg.append(t); }
   }
   for (let i = 0; i < N; i++) {
-    const tx = sv("text", { x: pad + i * cell + cell / 2, y: N * cell + 18, "text-anchor": "middle" }); tx.textContent = i; svg.append(tx);
-    const ty = sv("text", { x: pad - 8, y: (N - 1 - i) * cell + 4 + cell / 2 + 4, "text-anchor": "end" }); ty.textContent = i; svg.append(ty);
+    const tx = sv("text", { x: pad + eo + i * cell + cell / 2, y: top + N * cell + 18 + eo, "text-anchor": "middle" }); tx.textContent = i; svg.append(tx);
+    const ty = sv("text", { x: pad - 8, y: top + (N - 1 - i) * cell + 4 + cell / 2 + 4, "text-anchor": "end" }); ty.textContent = i; svg.append(ty);
   }
-  const lx = sv("text", { x: pad + N * cell / 2, y: H - 2, "text-anchor": "middle" }); lx.textContent = "x"; svg.append(lx);
+  const lx = sv("text", { x: pad + eo + N * cell / 2, y: H - 2, "text-anchor": "middle" }); lx.textContent = "x"; svg.append(lx);
+  if (region) {   // the cluster region R = (0, 0, rx, ry) the operator may use: y = 0 at the bottom
+    const [rx, ry] = region;
+    svg.append(sv("rect", { x: pad + eo - 1, y: top + (N - ry) * cell + 3, width: rx * cell + 2, height: ry * cell + 2, rx: 6, fill: "none",
+      stroke: css("--s2"), "stroke-width": 2.5, "pointer-events": "none" }));
+  }
+  if (hb) hbmEdgesSvg(svg, hb, { N, cell, x0: pad + eo, y0: top + 4 });
   return svg;
+}
+// ------------------------------------------------------------------ HBM edges on the mesh
+// Per edge (DATA.arch.hbm.rule): one controller and its 8 channels, all used whenever the edge has traffic (the
+// controller spreads every address over all channels); separately the 8 NoC ingress links into the controller, one per
+// row (west) / column (south): used = the region's rows / columns (alias rule), which bounds the edge bandwidth the run
+// can get: min(edge peak, used links x link bandwidth) (estimate from source). Bytes and placement are per edge.
+const EDGE_COLOR = { west: "--s4", south: "--s3" };
+function hbmView(h, place, region, missing) {
+  const [rx, ry] = region || DATA.arch.mesh, A = DATA.arch.hbm;
+  const links = { west: new Set([...Array(ry).keys()]), south: new Set([...Array(rx).keys()]) };
+  const bound = {}; ["west", "south"].forEach(e => { bound[e] = Math.min(A.edges[e].peak, links[e].size * A.link_gbps * 1e9); });
+  return { h, place: place || [], missing, links, bound, region: [rx, ry] };
+}
+const edgeTensors = (hb, e) => hb.place.filter(t => t.edge === e);
+const tensorList = (ts, short) => ts.length ? ts.map(t => t.used ? (short ? t.name : `${t.name} (${t.role})`) : short ? `(${t.name})` : `<s>${t.name}</s>`).join(short ? " " : ", ") : "none";
+const span = s => { const a = [...s].sort((x, y) => x - y); return !a.length ? "none" : a.length === 1 ? `${a[0]}` : a.length === a[a.length - 1] - a[0] + 1 ? `${a[0]}-${a[a.length - 1]}` : a.join(", "); };
+const edgeUsed = (hb, e) => { const v = hb.h && hb.h.edges[e]; return v ? v.traffic > hb.h.res_edge : null; };
+function boundText(hb, e) { const A = DATA.arch.hbm; const n = hb.links[e].size;
+  return `${fmt(hb.bound[e] / 1e9, 0)} GB/s = min(${fmt(A.edges[e].peak / 1e9, 0)} GB/s edge peak, ${n} link${n > 1 ? "s" : ""} x ${fmt(A.link_gbps, 0)} GB/s)`; }
+function edgeTip(hb, e) {
+  const A = DATA.arch.hbm.edges[e], v = hb.h && hb.h.edges[e], u = edgeUsed(hb, e);
+  return `<b>${e} HBM edge</b>: 1 controller, ${A.chan} channels (${u == null ? "traffic unknown" : u ? "all used: addresses interleave over every channel" : "no kernel traffic on this edge"}), ${A.links} NoC ingress links<br>tensors: ${tensorList(edgeTensors(hb, e))}` +
+    (v ? `<br>kernel bytes ${fmt(v.traffic / 1e6, 3)} MB (<i>measured</i>) in ${us(hb.h.t_ns)} µs (<i>measured</i>, kernel timed window)` +
+         `<br>achieved ${fmt(v.gbps, 1)} GB/s = BWU_traffic ${pct(Math.max(0, v.bwu_traffic))} % of the ${fmt(v.peak / 1e9, 0)} GB/s edge peak (<i>estimate</i>)` +
+         `<br>= ${pct(Math.max(0, v.traffic / (hb.h.t_ns * 1e-9) / hb.bound[e]))} % of the ingress bound (<i>estimate</i>)`
+       : `<br><span class="muted">HBM bytes missing: ${esc(hb.missing || "no measured row")}</span>`) +
+    `<br>ingress links used: ${e === "west" ? "rows" : "columns"} ${span(hb.links[e])} of 0-${A.links - 1} (the region's; floonoc_network_interface.cpp:114-150 alias)<br>ingress bound ${boundText(hb, e)} (<i>estimate</i>, from source)`;
+}
+// geometry: west, outward from the mesh: links (lk) | controller (cw) | channels (chw); south the same downward
+const HB_G = { lk: 14, cw: 10, chw: 9, gap: 3 };
+const HB_EO = HB_G.lk + HB_G.cw + HB_G.gap + HB_G.chw + 2;
+function hbmEdgesSvg(svg, hb, g) {
+  const { N, cell, x0, y0 } = g, { lk, cw, chw, gap } = HB_G, L = N * cell;
+  ["west", "south"].forEach(e => {
+    const col = css(EDGE_COLOR[e]), v = hb.h && hb.h.edges[e], u = edgeUsed(hb, e), W = e === "west";
+    const tip = () => edgeTip(hb, e);
+    // ingress links: one per row / column, from the mesh boundary to the controller
+    for (let i = 0; i < N; i++) {
+      const on = hb.links[e].has(i), c = (N - 1 - i) * cell + cell / 2;
+      const ln = W ? { x1: x0 - 1, x2: x0 - lk, y1: y0 + c, y2: y0 + c } : { x1: x0 + i * cell + cell / 2, x2: x0 + i * cell + cell / 2, y1: y0 + L + 1, y2: y0 + L + lk };
+      const l = sv("line", { ...ln, stroke: on ? css("--text-secondary") : css("--idle-ink"), "stroke-width": on ? 3 : 1.2, "stroke-dasharray": on ? "" : "2 2" });
+      const hit = sv("rect", W ? { x: x0 - lk, y: y0 + c - 6, width: lk, height: 12, fill: "transparent" } : { x: x0 + i * cell + cell / 2 - 6, y: y0 + L, width: 12, height: lk, fill: "transparent" });
+      hover(hit, () => tip() + `<br><b>link ${i}</b> (${W ? "row" : "column"} ${i}): ${on ? "used: the region's clusters on it enter here" : "unused: outside the region"}`);
+      svg.append(l, hit);
+    }
+    // the controller (one per edge) and its channels (all 8 used when the edge has traffic)
+    const cb = W ? { x: x0 - lk - cw, y: y0 + 2, width: cw, height: L - 4 } : { x: x0 + 2, y: y0 + L + lk, width: L - 4, height: cw };
+    const cr = sv("rect", { ...cb, rx: 3, fill: css("--surface-2"), stroke: col, "stroke-width": 1.5 }); hover(cr, () => tip() + "<br><b>controller</b>: all inputs see one address space (hbm_ctrl.cpp req_muxed)"); svg.append(cr);
+    const step = (L - 8) / N;
+    for (let i = 0; i < N; i++) {
+      const a = W ? { x: x0 - lk - cw - gap - chw, y: y0 + 4 + i * step + 1, width: chw, height: step - 2 } : { x: x0 + 4 + i * step + 1, y: y0 + L + lk + cw + gap, width: step - 2, height: chw };
+      const r = sv("rect", { ...a, rx: 2, fill: u ? col : css("--surface-1"), stroke: col, "stroke-width": u ? 0 : 1 });
+      hover(r, () => tip() + `<br><b>channel ${i}</b> (DRAMSys, ${fmt(DATA.arch.hbm.bw_chan_gbps, 0)} GB/s): ${u == null ? "traffic not measured" : u ? "used (interleaved; not tied to a row)" : "idle: no kernel traffic on this edge"}`);
+      svg.append(r);
+    }
+    const val = v ? `${pct(Math.max(0, v.bwu_traffic))} %` : "missing";
+    const t = W ? sv("text", { x: x0 - HB_EO, y: y0 - 7 }) : sv("text", { x: x0 + L + 6, y: y0 + L + lk + 8 });
+    t.innerHTML = `<tspan class="ink" font-weight="600">${e}</tspan> ${tensorList(edgeTensors(hb, e), true)} · ${val}`;
+    hover(t, tip); svg.append(t);
+  });
+}
+// per edge and run: BWU_traffic against the edge peak (D9) and, as an extra, the achieved GB/s against the ingress bound
+function hbmBlock(runs, opts = {}) {
+  const A = DATA.arch.hbm;
+  const meter = (f, color, title) => `<div class="bar" title="${title}"><span style="width:${Math.min(100, 100 * Math.max(0, f))}%;background:${color}"></span></div>`;
+  const rows = ["west", "south"].map(e => {
+    const lines = runs.map(r => { const hb = r.hb, v = hb.h && hb.h.edges[e];
+      if (!v) return `<div class="factor hbmrow"><div>${runs.length > 1 ? esc(r.label) : ""}</div><div class="bar"></div><div class="mono muted">missing</div></div><div class="muted" style="font-size:12px;margin:-3px 0 4px 64px">${esc(hb.missing || "")} · ingress bound ${boundText(hb, e)}</div>`;
+      const fb = v.traffic / (hb.h.t_ns * 1e-9) / hb.bound[e];
+      return `<div class="factor hbmrow"><div>${runs.length > 1 ? esc(r.label) : ""}</div>${meter(v.bwu_traffic, `var(${EDGE_COLOR[e]})`, "BWU_traffic: of the edge peak (D9), estimate")}<div class="mono">${pct(Math.max(0, v.bwu_traffic))} %</div></div>` +
+        `<div class="factor hbmrow"><div class="muted" style="font-size:11.5px">of ingress</div>${meter(fb, "var(--text-muted)", "of the ingress bound, estimate")}<div class="mono muted">${pct(Math.max(0, fb))} %</div></div>` +
+        `<div class="muted" style="font-size:12px;margin:-3px 0 4px 64px">${fmt(v.traffic / 1e6, 3)} MB · ${fmt(v.gbps, 1)} GB/s · ingress bound ${boundText(hb, e)}</div>`; }).join("");
+    const ts = runs[0].hb.place.filter(t => t.edge === e);
+    return `<div style="margin-top:6px"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(${EDGE_COLOR[e]});margin-right:6px"></i><b>${e}</b> <span class="sec">(1 controller, ${A.edges[e].chan} channels, ${fmt(A.edges[e].peak / 1e9, 0)} GB/s peak) · tensors ${tensorList(ts)}</span></div>${lines}`;
+  }).join("");
+  return `<div class="hbmBlock"><h3 style="margin:10px 0 2px">HBM edges</h3>${rows}
+    <p class="sec" style="font-size:12px;margin-top:6px">Coloured bars: BWU_traffic per edge = kernel HBM bytes / (kernel time x edge peak), <i>estimate</i>${opts.d9 ? ", against the chip's edge peak also on a region (D9)" : ""}. Grey bars ("of ingress"): achieved GB/s / ingress bound, <i>estimate</i>; ingress bound = min(edge peak, used NoC links x link bandwidth), inferred from the GVSoC source. Bytes and time <i>measured</i> (DRAMSys counters minus preload and output check; kernel timed window); GB/s = bytes / time. Edge peak: ${esc(A.peak_source)}. Link: ${esc(A.link_source)}.
+      On the mesh, per edge: the NoC ingress links (one per row on the west, per column on the south; solid = the region's rows / columns, dotted = unused), the edge's one controller, and its 8 channels (filled = used: with traffic on an edge, every channel carries part of it). <b>Per edge only</b>: no per-channel bytes are kept. <s>Struck</s> tensors (in brackets on the mesh) are placed by the plan but not read by the kernel.
+      <details><summary>source</summary>${esc(A.rule)}.</details></p></div>`;
 }
 function gemmCellInfo(k, c, m) {
   const s = c.setting; if (k.kind !== "gemm") return k.kind === "attn" ? `<br>${s.heads_per_group} KV head(s) per group; this cluster: rows ${m.cy * s.Br_s}..+${s.Br_s}, cols ${m.cx * s.Bc_s}..+${s.Bc_s} of each ${s.Br}x${s.Bc} block` : "";
@@ -671,6 +811,7 @@ function renderDetail(P, keepScroll) {
         <h3>Spatial mapping on the ${DATA.arch.mesh[0]} x ${DATA.arch.mesh[1]} mesh</h3>
         <div class="meshCtl" class="row" style="margin-bottom:6px"></div>
         <div class="row" style="align-items:flex-start"><div class="mesh"></div><div class="meshSide grow sec" style="min-width:200px;font-size:13px"></div></div>
+        <div class="hbmBox"></div>
         <h3>Trace</h3>
         <div class="traceBox"></div>
       </div>
@@ -692,13 +833,17 @@ function renderDetail(P, keepScroll) {
   ctl.append(seg);
   if (mode !== "map") P.st.overlay = mode;
   const mesh = P.q(".mesh");
-  mesh.append(meshSvg(k, cand, mode === "map" ? null : ovTrace, P.st.overlay));
+  // HBM: the selected run's bytes (a non-selected candidate's are not loaded: the edges then show the selected run's)
+  const hbSel = cand && cand.cand !== k.selected.cand ? null : k.hbm;
+  const hb = hbmView(hbSel, k.hbm_place, null, hbSel ? null : (k.hbm ? "bytes are loaded for the selected run only" : k.hbm_missing));
+  mesh.append(meshSvg(k, cand, mode === "map" ? null : ovTrace, P.st.overlay, null, hb));
+  P.q(".hbmBox").innerHTML = hbmBlock([{ label: "", hb }]);
   const side = P.q(".meshSide");
   if (k.kind === "row") side.innerHTML = `${esc(k.row_note)}.<br><br>${ovTrace ? `${ovTrace.active_clusters.length} clusters active in the trace window; ${k.shape[0]} rows.` : "No trace."}`;
   else { const s = cand.setting;
     side.innerHTML = `<div class="mono" style="margin-bottom:6px">${esc(cand.cand)}${cand.cand === k.selected.cand ? " ★" : ""}</div>` +
       (k.kind === "gemm" ? gemmLevels(s, cand) : attnLevels(k, s, cand)) +
-      `<br><br><span class="muted">Placement from <code>flex_group_barrier.h:43</code>: cluster id = x + 8y, groups tile the mesh row-major, group id &lt; groups works. y = 0 drawn at the bottom; HBM channels on the west and south edges (arch_h1.py). ${mode === "map" ? "" : "Numbers: busy % in the kernel window (shade steps of 20 %); outlined cells are the mapping's active clusters."}</span>` +
+      `<br><br><span class="muted">Placement from <code>flex_group_barrier.h:43</code>: cluster id = x + 8y, groups tile the mesh row-major, group id &lt; groups works. y = 0 drawn at the bottom; HBM on the west and south edges (arch_h1.py): one controller and 8 channels per edge. ${mode === "map" ? "" : "Numbers: busy % in the kernel window (shade steps of 20 %); outlined cells are the mapping's active clusters."}</span>` +
       (cand.cand !== k.selected.cand ? `<br><br><button class="btn" class="btn backSel">back to selected</button>` : "");
     const bs = P.q(".backSel"); if (bs) bs.onclick = () => { P.st.cand = null; renderDetail(P, true); };
   }
@@ -720,10 +865,200 @@ function renderDetail(P, keepScroll) {
   if (!keepScroll) d.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+// ------------------------------------------------------------------ region plan (DATA.regions; one card, own state)
+const RS = { hw: "h1", region: null, key: null, kind: "all", sort: "order", sortRev: false, variant: null };
+// region bundle of the selected hardware: H1 (DATA.regions) or the separate variant H1b (DATA.regions_h1b), never mixed
+const RB = () => RS.hw === "h1b" && DATA.regions_h1b ? DATA.regions_h1b : DATA.regions;
+const H1B_NOTE = "<b>H1b, a separate hardware variant (not H1):</b> H1 + 8 Spatz per cluster + simulator without patch 0010; reference hardware with provisional parameter values (the instruction-fetch width and the Spatz count are still to be fixed). FlatAttention score tiles of 4096 elements per cluster or fewer are excluded by <code>region.ATTN_MIN_TILE_H1B</code> (a known wrong-output defect, kept excluded by owner decision 2026-12-04; <code>docs/analysis/h1b-flatattention-small-tile.md</code>). Constants <code>h1b_region.&lt;R&gt;</code>; \"8 x 8\" here is the H1b 8 x 8 region pick, and x 8x8 is against it. Times measured on H1b; composed times estimate.";
+// group of each cluster on a region R = (0, 0, rx, ry): the SDK grid, then ids row-major over R from the region-relative
+// position (region.h region_group_fix: grid_x_num = Rx / gx); clusters outside R idle. At 8 x 8 this is placement().
+function regionPlacement(gx, gy, groups, rx, ry) {
+  const NX = DATA.arch.mesh[0], NY = DATA.arch.mesh[1], nx = Math.ceil(rx / gx), out = [];
+  for (let id = 0; id < NX * NY; id++) { const x = id % NX, y = Math.floor(id / NX);
+    if (x >= rx || y >= ry) { out.push({ g: -1, cx: 0, cy: 0 }); continue; }
+    const g = nx * Math.floor(y / gy) + Math.floor(x / gx); out.push({ g: g < groups ? g : -1, cx: x % gx, cy: y % gy }); }
+  return out;
+}
+function regionMesh(kind, p, rx, ry) {
+  if (!p || p.ns == null) return null;
+  // row kernels: which clusters get rows is not traced on a region; draw none busy (the outline shows R)
+  if (!p.setting) return regionPlacement(rx, ry, 1, rx, ry).map(m => m.g < 0 ? m : { g: -1, cx: 0, cy: 0 });
+  return regionPlacement(p.setting.gx, p.setting.gy, p.setting.groups, rx, ry);
+}
+function renderRegion() {
+  if (!DATA.regions) { $("#regionCard").style.display = "none"; return; }
+  const hs = $("#regionHwSeg"); hs.innerHTML = "";
+  [["h1", "H1"], ["h1b", "H1b (variant, provisional)"]].filter(([h]) => h === "h1" || DATA.regions_h1b).forEach(([h, l]) => {
+    const b = el("button", {}, l); if (h === RS.hw) b.className = "on"; b.onclick = () => { RS.hw = h; RS.variant = null; renderRegion(); writeHash(); }; hs.append(b); });
+  const note = $("#regionHwNote"); note.style.display = RS.hw === "h1b" && DATA.regions_h1b ? "" : "none"; note.innerHTML = H1B_NOTE;
+  const R = RB();
+  if (!RS.region || !R.regions.find(r => r.name === RS.region)) RS.region = R.regions[0].name;
+  const reg = R.regions.find(r => r.name === RS.region), ref = R.ref;
+  const seg = $("#regionSeg"); seg.innerHTML = "";
+  R.regions.forEach(r => { const b = el("button", { title: `${r.clusters} clusters` }, `${r.rx} x ${r.ry} <span class="muted">${fmt(r.stages.W1.ns / 1e6, 2)} ms · ${r.x.W1.toFixed(2)}x</span>`);
+    if (r.name === RS.region) b.className = "on"; b.onclick = () => { RS.region = r.name; RS.variant = null; renderRegion(); writeHash(); }; seg.append(b); });
+  const n = (x, d) => `<td class="n">${x == null ? "–" : fmt(x, d)}</td>`;
+  $("#regionStages").innerHTML = `<tr><th>stage</th><th class="n">8 x 8, ms</th><th class="n">${reg.rx} x ${reg.ry}, ms</th><th class="n">x 8x8</th><th class="n" title="all FLOP of the stage at the 8 x 8 peak / time">MFU 8 x 8, %</th><th class="n" title="all FLOP of the stage at the region's peak (${reg.clusters} clusters) / time">MFU ${reg.rx} x ${reg.ry}, %</th></tr>` +
+    R.stages.concat(["W1"]).map(st => `<tr${st === "W1" ? ' style="font-weight:600"' : ""}><td>${st === "W1" ? "W1 (call)" : st}</td>${n(ref.stages[st].ns / 1e6, 3)}${n(reg.stages[st].ns / 1e6, 3)}<td class="n">${reg.x[st].toFixed(2)}x</td>${n(100 * ref.stages[st].mfu, 1)}${n(100 * reg.stages[st].mfu, 1)}</tr>`).join("");
+  const ks = $("#regionKindSeg"); ks.innerHTML = "";
+  [["all", "All"], ["gemm", "GEMM"], ["attn", "Attention"], ["row", "Row ops"]].forEach(([k, l]) => {
+    const b = el("button", {}, l); if (k === RS.kind) b.className = "on"; b.onclick = () => { RS.kind = k; renderRegion(); }; ks.append(b); });
+  const NA = 1e18, at = k => k.by[RS.region] || {};
+  const key = { order: (k, i) => i, name: k => k.key, calls: k => -k.calls, ai: k => -k.ai, act: k => -k.act, wt: k => -k.wt,
+    ref: k => -(k.ref.ns || 0), ns: k => -(at(k).ns || 0), x: k => -(at(k).x || 0), add: k => -k.calls * ((at(k).ns || 0) - (k.ref.ns || 0)),
+    mfu: k => at(k).mfu == null ? NA : -at(k).mfu, bwu: k => at(k).hbm ? -at(k).hbm.bwu_traffic : NA, rank: k => at(k).s5_rank ?? NA }[RS.sort];
+  let rows = R.keys.map((k, i) => [k, key(k, i)]).filter(([k]) => RS.kind === "all" || k.kind === RS.kind);
+  const dir = RS.sortRev ? -1 : 1;
+  rows.sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) * dir);
+  const th = (k, l, num, title) => `<th class="sort ${num ? "n" : ""}" data-s="${k}"${title ? ` title="${title}"` : ""}>${l}${RS.sort === k ? (RS.sortRev ? " ▴" : " ▾") : ""}</th>`;
+  const t = $("#regionKeys");
+  t.innerHTML = `<tr>${th("name", "run key")}${th("calls", "calls", 1)}${th("ai", "AI", 1, "FLOP / (activation + weight bytes), op model")}${th("act", "act., MB", 1)}${th("wt", "weight, MB", 1)}${th("ref", "8x8, µs", 1, RS.hw === "h1b" ? "H1b 8 x 8 region pick (not H1)" : "S2 rerun of the h1_psweep pick")}${th("ns", `${reg.rx}x${reg.ry}, µs`, 1)}${th("x", "x 8x8", 1)}${th("add", "+ms / call", 1, "calls x (region time - 8 x 8 time): what this key adds to the call")}${th("mfu", "MFU, %", 1, "against the region's peak")}${th("bwu", "BWU, % (W / S)", 1, "BWU_traffic (estimate): measured kernel HBM bytes / (time x peak), total then west / south, against the chip's edge peaks (D9); sorted by total; diagnostic")}<th>pick</th>${th("rank", "S5 rank", 1, "place of the pick in the S5 model's order; seed = outside the top " + R.s5_top)}</tr>`;
+  t.querySelectorAll("th.sort").forEach(h => h.onclick = () => { RS.sortRev = RS.sort === h.dataset.s ? !RS.sortRev : false; RS.sort = h.dataset.s; renderRegion(); });
+  for (const [k] of rows) {
+    const p = at(k); const tr = el("tr", { class: "click" + (RS.key === k.key ? " on" : "") });
+    tr.innerHTML = `<td class="mono">${esc(k.key)}</td><td class="n">${k.calls}</td><td class="n">${fmt(k.ai, 1)}</td><td class="n">${fmt(k.act / 1e6, 3)}</td><td class="n">${fmt(k.wt / 1e6, 3)}</td>
+      <td class="n">${k.ref.ns ? us(k.ref.ns) : "–"}</td><td class="n">${p.ns ? us(p.ns) : "–"}</td><td class="n">${p.x ? p.x.toFixed(2) + "x" : "–"}</td>
+      <td class="n">${p.ns && k.ref.ns ? fmt(k.calls * (p.ns - k.ref.ns) / 1e6, 3) : "–"}</td><td class="n">${p.mfu == null ? "–" : pct(p.mfu)}</td><td class="n">${p.ns == null ? "–" : bwuText(p.hbm, p.hbm_missing)}</td>
+      <td class="mono">${esc(p.cand || "no passing pick")}</td><td class="n">${p.via === "row" ? "row" : p.s5_rank == null ? "–" : p.s5_rank + (p.via === "seed" ? " (seed)" : "")}</td>`;
+    tr.onclick = () => { RS.key = k.key; RS.variant = null; renderRegion(); writeHash(); };
+    t.append(tr);
+  }
+  renderRegionKinds(reg);
+  renderRegionHbm(reg);
+  renderRegionDetail(reg);
+}
+// BWU_traffic per stage (rows) and region (columns), west and south bars per cell (region bundle hbm_stages)
+function renderRegionHbm(reg) {
+  const R = RB(), t = $("#regionHbm");
+  if (!R.ref.hbm_stages) { t.innerHTML = ""; return; }
+  $("#regionHbmLegend").innerHTML = ["west", "south"].map(e => `<span><i style="background:var(${EDGE_COLOR[e]})"></i>${e} edge</span>`).join("") +
+    `<span class="muted">${R.hw === "h1b" ? "H1b bundle (8 x 8 = the H1b 8 x 8 region pick)" : "H1 bundle (8 x 8 = the S2 rerun of the h1_psweep pick)"}</span>`;
+  const cols = [Object.assign({ name: "8x8", label: "8 x 8" }, R.ref)].concat(R.regions.map(r => Object.assign({ label: `${r.rx} x ${r.ry}` }, r)));
+  const cell = (c, st) => { const v = c.hbm_stages[st];
+    const inc = v.missing.length ? ` <span class="badge warn" title="no measured bytes: ${esc(v.missing.join(", "))}">${v.missing.length} missing</span>` : "";
+    const bar = e => `<div style="display:flex;align-items:center;gap:4px"><div class="bar" style="flex:1;height:7px;min-width:40px"><span style="width:${Math.min(100, 100 * Math.max(0, v.bwu[e] || 0))}%;background:var(${EDGE_COLOR[e]})"></span></div><span class="mono" style="font-size:11px;min-width:30px;text-align:right">${pct(Math.max(0, v.bwu[e] || 0))}</span></div>`;
+    return `<td title="${esc(`${st}, ${c.label}: west ${pct(v.bwu.west)} %, south ${pct(v.bwu.south)} %, total ${pct(v.total)} % (${fmt(v.bytes.west / 1e6, 1)} / ${fmt(v.bytes.south / 1e6, 1)} MB measured)`)}"${c.name === reg.name ? ' style="background:var(--surface-2)"' : ""}>${bar("west")}${bar("south")}${inc}</td>`; };
+  t.innerHTML = `<tr><th>stage</th>${cols.map(c => `<th class="${R.regions.some(r => r.name === c.name) ? "sort" : ""}" data-r="${c.name}"${c.name === reg.name ? ' style="box-shadow:inset 0 -3px 0 var(--s2)"' : ""}>${c.label}</th>`).join("")}</tr>` +
+    R.stages.concat(["W1"]).map(st => `<tr${st === "W1" ? ' style="font-weight:600"' : ""}><td>${st === "W1" ? "W1 (call)" : st}</td>${cols.map(c => cell(c, st)).join("")}</tr>`).join("");
+  t.querySelectorAll("th[data-r]").forEach(h => { if (R.regions.find(r => r.name === h.dataset.r)) h.onclick = () => { RS.region = h.dataset.r; RS.variant = null; renderRegion(); writeHash(); }; });
+}
+// time by kernel class per stage on the selected region next to the 8 x 8 reference (DATA.regions classes)
+function renderRegionKinds(reg) {
+  const R = RB(), ref = R.ref, svg = $("#regionKinds"); svg.innerHTML = "";
+  if (!reg.classes || !ref.classes) return;
+  $("#regionKindLegend").innerHTML = KINDS.map(([, l, c]) => `<span><i style="background:var(${c})"></i>${l}</span>`).join("");
+  const tot = c => KINDS.reduce((a, [k]) => a + c[k], 0);
+  const stages = R.stages.filter(st => tot(ref.classes[st]) > 0 || tot(reg.classes[st]) > 0);
+  const max = Math.max(...stages.flatMap(st => [tot(ref.classes[st]), tot(reg.classes[st])]), 1);
+  const W = svg.clientWidth || 600, L = 130, Rm = 130, barH = 16, rowH = 2 * barH + 16, top = 8;
+  const sx = v => (W - L - Rm) * v / max;
+  svg.setAttribute("height", top + stages.length * rowH + 26);
+  const step = max / 1e6 > 40 ? 10 : max / 1e6 > 12 ? 5 : 2;
+  for (let t = 0; t <= max / 1e6; t += step) { const x = L + sx(t * 1e6);
+    svg.append(sv("line", { x1: x, x2: x, y1: top, y2: top + stages.length * rowH, stroke: css("--grid") }));
+    const tx = sv("text", { x, y: top + stages.length * rowH + 16, "text-anchor": "middle" }); tx.textContent = `${t} ms`; svg.append(tx); }
+  stages.forEach((st, i) => {
+    [["8 x 8", ref.classes[st]], [`${reg.rx} x ${reg.ry}`, reg.classes[st]]].forEach(([name, c], j) => {
+      const y = top + i * rowH + j * (barH + 2); let x = L; const T = tot(c);
+      const lab = sv("text", { x: L - 10, y: y + 12, "text-anchor": "end", class: j ? "ink" : "" });
+      lab.textContent = j ? name : `${st} · ${name}`; svg.append(lab);
+      KINDS.forEach(([k, l, col]) => { const w = sx(c[k]); if (w < 0.5) return;
+        const rect = sv("rect", { x, y, width: Math.max(w - 1, 0.5), height: barH, fill: css(col) });
+        hover(rect, `<b>${st}, ${name}: ${l}</b><br>${fmt(c[k] / 1e6, 3)} ms, ${pct(c[k] / T)} % of the stage` +
+          (j && ref.classes[st][k] ? `<br>${(c[k] / ref.classes[st][k]).toFixed(2)}x the 8 x 8 time` : ""));
+        svg.append(rect);
+        if (w > 40) { const t = sv("text", { x: x + w / 2, y: y + 12, "text-anchor": "middle", "font-size": 10.5,
+            style: `fill:${k === "attn" ? css("--sel") : "#fff"}` }); t.textContent = `${pct(c[k] / T)}%`; svg.append(t); }
+        x += w; });
+      const t = sv("text", { x: x + 8, y: y + 12 }); t.innerHTML = `<tspan class="ink">${fmt(T / 1e6, 2)} ms</tspan>`; svg.append(t);
+    });
+  });
+  const cell = v => `<td class="n">${v}</td>`;
+  const sh = (c, k) => tot(c) ? pct(c[k] / tot(c)) : "–";
+  $("#regionKindTable").innerHTML = `<tr><th>stage</th>${KINDS.map(([, l]) => `<th class="n">${l}, ms 8 x 8 / ${reg.rx} x ${reg.ry}</th>`).join("")}${KINDS.map(([, l]) => `<th class="n" title="class time / stage time">share ${l}, % 8 x 8 / ${reg.rx} x ${reg.ry}</th>`).join("")}${KINDS.map(([, l]) => `<th class="n" title="class time on the region / at 8 x 8">x 8x8 ${l}</th>`).join("")}</tr>` +
+    ["W1"].concat(R.stages).map(st => { const a = ref.classes[st], b = reg.classes[st];
+      return `<tr${st === "W1" ? ' style="font-weight:600"' : ""}><td>${st === "W1" ? "W1 (call)" : st}</td>` +
+        KINDS.map(([k]) => cell(`${fmt(a[k] / 1e6, 3)} / ${fmt(b[k] / 1e6, 3)}`)).join("") +
+        KINDS.map(([k]) => cell(`${sh(a, k)} / ${sh(b, k)}`)).join("") +
+        KINDS.map(([k]) => cell(a[k] ? (b[k] / a[k]).toFixed(2) + "x" : "–")).join("") + "</tr>"; }).join("");
+}
+function renderRegionDetail(reg) {
+  const d = $("#regionDetail"); const R = RB(); const k = R.keys.find(x => x.key === RS.key);
+  if (!k) { d.innerHTML = `<h3 style="margin-top:0">Mapping</h3><p class="sec">Pick a run key in the table.</p>`; $("#regionVariants").innerHTML = ""; return; }
+  const p = k.by[RS.region] || {}, ref = k.ref;
+  const vs = (k.variants || {})[RS.region] || [], vv = vs.find(v => v.run_dir === RS.variant);
+  const vq = vv ? variantRun(vv) : null;
+  const line = (name, q, rx, ry) => `<tr><td>${name}</td><td class="mono">${esc(q.cand || "–")}</td><td class="n">${q.ns ? us(q.ns) : "–"}</td><td class="n">${q.setting ? q.setting.active : "–"}</td><td class="n">${q.mfu == null ? "–" : pct(q.mfu)}</td><td class="n">${q.ns == null ? "–" : bwuText(q.hbm, q.hbm_missing)}</td></tr>`;
+  d.innerHTML = `<h3 class="mono" style="margin-top:0">${esc(k.key)}</h3>
+    <p class="sec">${k.calls} calls · AI ${fmt(k.ai, 1)} FLOP/B · activation ${fmt(k.act / 1e6, 3)} MB · weight ${fmt(k.wt / 1e6, 3)} MB per call (op model)${p.x ? ` · <b>${p.x.toFixed(2)}x</b> the 8 x 8 time` : ""}</p>
+    <table><tr><th>region</th><th>pick</th><th class="n">µs</th><th class="n">active</th><th class="n">MFU, %</th><th class="n">BWU, % (W / S)</th></tr>${line("8 x 8", ref, R.ref.rx, R.ref.ry)}${line(`${reg.rx} x ${reg.ry}`, p, reg.rx, reg.ry)}${vq ? line(`${reg.rx} x ${reg.ry} variant`, vq, reg.rx, reg.ry) : ""}</table>
+    <p class="sec" style="margin:6px 0">${p.setting ? esc(p.setting.text) : "row kernel at default parameters: rows spread over R by row rank (which clusters get rows is not traced on the region, so the mesh shows only R)"}${p.via && p.via !== "row" ? `; S5 rank ${p.s5_rank}${p.via === "seed" ? ` (seed: ${esc(p.sel)})` : ""}, S5 #1 ${esc(p.s5_1_cand)} ${p.gap_s5_1 ? "+" + fmt(p.gap_s5_1, 1) + " %" : "(the pick)"}; ${p.ok} of ${p.sim} simulated runs passed` : ""}</p>
+    <div class="row" style="align-items:flex-start;gap:8px"><div><div class="sec">8 x 8 reference</div><div class="rm0"></div></div><div><div class="sec">${reg.rx} x ${reg.ry} (outlined)${vq ? `: variant <span class="mono">${esc(vv.cand)}</span> <button class="btn backPick" style="padding:1px 8px">back to pick</button>` : ""}</div><div class="rm1"></div></div></div>
+    <p class="sec" style="font-size:12.5px">Group placement from the generated kernel header and <code>region.h</code> (groups row-major over R from the region-relative position); y = 0 at the bottom, HBM on the west and south edges. A region at (0, 0) uses all 8 channels of each HBM edge it has traffic on; it enters each edge's controller through the NoC links of its own rows (west) and columns (south), which bounds its bandwidth per edge (ingress bound, estimate).</p>
+    <div class="hbmBox"></div>`;
+  const hbs = [];
+  const draw = (host, q, rx, ry, region, label) => { const mesh = regionMesh(k.kind, q, rx, ry);
+    const hb = hbmView(q.hbm, k.place, [rx, ry], q.hbm_missing || (q.ns == null ? "no passing pick" : null));
+    hbs.push({ label, hb }); if (!mesh) return;
+    const s = meshSvg({ kind: k.kind }, { mesh, setting: null }, null, null, region, hb); s.style.width = "100%"; s.style.maxWidth = "360px"; s.style.height = "auto"; d.querySelector(host).append(s); };
+  draw(".rm0", ref, R.ref.rx, R.ref.ry, null, "8 x 8");
+  draw(".rm1", vq || p, reg.rx, reg.ry, [reg.rx, reg.ry], vq ? "variant" : `${reg.rx} x ${reg.ry}`);
+  d.querySelector(".hbmBox").innerHTML = hbmBlock(hbs, { d9: true });
+  const bp = d.querySelector(".backPick"); if (bp) bp.onclick = () => { RS.variant = null; renderRegion(); };
+  renderRegionVariants(k, reg, vs);
+}
+// a region variant as a pick-like run for the mesh and HBM views: HBM from its measured bytes (west, south, resolution)
+function variantRun(v) {
+  const A = DATA.arch.hbm; let hbm = null;
+  if (v.hb && v.ns) { const t = v.ns * 1e-9, edges = {};
+    ["west", "south"].forEach((e, i) => { const b = v.hb[i], pk = A.edges[e].peak; edges[e] = { chan: A.edges[e].chan, peak: pk, traffic: b, bwu_traffic: b / (t * pk), gbps: b / v.ns }; });
+    const tot = v.hb[0] + v.hb[1]; hbm = { edges, traffic: tot, bwu_traffic: tot / (t * DATA.arch.bw), res_edge: v.hb[2], t_ns: v.ns }; }
+  return { cand: v.cand, ns: v.ns, setting: v.setting, hbm, hbm_missing: hbm ? null : (v.hbm_missing || "no measured time"), mfu: null };
+}
+// every run of the key on the selected region (sweep: S5 top N + seeds; pilot), fastest first, like the plan pages'
+// candidate plot: dot = measured time (hollow = output check failed), diamond = S5 model time where recorded
+function renderRegionVariants(k, reg, vs) {
+  const host = $("#regionVariants"); host.innerHTML = "";
+  const R = RB();
+  if (!vs.length) { host.innerHTML = `<p class="sec">No runs of this key on ${reg.rx} x ${reg.ry} in the result files.</p>`; return; }
+  const ok = vs.filter(v => v.status === "ok").length, pil = vs.filter(v => v.src.includes("pilot")).length, swp = vs.filter(v => v.src.includes("sweep")).length;
+  host.innerHTML = `<h3 style="margin:14px 0 2px">Runs of <span class="mono">${esc(k.key)}</span> on ${reg.rx} x ${reg.ry} (${vs.length}), fastest first</h3>
+    <p class="sec" style="margin-top:0">${ok} passed the output check, ${vs.length - ok} wrong or failed; ${swp} from the region sweep (${R.hw === "h1b" ? "<code>region_sweep_h1b.csv</code>" : "<code>region_sweep_h1.csv</code>, <code>region_sweep_s7b_h1.csv</code>"}: the S5 model's top ${R.s5_top} plus seeds), ${pil} pilot run(s) (${R.hw === "h1b" ? "<code>runs_h1b_pilot.csv</code>, H1b reruns of the S6 pilot" : "<code>region_pilot_h1.csv</code>, S6 exhaustive / random / top"}; one also in the sweep is listed once, marked both). Times measured; model time and rank are the S5 model's (estimate). Click a run for its mapping and HBM in the panel above.</p>
+    <div class="legend"><span>● measured, ○ hollow = output check failed</span><span>◆ S5 model time (estimate)</span><span>★ the region's pick</span><span>P = pilot run</span><span>#n = S5 model rank</span></div>`;
+  const div = el("div"); host.append(div);
+  const max = Math.max(...vs.flatMap(v => [v.ns || 0, v.model_ns || 0])) * 1.05 || 1;
+  const W = div.clientWidth || host.clientWidth || 900, L = 330, Rm = 150, rh = 19, top = 22;
+  const svg = sv("svg", { width: "100%", height: top + vs.length * rh + 8 }); div.append(svg);
+  const sx = x => L + (W - L - Rm) * x / max;
+  niceTicks(max).forEach(t => { const x = sx(t); svg.append(sv("line", { x1: x, x2: x, y1: top - 4, y2: top + vs.length * rh, stroke: css("--grid") }));
+    const tx = sv("text", { x, y: top - 8, "text-anchor": "middle" }); tx.textContent = `${fmt(t / 1e3, 0)} µs`; svg.append(tx); });
+  const color = v => css(v.setting && /splitK/.test(v.setting.text) ? "--s4" : v.setting && /splitN/.test(v.setting.text) ? "--s2" : v.setting && /async/.test(v.setting.text) ? "--s2" : "--s1");
+  vs.forEach((v, i) => {
+    const y = top + i * rh + rh / 2, cur = v.run_dir === RS.variant || (!RS.variant && v.pick);
+    const g = sv("g", { style: "cursor:pointer" });
+    g.append(sv("rect", { x: 0, y: y - rh / 2, width: W, height: rh, fill: cur ? css("--surface-2") : "transparent" }));
+    const lab = sv("text", { x: L - 10, y: y + 4, "text-anchor": "end", class: v.pick ? "ink" : "", "font-family": "ui-monospace, monospace", "font-size": 11 });
+    lab.textContent = (v.pick ? "★ " : "") + v.cand + (v.model_rank ? ` #${v.model_rank}` : "") + (v.src !== "sweep" ? (v.src === "pilot" ? " P" : " S+P") : ""); g.append(lab);
+    const col = color(v);
+    if (v.model_ns) { const mx = sx(v.model_ns); g.append(sv("path", { d: `M${mx} ${y - 4} L${mx + 4} ${y} L${mx} ${y + 4} L${mx - 4} ${y} Z`, fill: css("--text-muted") })); }
+    if (v.ns) {
+      g.append(sv("line", { x1: L, x2: sx(v.ns), y1: y, y2: y, stroke: css("--grid"), "stroke-width": 2 }));
+      const filled = v.status === "ok";
+      g.append(sv("circle", { cx: sx(v.ns), cy: y, r: v.pick ? 6 : 4.5, fill: filled ? col : css("--surface-1"), stroke: filled ? css("--surface-1") : col, "stroke-width": 2 }));
+      const t = sv("text", { x: Math.max(sx(v.ns), v.model_ns ? sx(v.model_ns) : 0) + 9, y: y + 4 }); t.textContent = us(v.ns) + (filled ? "" : ` ${v.status}${v.bad ? ` (${v.bad.toLocaleString()} bad)` : ""}`); g.append(t);
+    } else { const t = sv("text", { x: L + 4, y: y + 4 }); t.textContent = v.status; g.append(t); }
+    hover(g, () => `<b class="mono">${esc(v.cand)}</b>${v.pick ? " ★ pick" : ""}<br>${v.setting ? esc(v.setting.text) : "row kernel, default parameters"}<br>measured ${v.ns ? us(v.ns) + " µs" : "–"} · ${esc(v.status)}${v.bad ? `, ${v.bad.toLocaleString()} bad` : ""}` +
+      (v.model_ns ? `<br>S5 model ${us(v.model_ns)} µs (estimate), rank ${v.model_rank ?? "–"}` : "<br><span class='muted'>no model time recorded</span>") +
+      `<br>selected as: ${esc(v.sel || "–")} · ${esc(v.src)}<br>HBM: ${v.hb ? `${fmt(v.hb[0] / 1e6, 3)} / ${fmt(v.hb[1] / 1e6, 3)} MB west / south (measured)` : `missing (${esc(v.hbm_missing || "")})`}<br><span class="muted">${esc(v.run_dir)}</span>`);
+    g.addEventListener("click", () => { RS.variant = v.pick ? null : v.run_dir; renderRegionDetail(reg); writeHash(); $("#regionDetail").scrollIntoView({ behavior: "smooth", block: "nearest" }); });
+    svg.append(g);
+  });
+}
+
 function renderPane(P) { renderPaneHead(P); renderStages(P); renderStageCharts(P); renderBudget(P); renderKinds(P); renderKernels(P); renderDetail(P, true); }
 function renderAll() {
   renderSegs(); buildPanes(); renderContext(); renderChecks();
-  panes().forEach(renderPane); writeHash();
+  panes().forEach(renderPane); renderRegion(); writeHash();
 }
 // loading more plans: a bundle (build/plans/<id>.json, kernel_explorer.write) or a file with {plans: [...]}
 $("#loadPlan").onchange = async e => {
@@ -751,15 +1086,18 @@ function readHash() {
   state.views.forEach((id, j) => { const st = state.panes[j], P = planById(id);
     const kk = h.get("k" + j) || (j === 0 ? h.get("k") : null); if (kk && P.kernels[kk]) st.kernel = kk;
     if (h.get("c" + j)) st.cand = h.get("c" + j); if (h.get("m" + j)) st.meshMode = h.get("m" + j); });
+  if (h.get("r")) RS.region = h.get("r"); if (h.get("rk")) RS.key = h.get("rk"); if (h.get("hw") === "h1b") RS.hw = "h1b"; if (h.get("rv")) RS.variant = h.get("rv");
 }
 function writeHash() {
   const h = new URLSearchParams({ v: state.views.filter(id => !planById(id).loaded).join(",") });
   state.panes.forEach((st, j) => { if (st.kernel) h.set("k" + j, st.kernel); if (st.cand) h.set("c" + j, st.cand); if (st.meshMode) h.set("m" + j, st.meshMode); });
+  if (DATA.regions && RS.region) h.set("r", RS.region); if (RS.key) h.set("rk", RS.key); if (RS.hw !== "h1") h.set("hw", RS.hw); if (RS.variant) h.set("rv", RS.variant);
   history.replaceState(null, "", "#" + h.toString());
 }
 readHash();
 detectServer().then(() => { renderAll(); const P = panes().find(P => P.st.kernel); if (P) P.q(".detail").scrollIntoView({ block: "start" }); });
-addEventListener("resize", () => panes().forEach(P => { renderStageCharts(P); renderBudget(P); renderKinds(P); if (P.st.kernel) renderDetail(P, true); }));
+addEventListener("resize", () => { panes().forEach(P => { renderStageCharts(P); renderBudget(P); renderKinds(P); if (P.st.kernel) renderDetail(P, true); });
+  const reg = DATA.regions && RB().regions.find(r => r.name === RS.region); if (reg) renderRegionKinds(reg); });
 </script>
 </body>
 </html>
