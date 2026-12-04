@@ -66,17 +66,23 @@ PLAN_KDIR = {"gemm": "SummaGEMM", "attn": "FlatAttention", "elt": "Eltwise", "ac
 FALLBACK_FIX = "upstream opt() setting(s)"        # plan_runs.fallback(): fastest passing earlier setting
 # HBM edges with columns in results/hbm_bytes_h1.csv (infra/kernel-runs/hbm_bytes.py; H1 has channels on these two)
 HBM_EDGES = ("west", "south")
-# HBM ports per edge (GVSoC soft_hier flex_cluster.py: west port i at NoC (0, i + 1), south port i at (i + 1, 0)); with
-# hbm_node_aliase = 8 a cluster reaches the west edge through the port of its own row and the south edge through the
-# port of its own column (pulp/floonoc/floonoc_network_interface.cpp, edge alias: node_id = y - 1 / x - 1). All ports
-# of an edge feed one controller that interleaves addresses over the edge's 8 channels (128 B, XOR scrambling), so a
-# tensor on an edge is spread over all its channels: placement and bytes exist per edge, not per channel.
-HBM_PORT_RULE = ("a cluster reaches the west edge through the port of its own row and the south edge through the port "
-                 "of its own column (GVSoC soft_hier flex_cluster.py port placement; floonoc_network_interface.cpp edge "
-                 "alias, hbm_node_aliase = 8). Each edge's ports feed one controller that interleaves every address "
-                 "over the edge's 8 channels (128 B, XOR scrambling): a tensor on an edge uses all its channels, so "
-                 "bytes and placement are per edge (no per-channel counters are kept: hbm_bytes.py sums the 8 "
-                 "DRAMSys controllers of an edge)")
+# HBM per edge (H1 and H1b: num_node_per_ctrl = hbm_node_aliase = 8, hbm_ctrl_xor_scrambling = 1). GVSoC soft_hier
+# flex_cluster.py: one controller per edge (num_hbm_ctrl_y = 8 // num_node_per_ctrl = 1); its inputs in_0..in_7 are the
+# edge's 8 NoC nodes (west node i at NoC (0, i + 1), south node i at (i + 1, 0)), its outputs the edge's 8 channels.
+# hbm_ctrl.cpp req_muxed: mux_id / hbm_node_aliase = 0 for every input, so all inputs see one address space and the
+# channel follows from the address (XOR bank scrambling): every node reaches all 8 channels, and a run spreads its
+# traffic over all channels of each edge it uses. What a cluster's position limits is the NoC ingress:
+# floonoc_network_interface.cpp:114-150 rewrites the address to the alias of the cluster's own row (west) / column
+# (south), so a region of Ry rows enters the west controller through Ry links and one of Rx columns enters the south
+# controller through Rx links (one link = noc_link_bits x clock).
+HBM_RULE = ("one HBM controller per edge (GVSoC soft_hier flex_cluster.py: num_hbm_ctrl = 8 // num_node_per_ctrl = 1); "
+            "its 8 inputs are the edge's NoC nodes, its 8 outputs the edge's channels. hbm_ctrl.cpp req_muxed: "
+            "mux_id / hbm_node_aliase = 0 for all inputs, one address space, channel = address bits with XOR bank "
+            "scrambling: every run on any region spreads its traffic over all 8 channels of each edge it uses. The NoC "
+            "ingress is what the position limits: floonoc_network_interface.cpp:114-150 rewrites the address to the "
+            "alias of the requesting cluster's own row (west) or column (south), so a region of Ry rows enters the west "
+            "controller through Ry links and one of Rx columns enters the south controller through Rx links. No "
+            "per-channel counters are kept (hbm_bytes.py sums the 8 DRAMSys controllers of an edge)")
 
 
 def hbm_tensors(kernel: str, place: dict, cfg: dict) -> list[dict]:
@@ -1064,14 +1070,30 @@ class Explorer:
         """HBM edges for the mesh view: channels, peak and ports per edge, the peak's source and the port rule."""
         nch = int(self.c.value(f"arch.{ARCH}.hbm_channels"))
         bwc = self.c.value(f"arch.{ARCH}.hbm_bw_per_channel")
-        ports = {"west": MESH_Y, "south": MESH_X}
+        links = {"west": MESH_Y, "south": MESH_X}
         return dict(edges={e: dict(chan=nch // len(HBM_EDGES), peak=nch // len(HBM_EDGES) * self.bw_chan,
-                                   ports=ports[e]) for e in HBM_EDGES},
+                                   links=links[e]) for e in HBM_EDGES},
                     bw_chan_gbps=bwc, peak_source=(
                         f"{nch // len(HBM_EDGES)} channels per edge (arch_h1.py hbm_chan_placement [8,0,0,8]) x "
                         f"{bwc:g} GB/s per channel (constants.yaml arch.{ARCH}.hbm_bw_per_channel, measured: DRAMSys "
                         f"MAX BW per controller) = {nch // len(HBM_EDGES) * bwc:,.0f} GB/s per edge; H1b has H1's HBM"),
-                    port_rule=HBM_PORT_RULE)
+                    link_gbps=self.link_gbps(), link_source=(
+                        f"noc_link_bits {self.c.value(f'arch.{ARCH}.noc_link_bits'):g} bit (constants.yaml "
+                        f"arch.{ARCH}.noc_link_bits, arch_h1.py) x clock {self.c.value(f'arch.{ARCH}.clock_hz') / 1e9:g} GHz "
+                        f"(arch.{ARCH}.clock_hz) = {self.link_gbps():g} GB/s per link"),
+                    rule=HBM_RULE)
+
+    def link_gbps(self) -> float:
+        """Bandwidth of one NoC link (GB/s): noc_link_bits / 8 x clock."""
+        return self.c.value(f"arch.{ARCH}.noc_link_bits") / 8 * self.c.value(f"arch.{ARCH}.clock_hz") / 1e9
+
+    def ingress_bound(self, edge: str, links: int) -> float:
+        """Upper bound on an edge's bandwidth from a region entering it through `links` NoC links (B/s, estimate
+        from source): min(edge peak, links x link bandwidth)."""
+        return min(self.hbm_arch_peak(edge), links * self.link_gbps() * 1e9)
+
+    def hbm_arch_peak(self, edge: str) -> float:
+        return int(self.c.value(f"arch.{ARCH}.hbm_channels")) // len(HBM_EDGES) * self.bw_chan
 
     def _own_interface(self, k: dict, sel: str, sel_dir: str) -> None:
         """Kernel parameters of one plan: values over that plan's own runs of the key (upstream rule:

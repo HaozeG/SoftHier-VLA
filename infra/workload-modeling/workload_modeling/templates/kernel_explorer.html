@@ -623,8 +623,8 @@ function candTip(k, c) {
 
 // ------------------------------------------------------------------ mesh
 function meshSvg(k, c, overlayTrace, overlay, region, hb) {
-  // hb (optional): HBM edges along the west and south sides, from hbmView(): ports in use, edge tensors and BWU
-  const N = 8, cell = 40, pad = 30, eo = hb ? 16 : 0, top = hb ? 16 : 0, er = hb ? 124 : 0;
+  // hb (optional): HBM edges along the west and south sides, from hbmView(): controller, channels, ingress links, edge tensors and BWU
+  const N = 8, cell = 40, pad = 30, eo = hb ? HB_EO : 0, top = hb ? 16 : 0, er = hb ? 124 : 0;
   const W = pad + eo + N * cell + 10 + er, H = N * cell + pad + 24 + eo + top;
   const svg = sv("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
   const mesh = c ? c.mesh : null; const busy = overlayTrace ? overlayTrace.busy_frac[overlay] : null;
@@ -662,66 +662,83 @@ function meshSvg(k, c, overlayTrace, overlay, region, hb) {
   return svg;
 }
 // ------------------------------------------------------------------ HBM edges on the mesh
-// One port per row (west) and per column (south): filled = a cluster of this mapping sits on that row / column and can
-// reach the edge through it (alias rule, DATA.arch.hbm.port_rule; an upper bound: loaders may use fewer); dashed = no
-// traffic of this run enters there.
-// Bytes and placement are per edge (the 8 channels of an edge sit behind one interleaving controller).
+// Per edge (DATA.arch.hbm.rule): one controller and its 8 channels, all used whenever the edge has traffic (the
+// controller spreads every address over all channels); separately the 8 NoC ingress links into the controller, one per
+// row (west) / column (south): used = the region's rows / columns (alias rule), which bounds the edge bandwidth the run
+// can get: min(edge peak, used links x link bandwidth) (estimate from source). Bytes and placement are per edge.
 const EDGE_COLOR = { west: "--s4", south: "--s3" };
-function hbmView(h, place, mesh, region, missing, activeIds) {
-  const N = DATA.arch.mesh[0], M = DATA.arch.mesh[1];
-  let ids = mesh ? mesh.map((m, i) => m.g >= 0 ? i : -1).filter(i => i >= 0) : [];
-  let how = "the mapping's active clusters";
-  if (!ids.length && activeIds && activeIds.length) { ids = activeIds; how = "the trace's active clusters"; }
-  if (!ids.length && region) { for (let y = 0; y < region[1]; y++) for (let x = 0; x < region[0]; x++) ids.push(x + N * y); how = "the region (row kernel: which clusters get rows is not traced)"; }
-  if (!ids.length) { for (let i = 0; i < N * M; i++) ids.push(i); how = "all clusters (no mapping drawn)"; }
-  return { h, place: place || [], missing, how,
-    ports: { west: new Set(ids.map(i => Math.floor(i / N))), south: new Set(ids.map(i => i % N)) } };
+function hbmView(h, place, region, missing) {
+  const [rx, ry] = region || DATA.arch.mesh, A = DATA.arch.hbm;
+  const links = { west: new Set([...Array(ry).keys()]), south: new Set([...Array(rx).keys()]) };
+  const bound = {}; ["west", "south"].forEach(e => { bound[e] = Math.min(A.edges[e].peak, links[e].size * A.link_gbps * 1e9); });
+  return { h, place: place || [], missing, links, bound, region: [rx, ry] };
 }
 const edgeTensors = (hb, e) => hb.place.filter(t => t.edge === e);
 const tensorList = (ts, short) => ts.length ? ts.map(t => t.used ? (short ? t.name : `${t.name} (${t.role})`) : short ? `(${t.name})` : `<s>${t.name}</s>`).join(short ? " " : ", ") : "none";
-const portSpan = s => { const a = [...s].sort((x, y) => x - y); return a.length === 0 ? "none" : a.length === a[a.length - 1] - a[0] + 1 ? (a.length === 1 ? `${a[0]}` : `${a[0]}-${a[a.length - 1]}`) : a.join(", "); };
+const span = s => { const a = [...s].sort((x, y) => x - y); return !a.length ? "none" : a.length === 1 ? `${a[0]}` : a.length === a[a.length - 1] - a[0] + 1 ? `${a[0]}-${a[a.length - 1]}` : a.join(", "); };
+const edgeUsed = (hb, e) => { const v = hb.h && hb.h.edges[e]; return v ? v.traffic > hb.h.res_edge : null; };
+function boundText(hb, e) { const A = DATA.arch.hbm; const n = hb.links[e].size;
+  return `${fmt(hb.bound[e] / 1e9, 0)} GB/s = min(${fmt(A.edges[e].peak / 1e9, 0)} GB/s edge peak, ${n} link${n > 1 ? "s" : ""} x ${fmt(A.link_gbps, 0)} GB/s)`; }
 function edgeTip(hb, e) {
-  const A = DATA.arch.hbm.edges[e], v = hb.h && hb.h.edges[e];
-  return `<b>${e} HBM edge</b>: ${A.chan} channels, ${A.ports} NoC ports<br>tensors: ${tensorList(edgeTensors(hb, e))}` +
+  const A = DATA.arch.hbm.edges[e], v = hb.h && hb.h.edges[e], u = edgeUsed(hb, e);
+  return `<b>${e} HBM edge</b>: 1 controller, ${A.chan} channels (${u == null ? "traffic unknown" : u ? "all used: addresses interleave over every channel" : "no kernel traffic on this edge"}), ${A.links} NoC ingress links<br>tensors: ${tensorList(edgeTensors(hb, e))}` +
     (v ? `<br>kernel bytes ${fmt(v.traffic / 1e6, 3)} MB (<i>measured</i>) in ${us(hb.h.t_ns)} µs (<i>measured</i>, kernel timed window)` +
-         `<br>achieved ${fmt(v.gbps, 1)} GB/s = BWU_traffic ${pct(Math.max(0, v.bwu_traffic))} % of ${fmt(v.peak / 1e9, 0)} GB/s (<i>estimate</i>)`
+         `<br>achieved ${fmt(v.gbps, 1)} GB/s = BWU_traffic ${pct(Math.max(0, v.bwu_traffic))} % of the ${fmt(v.peak / 1e9, 0)} GB/s edge peak (<i>estimate</i>)` +
+         `<br>= ${pct(Math.max(0, v.traffic / (hb.h.t_ns * 1e-9) / hb.bound[e]))} % of the ingress bound (<i>estimate</i>)`
        : `<br><span class="muted">HBM bytes missing: ${esc(hb.missing || "no measured row")}</span>`) +
-    `<br>ports reachable: ${portSpan(hb.ports[e])} of 0-${A.ports - 1} (rows / columns of ${hb.how}; from source, not measured)`;
+    `<br>ingress links used: ${e === "west" ? "rows" : "columns"} ${span(hb.links[e])} of 0-${A.links - 1} (the region's; floonoc_network_interface.cpp:114-150 alias)<br>ingress bound ${boundText(hb, e)} (<i>estimate</i>, from source)`;
 }
+// geometry: west, outward from the mesh: links (lk) | controller (cw) | channels (chw); south the same downward
+const HB_G = { lk: 14, cw: 10, chw: 9, gap: 3 };
+const HB_EO = HB_G.lk + HB_G.cw + HB_G.gap + HB_G.chw + 2;
 function hbmEdgesSvg(svg, hb, g) {
-  const { N, cell, x0, y0 } = g, sw = 10;
+  const { N, cell, x0, y0 } = g, { lk, cw, chw, gap } = HB_G, L = N * cell;
   ["west", "south"].forEach(e => {
-    const col = css(EDGE_COLOR[e]), v = hb.h && hb.h.edges[e];
+    const col = css(EDGE_COLOR[e]), v = hb.h && hb.h.edges[e], u = edgeUsed(hb, e), W = e === "west";
+    const tip = () => edgeTip(hb, e);
+    // ingress links: one per row / column, from the mesh boundary to the controller
     for (let i = 0; i < N; i++) {
-      const on = hb.ports[e].has(i);
-      const a = e === "west" ? { x: x0 - sw - 4, y: y0 + (N - 1 - i) * cell + 3, width: sw, height: cell - 6 }
-                             : { x: x0 + i * cell + 3, y: y0 + N * cell + 3, width: cell - 6, height: sw };
-      const r = sv("rect", { ...a, rx: 3, fill: on ? col : css("--surface-1"), stroke: col, "stroke-width": on ? 0 : 1.2, "stroke-dasharray": on ? "" : "3 2" });
-      hover(r, () => edgeTip(hb, e) + `<br>port ${i} (${e === "west" ? "row" : "column"} ${i}): ${on ? "reachable by this run's clusters" : "no traffic of this run"}`);
+      const on = hb.links[e].has(i), c = (N - 1 - i) * cell + cell / 2;
+      const ln = W ? { x1: x0 - 1, x2: x0 - lk, y1: y0 + c, y2: y0 + c } : { x1: x0 + i * cell + cell / 2, x2: x0 + i * cell + cell / 2, y1: y0 + L + 1, y2: y0 + L + lk };
+      const l = sv("line", { ...ln, stroke: on ? css("--text-secondary") : css("--idle-ink"), "stroke-width": on ? 3 : 1.2, "stroke-dasharray": on ? "" : "2 2" });
+      const hit = sv("rect", W ? { x: x0 - lk, y: y0 + c - 6, width: lk, height: 12, fill: "transparent" } : { x: x0 + i * cell + cell / 2 - 6, y: y0 + L, width: 12, height: lk, fill: "transparent" });
+      hover(hit, () => tip() + `<br><b>link ${i}</b> (${W ? "row" : "column"} ${i}): ${on ? "used: the region's clusters on it enter here" : "unused: outside the region"}`);
+      svg.append(l, hit);
+    }
+    // the controller (one per edge) and its channels (all 8 used when the edge has traffic)
+    const cb = W ? { x: x0 - lk - cw, y: y0 + 2, width: cw, height: L - 4 } : { x: x0 + 2, y: y0 + L + lk, width: L - 4, height: cw };
+    const cr = sv("rect", { ...cb, rx: 3, fill: css("--surface-2"), stroke: col, "stroke-width": 1.5 }); hover(cr, () => tip() + "<br><b>controller</b>: all inputs see one address space (hbm_ctrl.cpp req_muxed)"); svg.append(cr);
+    const step = (L - 8) / N;
+    for (let i = 0; i < N; i++) {
+      const a = W ? { x: x0 - lk - cw - gap - chw, y: y0 + 4 + i * step + 1, width: chw, height: step - 2 } : { x: x0 + 4 + i * step + 1, y: y0 + L + lk + cw + gap, width: step - 2, height: chw };
+      const r = sv("rect", { ...a, rx: 2, fill: u ? col : css("--surface-1"), stroke: col, "stroke-width": u ? 0 : 1 });
+      hover(r, () => tip() + `<br><b>channel ${i}</b> (DRAMSys, ${fmt(DATA.arch.hbm.bw_chan_gbps, 0)} GB/s): ${u == null ? "traffic not measured" : u ? "used (interleaved; not tied to a row)" : "idle: no kernel traffic on this edge"}`);
       svg.append(r);
     }
     const val = v ? `${pct(Math.max(0, v.bwu_traffic))} %` : "missing";
-    const t = e === "west" ? sv("text", { x: x0 - sw - 4, y: y0 - 7 }) : sv("text", { x: x0 + N * cell + 6, y: y0 + N * cell + 12 });
+    const t = W ? sv("text", { x: x0 - HB_EO, y: y0 - 7 }) : sv("text", { x: x0 + L + 6, y: y0 + L + lk + 8 });
     t.innerHTML = `<tspan class="ink" font-weight="600">${e}</tspan> ${tensorList(edgeTensors(hb, e), true)} · ${val}`;
-    hover(t, () => edgeTip(hb, e)); svg.append(t);
+    hover(t, tip); svg.append(t);
   });
 }
-// meters per edge (fill = BWU_traffic of the edge's peak) for one or more runs, with the legend
+// per edge and run: BWU_traffic against the edge peak (D9) and, as an extra, the achieved GB/s against the ingress bound
 function hbmBlock(runs, opts = {}) {
   const A = DATA.arch.hbm;
+  const meter = (f, color, title) => `<div class="bar" title="${title}"><span style="width:${Math.min(100, 100 * Math.max(0, f))}%;background:${color}"></span></div>`;
   const rows = ["west", "south"].map(e => {
-    const lines = runs.map(r => { const v = r.hb.h && r.hb.h.edges[e];
-      const bar = v ? `<div class="bar" title="BWU_traffic, estimate"><span style="width:${Math.min(100, 100 * Math.max(0, v.bwu_traffic))}%;background:var(${EDGE_COLOR[e]})"></span></div>` : `<div class="bar"></div>`;
-      const txt = v ? `${pct(Math.max(0, v.bwu_traffic))} %` : `<span class="muted">missing</span>`;
-      const det = v ? `${fmt(v.traffic / 1e6, 3)} MB · ${fmt(v.gbps, 1)} GB/s` : esc(r.hb.missing || "");
-      return `<div class="factor hbmrow"><div>${runs.length > 1 ? esc(r.label) : ""}</div>${bar}<div class="mono">${txt}</div></div>` +
-        `<div class="muted" style="font-size:12px;margin:-3px 0 4px 64px">${det} · ports ${portSpan(r.hb.ports[e])} of ${A.edges[e].ports}</div>`; }).join("");
+    const lines = runs.map(r => { const hb = r.hb, v = hb.h && hb.h.edges[e];
+      if (!v) return `<div class="factor hbmrow"><div>${runs.length > 1 ? esc(r.label) : ""}</div><div class="bar"></div><div class="mono muted">missing</div></div><div class="muted" style="font-size:12px;margin:-3px 0 4px 64px">${esc(hb.missing || "")} · ingress bound ${boundText(hb, e)}</div>`;
+      const fb = v.traffic / (hb.h.t_ns * 1e-9) / hb.bound[e];
+      return `<div class="factor hbmrow"><div>${runs.length > 1 ? esc(r.label) : ""}</div>${meter(v.bwu_traffic, `var(${EDGE_COLOR[e]})`, "BWU_traffic: of the edge peak (D9), estimate")}<div class="mono">${pct(Math.max(0, v.bwu_traffic))} %</div></div>` +
+        `<div class="factor hbmrow"><div class="muted" style="font-size:11.5px">of ingress</div>${meter(fb, "var(--text-muted)", "of the ingress bound, estimate")}<div class="mono muted">${pct(Math.max(0, fb))} %</div></div>` +
+        `<div class="muted" style="font-size:12px;margin:-3px 0 4px 64px">${fmt(v.traffic / 1e6, 3)} MB · ${fmt(v.gbps, 1)} GB/s · ingress bound ${boundText(hb, e)}</div>`; }).join("");
     const ts = runs[0].hb.place.filter(t => t.edge === e);
-    return `<div style="margin-top:6px"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(${EDGE_COLOR[e]});margin-right:6px"></i><b>${e}</b> <span class="sec">(${A.edges[e].chan} channels, ${fmt(A.edges[e].peak / 1e9, 0)} GB/s peak) · tensors ${tensorList(ts)}</span></div>${lines}`;
+    return `<div style="margin-top:6px"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(${EDGE_COLOR[e]});margin-right:6px"></i><b>${e}</b> <span class="sec">(1 controller, ${A.edges[e].chan} channels, ${fmt(A.edges[e].peak / 1e9, 0)} GB/s peak) · tensors ${tensorList(ts)}</span></div>${lines}`;
   }).join("");
   return `<div class="hbmBlock"><h3 style="margin:10px 0 2px">HBM edges</h3>${rows}
-    <p class="sec" style="font-size:12px;margin-top:6px">Bars: BWU_traffic per edge = kernel HBM bytes / (kernel time x edge peak), <i>estimate</i>; bytes and time <i>measured</i> (DRAMSys counters minus preload and output check; kernel timed window); GB/s = bytes / time. Peak: ${esc(A.peak_source)}${opts.d9 ? "; against the chip's edge peak also on a region (D9)" : ""}. <b>Per edge only</b>: no per-channel bytes are kept, and each edge's controller interleaves every tensor over all 8 channels. Ports drawn along the mesh: filled = reachable by the run's clusters (a row / column with an active cluster; from the GVSoC source, not measured: the kernel's loader clusters may use fewer), dashed = no traffic of this run enters there; <s>struck</s> tensors (in brackets on the mesh) are placed by the plan but not read by the kernel.
-      <details><summary>port rule</summary>${esc(A.port_rule)}.</details></p></div>`;
+    <p class="sec" style="font-size:12px;margin-top:6px">Coloured bars: BWU_traffic per edge = kernel HBM bytes / (kernel time x edge peak), <i>estimate</i>${opts.d9 ? ", against the chip's edge peak also on a region (D9)" : ""}. Grey bars ("of ingress"): achieved GB/s / ingress bound, <i>estimate</i>; ingress bound = min(edge peak, used NoC links x link bandwidth), inferred from the GVSoC source. Bytes and time <i>measured</i> (DRAMSys counters minus preload and output check; kernel timed window); GB/s = bytes / time. Edge peak: ${esc(A.peak_source)}. Link: ${esc(A.link_source)}.
+      On the mesh, per edge: the NoC ingress links (one per row on the west, per column on the south; solid = the region's rows / columns, dotted = unused), the edge's one controller, and its 8 channels (filled = used: with traffic on an edge, every channel carries part of it). <b>Per edge only</b>: no per-channel bytes are kept. <s>Struck</s> tensors (in brackets on the mesh) are placed by the plan but not read by the kernel.
+      <details><summary>source</summary>${esc(A.rule)}.</details></p></div>`;
 }
 function gemmCellInfo(k, c, m) {
   const s = c.setting; if (k.kind !== "gemm") return k.kind === "attn" ? `<br>${s.heads_per_group} KV head(s) per group; this cluster: rows ${m.cy * s.Br_s}..+${s.Br_s}, cols ${m.cx * s.Bc_s}..+${s.Bc_s} of each ${s.Br}x${s.Bc} block` : "";
@@ -817,8 +834,7 @@ function renderDetail(P, keepScroll) {
   const mesh = P.q(".mesh");
   // HBM: the selected run's bytes (a non-selected candidate's are not loaded: the edges then show the selected run's)
   const hbSel = cand && cand.cand !== k.selected.cand ? null : k.hbm;
-  const hb = hbmView(hbSel, k.hbm_place, cand ? cand.mesh : null, null,
-    hbSel ? null : (k.hbm ? "bytes are loaded for the selected run only" : k.hbm_missing), ovTrace ? ovTrace.active_clusters : null);
+  const hb = hbmView(hbSel, k.hbm_place, null, hbSel ? null : (k.hbm ? "bytes are loaded for the selected run only" : k.hbm_missing));
   mesh.append(meshSvg(k, cand, mode === "map" ? null : ovTrace, P.st.overlay, null, hb));
   P.q(".hbmBox").innerHTML = hbmBlock([{ label: "", hb }]);
   const side = P.q(".meshSide");
@@ -826,7 +842,7 @@ function renderDetail(P, keepScroll) {
   else { const s = cand.setting;
     side.innerHTML = `<div class="mono" style="margin-bottom:6px">${esc(cand.cand)}${cand.cand === k.selected.cand ? " ★" : ""}</div>` +
       (k.kind === "gemm" ? gemmLevels(s, cand) : attnLevels(k, s, cand)) +
-      `<br><br><span class="muted">Placement from <code>flex_group_barrier.h:43</code>: cluster id = x + 8y, groups tile the mesh row-major, group id &lt; groups works. y = 0 drawn at the bottom; HBM channels on the west and south edges (arch_h1.py). ${mode === "map" ? "" : "Numbers: busy % in the kernel window (shade steps of 20 %); outlined cells are the mapping's active clusters."}</span>` +
+      `<br><br><span class="muted">Placement from <code>flex_group_barrier.h:43</code>: cluster id = x + 8y, groups tile the mesh row-major, group id &lt; groups works. y = 0 drawn at the bottom; HBM on the west and south edges (arch_h1.py): one controller and 8 channels per edge. ${mode === "map" ? "" : "Numbers: busy % in the kernel window (shade steps of 20 %); outlined cells are the mapping's active clusters."}</span>` +
       (cand.cand !== k.selected.cand ? `<br><br><button class="btn" class="btn backSel">back to selected</button>` : "");
     const bs = P.q(".backSel"); if (bs) bs.onclick = () => { P.st.cand = null; renderDetail(P, true); };
   }
@@ -975,11 +991,11 @@ function renderRegionDetail(reg) {
     <table><tr><th>region</th><th>pick</th><th class="n">µs</th><th class="n">active</th><th class="n">MFU, %</th><th class="n">BWU, % (W / S)</th></tr>${line("8 x 8", ref, R.ref.rx, R.ref.ry)}${line(`${reg.rx} x ${reg.ry}`, p, reg.rx, reg.ry)}</table>
     <p class="sec" style="margin:6px 0">${p.setting ? esc(p.setting.text) : "row kernel at default parameters: rows spread over R by row rank (which clusters get rows is not traced on the region, so the mesh shows only R)"}${p.via && p.via !== "row" ? `; S5 rank ${p.s5_rank}${p.via === "seed" ? ` (seed: ${esc(p.sel)})` : ""}, S5 #1 ${esc(p.s5_1_cand)} ${p.gap_s5_1 ? "+" + fmt(p.gap_s5_1, 1) + " %" : "(the pick)"}; ${p.ok} of ${p.sim} simulated runs passed` : ""}</p>
     <div class="row" style="align-items:flex-start;gap:8px"><div><div class="sec">8 x 8 reference</div><div class="rm0"></div></div><div><div class="sec">${reg.rx} x ${reg.ry} (outlined)</div><div class="rm1"></div></div></div>
-    <p class="sec" style="font-size:12.5px">Group placement from the generated kernel header and <code>region.h</code> (groups row-major over R from the region-relative position); y = 0 at the bottom, HBM on the west and south edges. A region at (0, 0) touches both HBM edges, but only through the ports of its own rows (west) and columns (south): the dashed ports beyond R carry none of its traffic.</p>
+    <p class="sec" style="font-size:12.5px">Group placement from the generated kernel header and <code>region.h</code> (groups row-major over R from the region-relative position); y = 0 at the bottom, HBM on the west and south edges. A region at (0, 0) uses all 8 channels of each HBM edge it has traffic on; it enters each edge's controller through the NoC links of its own rows (west) and columns (south), which bounds its bandwidth per edge (ingress bound, estimate).</p>
     <div class="hbmBox"></div>`;
   const hbs = [];
   const draw = (host, q, rx, ry, region, label) => { const mesh = regionMesh(k.kind, q, rx, ry);
-    const hb = hbmView(q.hbm, k.place, mesh && mesh.some(m => m.g >= 0) ? mesh : null, [rx, ry], q.hbm_missing || (q.ns == null ? "no passing pick" : null));
+    const hb = hbmView(q.hbm, k.place, [rx, ry], q.hbm_missing || (q.ns == null ? "no passing pick" : null));
     hbs.push({ label, hb }); if (!mesh) return;
     const s = meshSvg({ kind: k.kind }, { mesh, setting: null }, null, null, region, hb); s.style.width = "100%"; s.style.maxWidth = "360px"; s.style.height = "auto"; d.querySelector(host).append(s); };
   draw(".rm0", ref, R.ref.rx, R.ref.ry, null, "8 x 8");

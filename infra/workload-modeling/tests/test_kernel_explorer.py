@@ -237,3 +237,13 @@ def test_region_hbm_stage_summary_sums_the_picks():
                     t = reg["stages"][st]["ns"] * 1e-9
                     assert abs(v["bwu"][e] - v["bytes"][e] / (t * ex.hbm_arch()["edges"][e]["peak"])) < 1e-12
             assert not hs["W1"]["missing"], (R["hw"], reg["name"])
+
+
+def test_hbm_ingress_bound_from_the_arch():
+    # one NoC link = noc_link_bits x clock (128 GB/s on H1); a region's ingress into an edge = its rows (west) or
+    # columns (south); bound = min(edge peak, links x link) (estimate from the GVSoC source)
+    ex = kx.Explorer()
+    a = ex.hbm_arch()
+    assert a["link_gbps"] == 128 and a["edges"]["west"]["links"] == 8 and a["edges"]["south"]["chan"] == 8
+    assert ex.ingress_bound("west", 2) == 256e9 and ex.ingress_bound("south", 8) == 512e9
+    assert "req_muxed" in a["rule"] and "114-150" in a["rule"]
