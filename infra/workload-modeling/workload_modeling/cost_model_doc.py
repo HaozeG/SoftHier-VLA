@@ -756,9 +756,7 @@ def s5_upstream_gap_section() -> list[str]:
     worse = [g for g in gaps if g > 1.0]
     full = [r for r in R if r["up_meas_ns"] and r["opt_meas_ns"]]
     left = [r for r in R if r not in full]
-    m_opt, m_up, m_pick = tot(R, "opt_ns"), tot(R, "up_ns"), tot(R, "pick_ns")
-    f_opt, f_up = tot(full, "opt_ns"), tot(full, "up_ns")
-    e_opt, e_up, e_pick = tot(full, "opt_meas_ns"), tot(full, "up_meas_ns"), tot(full, "pick_meas_ns")
+    e_opt, e_pick = tot(full, "opt_meas_ns"), tot(full, "pick_meas_ns")
     meas_gap = lambda r: n(r, "up_meas_ns") / n(r, "pick_meas_ns")                  # noqa: E731
     dis = [r for r in R if r["up_meas_ns"] and abs(float(r["gap_model"]) / meas_gap(r) - 1) > 0.10]
     corr = [r for r in R if r["up_meas_src"] == "corrected"]
@@ -788,23 +786,35 @@ def s5_upstream_gap_section() -> list[str]:
          f"(median over all keys {statistics.median(gaps):.2f}x). Measured, upstream is within 2 % of our pick on "
          f"{sum(meas_gap(r) <= 1.02 for r in R if r['up_meas_ns'])} of {sum(1 for r in R if r['up_meas_ns'])} keys "
          "with a run: per key the model overstates the gap on several GEMMs (below).", "",
-         "Composed over the keys (sum of count x time, GEMM and FlatAttention only; row kernels and layout "
-         "reshapes left out):", "",
-         "| | S5 optimum | upstream | our pick | upstream / optimum (model) or / pick (measured) |",
-         "| --- | ---: | ---: | ---: | ---: |",
-         f"| model, all {len(R)} keys (ms, estimate) | {m_opt:.2f} | {m_up:.2f} | {m_pick:.2f} | "
-         f"{m_up / m_opt:.2f}x |",
-         f"| model, the {len(full)} keys with all three measured (ms, estimate) | {f_opt:.2f} | {f_up:.2f} | – | "
-         f"{f_up / f_opt:.2f}x |",
-         f"| measured, the same {len(full)} keys (ms) | {e_opt:.2f} | {e_up:.2f} | {e_pick:.2f} | "
-         f"{e_up / e_pick:.2f}x |", "",
-         f"Left out of the measured rows: {', '.join('`' + r['key'] + '`' for r in left)} "
-         "(upstream's setting or the S5 optimum not run in this plan). "
-         f"The model's gap ({f_up / f_opt:.2f}x) and the measured one ({e_up / e_pick:.2f}x) agree on the total; "
-         f"the S5 optimum, run, is {e_opt / e_pick:.2f}x our pick. This is a per-kernel comparison at fixed "
-         f"padding: the plan-level comparison h1_plan against h1_psweep ({plan_ms('h1_plan'):.2f} against "
-         f"{plan_ms('h1_psweep'):.2f} ms, composed with the R-C5b revision, `baseline_rev`) also "
-         "changes layouts and row kernels.", "",
+         "Composed over the keys (sum of count x time; row kernels and layout reshapes left out). Model columns: all "
+         "keys; measured columns: the keys with the S5 optimum, upstream and the pick all measured, with the model "
+         "ratio over the same keys for comparison:", "",
+         "| kernels | keys | S5 optimum (model) | upstream (model) | upstream / optimum (model) | keys measured | "
+         "S5 optimum (meas.) | upstream (meas.) | pick (meas.) | upstream / optimum, same keys (model) | "
+         "upstream / pick (meas.) |",
+         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for lab, rs in (("GEMM", gemm), ("FlatAttention ‡", attn), ("all", R)):
+        fs = [r for r in rs if r in full]
+        L.append(f"| {lab} | {len(rs)} | {tot(rs, 'opt_ns'):.2f} | {tot(rs, 'up_ns'):.2f} | "
+                 f"{tot(rs, 'up_ns') / tot(rs, 'opt_ns'):.2f}x | {len(fs)} | {tot(fs, 'opt_meas_ns'):.2f} | "
+                 f"{tot(fs, 'up_meas_ns'):.2f} | {tot(fs, 'pick_meas_ns'):.2f} | "
+                 f"{tot(fs, 'up_ns') / tot(fs, 'opt_ns'):.2f}x | "
+                 f"{tot(fs, 'up_meas_ns') / tot(fs, 'pick_meas_ns'):.2f}x |")
+    ga = [r for r in gemm if r in full]
+    aa = [r for r in attn if r in full]
+    gap_ms = lambda rs: tot(rs, "up_meas_ns") - tot(rs, "pick_meas_ns")              # noqa: E731
+    L += ["", "Times in ms; model times are estimates. ‡ two of the FlatAttention keys use `attn_opt`'s own padding "
+          "(another layout, see the table below), so the FlatAttention row is not at the plan's padding throughout.",
+          "",
+          f"Left out of the measured columns: {', '.join('`' + r['key'] + '`' for r in left)} (upstream's setting or "
+          "the S5 optimum not run in this plan). Model and measured ratios agree within each class: GEMM "
+          f"{tot(ga, 'up_ns') / tot(ga, 'opt_ns'):.2f}x (model) against {tot(ga, 'up_meas_ns') / tot(ga, 'pick_meas_ns'):.2f}x "
+          f"(measured), FlatAttention {tot(aa, 'up_ns') / tot(aa, 'opt_ns'):.2f}x against "
+          f"{tot(aa, 'up_meas_ns') / tot(aa, 'pick_meas_ns'):.2f}x. FlatAttention is {gap_ms(aa):.1f} of the "
+          f"{gap_ms(full):.1f} ms measured gap. The S5 optimum, run, is {e_opt / e_pick:.2f}x our pick. The GEMM rows "
+          "compare kernel settings at the plan's padding; the plan-level comparison h1_plan against h1_psweep "
+          f"({plan_ms('h1_plan'):.2f} against {plan_ms('h1_psweep'):.2f} ms, composed with the R-C5b revision, "
+          "`baseline_rev`) also changes layouts and row kernels.", "",
          f"**Where model and measurement disagree** (model gap and measured gap differ by more than 10 %; "
          f"{len(dis)} keys): "
          + "; ".join(f"`{r['key']}` model {float(r['gap_model']):.2f}x, measured {meas_gap(r):.2f}x"
@@ -854,10 +864,11 @@ def s5_limits_section(d: Data, ps, at_ratio) -> list[str]:
             f"* **Upstream's FlatAttention rule** is {min(at_ratio):.1f}x to {max(at_ratio):.1f}x slower than the "
             "sweep's best (1.3); with the S5 model the split model-ranks / simulator-decides now covers attention "
             "too.",
-            "* **Optimality gap under the model** (5.5): the S5 optimum is not a hardware optimum and the pick is "
-            "the best of our top N, so neither bounds the hardware optimum. A hardware reference needs runs the "
-            "model did not choose: every candidate where the pool is small (FlatAttention, small expert GEMMs), "
-            "model-independent random samples where it is large.",
+            "* **Optimality gap under the model** (5.5): the S5 optimum is optimal under the model, not on "
+            "hardware. The pick (best of our top N) bounds the hardware optimum only from above, so upstream / pick "
+            "is a lower bound on upstream / optimum. A reference closer to the optimum needs runs the model did not "
+            "choose: every candidate where the pool is small (FlatAttention, small expert GEMMs), model-independent "
+            "random samples where it is large.",
             "* **Layouts.** Transposed GEMM times do not include producing X^T or consuming Z^T.",
             "* **The baseline plans keep kernel_model** (switch in section 2), so their candidate lists and the kernel "
             "explorer's model times are unchanged.", ""]

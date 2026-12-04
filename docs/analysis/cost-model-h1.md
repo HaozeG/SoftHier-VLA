@@ -761,15 +761,17 @@ How far upstream's rule (section 1) is from the best setting, per W1 GEMM and Fl
 
 **Result.** Upstream's rule lands on the S5 optimum for 8 of 26 keys (8 of 22 GEMM, 0 of 4 FlatAttention). On the other 18 its S5 time is 1.03x to 1.80x the optimum (median over all keys 1.08x). Measured, upstream is within 2 % of our pick on 13 of 25 keys with a run: per key the model overstates the gap on several GEMMs (below).
 
-Composed over the keys (sum of count x time, GEMM and FlatAttention only; row kernels and layout reshapes left out):
+Composed over the keys (sum of count x time; row kernels and layout reshapes left out). Model columns: all keys; measured columns: the keys with the S5 optimum, upstream and the pick all measured, with the model ratio over the same keys for comparison:
 
-| | S5 optimum | upstream | our pick | upstream / optimum (model) or / pick (measured) |
-| --- | ---: | ---: | ---: | ---: |
-| model, all 26 keys (ms, estimate) | 25.06 | 31.58 | 25.69 | 1.26x |
-| model, the 24 keys with all three measured (ms, estimate) | 25.00 | 31.52 | – | 1.26x |
-| measured, the same 24 keys (ms) | 24.76 | 30.07 | 24.48 | 1.23x |
+| kernels | keys | S5 optimum (model) | upstream (model) | upstream / optimum (model) | keys measured | S5 optimum (meas.) | upstream (meas.) | pick (meas.) | upstream / optimum, same keys (model) | upstream / pick (meas.) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| GEMM | 22 | 19.84 | 22.64 | 1.14x | 20 | 19.73 | 21.33 | 19.45 | 1.14x | 1.10x |
+| FlatAttention ‡ | 4 | 5.22 | 8.95 | 1.71x | 4 | 5.03 | 8.74 | 5.03 | 1.71x | 1.74x |
+| all | 26 | 25.06 | 31.58 | 1.26x | 24 | 24.76 | 30.07 | 24.48 | 1.26x | 1.23x |
 
-Left out of the measured rows: `expert.gemm_50x720x32_pXs`, `expert.gemm_50x32x720` (upstream's setting or the S5 optimum not run in this plan). The model's gap (1.26x) and the measured one (1.23x) agree on the total; the S5 optimum, run, is 1.01x our pick. This is a per-kernel comparison at fixed padding: the plan-level comparison h1_plan against h1_psweep (39.65 against 33.11 ms, composed with the R-C5b revision, `baseline_rev`) also changes layouts and row kernels.
+Times in ms; model times are estimates. ‡ two of the FlatAttention keys use `attn_opt`'s own padding (another layout, see the table below), so the FlatAttention row is not at the plan's padding throughout.
+
+Left out of the measured columns: `expert.gemm_50x720x32_pXs`, `expert.gemm_50x32x720` (upstream's setting or the S5 optimum not run in this plan). Model and measured ratios agree within each class: GEMM 1.14x (model) against 1.10x (measured), FlatAttention 1.71x against 1.74x. FlatAttention is 3.7 of the 5.6 ms measured gap. The S5 optimum, run, is 1.01x our pick. The GEMM rows compare kernel settings at the plan's padding; the plan-level comparison h1_plan against h1_psweep (39.65 against 33.11 ms, composed with the R-C5b revision, `baseline_rev`) also changes layouts and row kernels.
 
 **Where model and measurement disagree** (model gap and measured gap differ by more than 10 %; 6 keys): `prefix.gemm_241x320x960_zto_pZs` model 1.33x, measured 1.00x; `prefix.gemm_241x2560x960` model 1.21x, measured 1.00x; `expert.gemm_241x320x320_xfrom_zto_pXsZs` model 1.46x, measured 1.23x †; `expert.gemm_50x720x32_pXs` model 1.19x, measured 1.38x †; `expert.gemm_50x320x720_zto_pZs` model 1.59x, measured 1.40x †; `expert.gemm_50x2048x720` model 1.17x, measured 1.04x. These are model error on the candidates involved (TSL's split: measured = objective + model error), not a search gap.
 
@@ -815,7 +817,7 @@ S5 optimum never simulated: `expert.gemm_50x720x32_pXs`.
 * **Kernel build.** The full-mesh constants come from runs of the kernels before the region branch, corrected for R-C5b (4.2 step 3); code placement moves times by up to 7 % (M1).
 * **Correctness is not modelled.** splitK with idle clusters or more than 2 N steps per group gives wrong output (`wrong-output-runs-h1.md`); the legality filters in `workload_modeling.region` remove such settings, the model ranks what remains.
 * **Upstream's FlatAttention rule** is 1.9x to 2.9x slower than the sweep's best (1.3); with the S5 model the split model-ranks / simulator-decides now covers attention too.
-* **Optimality gap under the model** (5.5): the S5 optimum is not a hardware optimum and the pick is the best of our top N, so neither bounds the hardware optimum. A hardware reference needs runs the model did not choose: every candidate where the pool is small (FlatAttention, small expert GEMMs), model-independent random samples where it is large.
+* **Optimality gap under the model** (5.5): the S5 optimum is optimal under the model, not on hardware. The pick (best of our top N) bounds the hardware optimum only from above, so upstream / pick is a lower bound on upstream / optimum. A reference closer to the optimum needs runs the model did not choose: every candidate where the pool is small (FlatAttention, small expert GEMMs), model-independent random samples where it is large.
 * **Layouts.** Transposed GEMM times do not include producing X^T or consuming Z^T.
 * **The baseline plans keep kernel_model** (switch in section 2), so their candidate lists and the kernel explorer's model times are unchanged.
 
