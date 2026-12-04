@@ -19,8 +19,8 @@ def test_every_template_field_reaches_the_kernel():
     # a config field the kernel never reads would be a silent no-op knob
     for kern, rows in ki.interface().items():
         used = {r["field"] for r in rows if r["field"]}
-        # dtype also reaches every kernel through the shared DATA_TYPE_* / REDMULE_COMPUTE_TYPE macros (no prefix)
-        unused = set(ki.template(ki.KREPO, kern)) - used - {"dtype"}
+        # dtype and the region fields reach every kernel through shared macros without the prefix (ki.SHARED_FIELDS)
+        unused = set(ki.template(ki.KREPO, kern)) - used - ki.SHARED_FIELDS
         assert unused == set(), (kern, sorted(unused))
 
 

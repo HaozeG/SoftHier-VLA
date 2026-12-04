@@ -40,7 +40,8 @@ KERNELS = {
 
 # What each parameter is. kind: shape (operator size), operator (which computation), mapping (how the work is split
 # over clusters), schedule (order / overlap inside a cluster), fusion (extra operator folded in), layout (data
-# arrangement in HBM), precision, check (output verification only). "dep": meaningful only when that switch is on. "field": the template field it comes from when
+# arrangement in HBM), precision, check (output verification only), derived (a #define the kernel computes from other parameters; not a
+# knob). "dep": meaningful only when that switch is on. "field": the template field it comes from when
 # that is not <prefix>_<FIELD> (derived in <cfg>_config.py).
 ANNOT: dict[str, dict[str, dict]] = {
     "SummaGEMM": {
@@ -95,6 +96,15 @@ ANNOT: dict[str, dict[str, dict]] = {
         "ATTN_FP16": dict(kind="precision", note="fp16 data", field="dtype"),
         "ATTN_FP8": dict(kind="precision", note="fp8 data", field="dtype"),
         "ATTN_CHECK_ABS_TOL": dict(kind="check", note="output check tolerance", field=None),
+        # derived in FlatAttentionUtil.h from the fields above and the region (kernel branch region-mapping)
+        "ATTN_TOTAL_HEADS": dict(kind="derived", note="batch x KV heads (derived #define)", field=None),
+        "ATTN_REGION_GROUPS": dict(kind="derived", note="attention groups on the region: (rx / scale_x) x (ry / scale_y) "
+                                   "(derived #define)", field=None),
+        "ATTN_HEADS_UNEVEN": dict(kind="derived", note="heads do not divide evenly over the groups: ceil(heads / groups) "
+                                  "rounds (derived #define)", field=None),
+        "ATTN_KV_TILES": dict(kind="derived", note="KV blocks per head, kv / Bc (derived #define)", field=None),
+        "ATTN_SPATZ_ROWS_REM": dict(kind="derived", note="remainder rows per Spatz core after blocks of 16 "
+                                    "(derived #define)", field=None),
     },
     "Activation": {
         "ACTI_M_SIZE": dict(kind="shape", note="rows"), "ACTI_N_SIZE": dict(kind="shape", note="columns"),
@@ -162,6 +172,9 @@ ANNOT_UPSTREAM: dict[str, dict[str, dict]] = {
     "RoPE": {"ROPE_ROPE_NUMER": dict(kind="check", note="output dump on / off (our port checks on chip instead)"),
              "ROPE_ROPE_NUMER_CHUNK": dict(kind="check", note="output dump chunk size")},
 }
+# template fields every kernel reads through shared macros without its prefix, so the parser cannot attribute them:
+# dtype (DATA_TYPE_* / REDMULE_COMPUTE_TYPE) and the region of the mesh (REGION_* in sw/common/region.h)
+SHARED_FIELDS = frozenset({"dtype", "region_x0", "region_y0", "region_rx", "region_ry"})
 TUNABLE = ("mapping", "schedule", "fusion", "layout")      # kinds a mapping choice can change ("never swept" applies)
 
 _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
