@@ -38,7 +38,10 @@ of the series.
 `def18fe6856947bab3009fa551cc43282c5ddbf1`, the tree of the old local dev commit `f99d5a2`; 0011 was added on
 2026-11-19 and 0012 on 2026-11-20, in the shared tree `$SHVLA_DATA/gvsoc`, giving `058a39b`; 0013 on 2026-11-24) and `SERIES_SHA256`
 (`python3 infra/softhier/stamp.py series-hash`: SHA-256 over `series` and each listed patch in order, each as
-name, NUL, bytes, NUL). Commit ids after `git am` differ from the dev branch's (committer identity and date are fixed
+name, NUL, bytes, NUL). A variant file `expected.<arch stem>` with `OMIT=<patch>[,<patch>...]` has as
+`SERIES_SHA256` the hash of the applied set only (`series` and every patch but the omitted ones, same scheme;
+`stamp.py series-hash <arch>`); stamps record `omit`, that applied-set `series_sha256` and the full-series
+`series_sha256_all`. Commit ids after `git am` differ from the dev branch's (committer identity and date are fixed
 by `apply_gvsoc_patches.sh`, so they are the same on every clone, but not equal to `f99d5a2`); the trees, and the
 tree after every single patch, are identical. Verified on a fresh upstream checkout (LOG G5.2).
 
@@ -73,8 +76,9 @@ ancestor of `HEAD`. So a tree that is not base + series cannot pass the stamp ch
     The `sed` keeps a private e-mail address out of the published patches (the `From:` header otherwise carries
     your git `user.email`). The tree is unaffected, so `TREE` stays the same.
 
-    Then set `TREE` in `expected` to `git -C third_party/gvsoc rev-parse 'HEAD^{tree}'` and `SERIES_SHA256` to
-    `python3 infra/softhier/stamp.py series-hash`, update the table above, and commit patches, `series`, `expected`.
+    Then set `TREE` in `expected` to `git -C third_party/gvsoc rev-parse 'HEAD^{tree}'` and `SERIES_SHA256` to the
+    applied-set line of `python3 infra/softhier/stamp.py series-hash` (and the variant files' to
+    `stamp.py series-hash <arch>`), update the table above, and commit patches, `series`, `expected`.
 4.  Do not stage `third_party/gvsoc` in the superproject: its gitlink stays at `BASE`. After `setup.sh`, and on the dev
     tree, `git status` shows the submodule as modified (new commits); that is expected. A `git add -u` or
     `git commit -a` would re-pin it to a local-only commit. If that happens, undo with
