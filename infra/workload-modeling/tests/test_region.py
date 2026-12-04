@@ -132,7 +132,8 @@ def test_gemm_write_cfg_full_unchanged(tmp_path):
     G.write_cfg(tmp_path / "b.py", 1024, 768, 768, c, region=FULL)
     G.write_cfg(tmp_path / "c.py", 1024, 768, 768, c, region=Region(0, 0, 8, 4))
     a, b, r = ((tmp_path / f).read_text() for f in ("a.py", "b.py", "c.py"))
-    assert a == b and "region" not in a and "self.region_ry = 4" in r
+    # the template's own region fields stay None (whole chip); only a region run sets them
+    assert a == b and "self.region_ry = " not in a and "self.region_ry = 4" in r
 
 
 def test_filters_named_and_switched_off():
