@@ -4,7 +4,7 @@
 
 Results of the region sweep of [stage1-submesh-mapping.md](../designs/stage1-submesh-mapping.md) on H1 (S7 wave A and 8x2: regions 8x4, 4x8, 8x2, 4x4, 4x2, 2x2; S7b, the same method run on a second host: regions 8x1, 2x4, 1x8, 4x1). The method (opt functions on a region, S5 cost model, top 4 plus seeds simulated, output check, fastest kept), the decisions D1-D8 and the kernel limits are in the design document; per-run rows are in `infra/kernel-runs/results/` (`region_sweep_h1.csv`, `region_pick_h1.csv`; S7b: `region_sweep_s7b_h1.csv`, `region_pick_s7b_h1.csv`). Kernel times per key and composed times: `constants.yaml` `h1_region`. The hardware variant H1b (H1 + 8 Spatz per cluster, simulator without patch 0010; provisional) is reported separately in [its own section](#hardware-variant-h1b-separate-from-h1) and never mixed into the H1 tables. The 8 x 8 plans and their mapping detail: [kernel-mapping-h1.md](kernel-mapping-h1.md); interactive (region selector, mesh with the region outlined): `infra/workload-modeling/build/kernel-explorer.html`, section *Region plan*.
 
-**Checks:** 1938 of 1938 pass (H1 and, named `h1b ...`, H1b; list in [the appendix](#appendix-checks)).
+**Checks:** 2508 of 2508 pass (H1 and, named `h1b ...`, H1b; list in [the appendix](#appendix-checks)).
 
 ## How to read
 
@@ -833,7 +833,7 @@ Seed picks (the best run of the model's top 4 is slower by the gap shown):
 
 **H1b = H1 + 8 Spatz per cluster + simulator without patch 0010, a separate hardware variant; reference hardware with provisional parameter values (the instruction-fetch width and the Spatz count are still to be fixed); FlatAttention score tiles of 4096 elements per cluster or fewer are excluded by `region.ATTN_MIN_TILE_H1B` (a known wrong-output defect, kept excluded by owner decision 2026-12-04; see [h1b-flatattention-small-tile.md](h1b-flatattention-small-tile.md)).** The runs, the cost-model refit and the defect are documented in `infra/kernel-runs/H1B_README.md`. Same method as the H1 sweep (52 W1 run keys, S5 top 4 plus seeds, output check, fastest kept; seeds include the key's H1 pick); 8 x 8 is a region of this set, so x 8x8 below is against the H1b 8 x 8 picks, not the H1 reference. Constants group `h1b_region` (arch `h1b`); per-run rows `results/region_sweep_h1b.csv`, picks `region_pick_h1b.csv` (with the H1 pick and its time). The H1 column is the same region on H1 (tables above): the ratio compares two hardware points.
 
-**Checks (H1b):** 684 of 684 pass (names `h1b ...` in the appendix).
+**Checks (H1b):** 1254 of 1254 pass (names `h1b ...` in the appendix).
 
 ### Composed W1 per region, H1b next to H1
 
@@ -846,6 +846,11 @@ Per policy call, ms (*estimate*: sum of count x measured pick time over the 52 r
 | 4 x 8 | 32 | **36.750** | 45.040 | 0.82x | 1.33x | 34.8 / 28.4 |
 | 8 x 2 | 16 | **61.432** | 76.035 | 0.81x | 2.23x | 41.6 / 33.6 |
 | 4 x 4 | 16 | **53.057** | 67.189 | 0.79x | 1.92x | 48.1 / 38.0 |
+| 8 x 1 | 8 | **108.598** | 134.060 | 0.81x | 3.93x | 47.0 / 38.1 |
+| 4 x 2 | 8 | **95.526** | 120.911 | 0.79x | 3.46x | 53.5 / 42.2 |
+| 2 x 4 | 8 | **94.337** | 117.144 | 0.81x | 3.42x | 54.1 / 43.6 |
+| 1 x 8 | 8 | **109.791** | 132.737 | 0.83x | 3.98x | 46.5 / 38.5 |
+| 4 x 1 | 4 | **181.512** | 230.466 | 0.79x | 6.57x | 56.3 / 44.3 |
 | 2 x 2 | 4 | **175.287** | 220.806 | 0.79x | 6.35x | 58.3 / 46.3 |
 
 Per stage, ms on H1b (H1b / H1), *estimate*:
@@ -857,6 +862,11 @@ Per stage, ms on H1b (H1b / H1), *estimate*:
 | 4 x 8 | 22.083 (0.82x) | 0.143 (0.91x) | 3.529 (0.86x) | 10.995 (0.79x) |
 | 8 x 2 | 41.767 (0.81x) | 0.210 (0.94x) | 5.817 (0.87x) | 13.639 (0.78x) |
 | 4 x 4 | 33.906 (0.78x) | 0.190 (0.94x) | 5.404 (0.86x) | 13.558 (0.78x) |
+| 8 x 1 | 76.315 (0.80x) | 0.386 (0.98x) | 10.635 (0.89x) | 21.263 (0.82x) |
+| 4 x 2 | 64.890 (0.77x) | 0.350 (0.97x) | 9.394 (0.86x) | 20.893 (0.81x) |
+| 2 x 4 | 63.374 (0.80x) | 0.340 (0.96x) | 9.124 (0.86x) | 21.499 (0.81x) |
+| 1 x 8 | 72.104 (0.81x) | 0.340 (0.97x) | 9.238 (0.87x) | 28.109 (0.85x) |
+| 4 x 1 | 125.919 (0.77x) | 0.689 (0.98x) | 17.842 (0.87x) | 37.061 (0.81x) |
 | 2 x 2 | 120.628 (0.78x) | 0.661 (0.96x) | 17.351 (0.87x) | 36.648 (0.82x) |
 
 Per kernel class, W1, H1b / H1 time (*estimate*; calls x measured pick time per class):
@@ -868,6 +878,11 @@ Per kernel class, W1, H1b / H1 time (*estimate*; calls x measured pick time per 
 | 4 x 8 | 0.92x | 0.60x | 0.73x |
 | 8 x 2 | 0.94x | 0.61x | 0.66x |
 | 4 x 4 | 0.94x | 0.61x | 0.64x |
+| 8 x 1 | 0.94x | 0.59x | 0.68x |
+| 4 x 2 | 0.96x | 0.60x | 0.62x |
+| 2 x 4 | 0.95x | 0.68x | 0.61x |
+| 1 x 8 | 0.97x | 0.68x | 0.61x |
+| 4 x 1 | 0.97x | 0.60x | 0.61x |
 | 2 x 2 | 0.97x | 0.67x | 0.58x |
 
 ### S5 cost model on H1b: held-out evaluation
@@ -2164,6 +2179,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.addi_1024x768 (region plan h1b 8x2) default` | pass | kernel bytes west 3,145,318, south 1,572,536 (counter resolution +-2,870 B per edge) |
 | region pick | `h1b 4x4 vision.addi_1024x768` | pass | 1 passing run(s) of 1; fastest 21,605 ns; constants 21,605 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `vision.addi_1024x768 (region plan h1b 4x4) default` | pass | kernel bytes west 3,145,039, south 1,573,460 (counter resolution +-2,868 B per edge) |
+| region pick | `h1b 8x1 vision.addi_1024x768` | pass | 1 passing run(s) of 1; fastest 47,455 ns; constants 47,455 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `vision.addi_1024x768 (region plan h1b 8x1) default` | pass | kernel bytes west 3,148,304, south 1,571,327 (counter resolution +-2,998 B per edge) |
+| region pick | `h1b 4x2 vision.addi_1024x768` | pass | 1 passing run(s) of 1; fastest 38,889 ns; constants 38,889 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `vision.addi_1024x768 (region plan h1b 4x2) default` | pass | kernel bytes west 3,147,818, south 1,575,718 (counter resolution +-2,955 B per edge) |
+| region pick | `h1b 2x4 vision.addi_1024x768` | pass | 1 passing run(s) of 1; fastest 40,524 ns; constants 40,524 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `vision.addi_1024x768 (region plan h1b 2x4) default` | pass | kernel bytes west 3,144,387, south 1,574,162 (counter resolution +-2,963 B per edge) |
+| region pick | `h1b 1x8 vision.addi_1024x768` | pass | 1 passing run(s) of 1; fastest 40,222 ns; constants 40,222 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `vision.addi_1024x768 (region plan h1b 1x8) default` | pass | kernel bytes west 3,144,602, south 1,575,516 (counter resolution +-2,961 B per edge) |
+| region pick | `h1b 4x1 vision.addi_1024x768` | pass | 1 passing run(s) of 1; fastest 89,077 ns; constants 89,077 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `vision.addi_1024x768 (region plan h1b 4x1) default` | pass | kernel bytes west 3,147,878, south 1,575,867 (counter resolution +-3,208 B per edge) |
 | region pick | `h1b 2x2 vision.addi_1024x768` | pass | 1 passing run(s) of 1; fastest 79,230 ns; constants 79,230 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.addi_1024x768 (region plan h1b 2x2) default` | pass | kernel bytes west 3,146,496, south 1,574,741 (counter resolution +-3,156 B per edge) |
 | region pick | `h1b 8x8 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 8,795 ns; constants 8,795 ns; pick default, header region = 8x8 |
@@ -2176,6 +2201,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan h1b 8x2) default` | pass | kernel bytes west 1,575,274, south 3,147,312 (counter resolution +-2,858 B per edge) |
 | region pick | `h1b 4x4 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 21,259 ns; constants 21,259 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan h1b 4x4) default` | pass | kernel bytes west 1,572,306, south 3,145,030 (counter resolution +-2,870 B per edge) |
+| region pick | `h1b 8x1 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 41,744 ns; constants 41,744 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan h1b 8x1) default` | pass | kernel bytes west 1,573,950, south 3,147,085 (counter resolution +-2,968 B per edge) |
+| region pick | `h1b 4x2 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 41,302 ns; constants 41,302 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan h1b 4x2) default` | pass | kernel bytes west 1,571,141, south 3,143,574 (counter resolution +-2,967 B per edge) |
+| region pick | `h1b 2x4 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 39,589 ns; constants 39,589 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan h1b 2x4) default` | pass | kernel bytes west 1,575,340, south 3,142,908 (counter resolution +-2,958 B per edge) |
+| region pick | `h1b 1x8 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 45,933 ns; constants 45,933 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan h1b 1x8) default` | pass | kernel bytes west 1,573,862, south 3,145,482 (counter resolution +-2,988 B per edge) |
+| region pick | `h1b 4x1 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 99,503 ns; constants 99,503 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan h1b 4x1) default` | pass | kernel bytes west 1,572,330, south 3,143,431 (counter resolution +-3,260 B per edge) |
 | region pick | `h1b 2x2 vision.addi_1024x768_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 79,498 ns; constants 79,498 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.addi_1024x768_pBwIsOs (region plan h1b 2x2) default` | pass | kernel bytes west 1,575,997, south 3,148,066 (counter resolution +-3,157 B per edge) |
 | region pick | `h1b 8x8 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 9,988 ns; constants 9,988 ns; pick default, header region = 8x8 |
@@ -2188,6 +2223,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan h1b 8x2) default` | pass | kernel bytes west -1,485, south 4,716,247 (counter resolution +-2,853 B per edge) |
 | region pick | `h1b 4x4 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 22,071 ns; constants 22,071 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan h1b 4x4) default` | pass | kernel bytes west -871, south 4,721,282 (counter resolution +-2,869 B per edge) |
+| region pick | `h1b 8x1 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 38,023 ns; constants 38,023 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan h1b 8x1) default` | pass | kernel bytes west -181, south 4,720,911 (counter resolution +-2,951 B per edge) |
+| region pick | `h1b 4x2 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 38,543 ns; constants 38,543 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan h1b 4x2) default` | pass | kernel bytes west 1,648, south 4,721,406 (counter resolution +-2,953 B per edge) |
+| region pick | `h1b 2x4 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 39,853 ns; constants 39,853 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan h1b 2x4) default` | pass | kernel bytes west -2,659, south 4,718,163 (counter resolution +-2,960 B per edge) |
+| region pick | `h1b 1x8 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 46,007 ns; constants 46,007 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan h1b 1x8) default` | pass | kernel bytes west -2,320, south 4,716,447 (counter resolution +-2,988 B per edge) |
+| region pick | `h1b 4x1 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 75,182 ns; constants 75,182 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan h1b 4x1) default` | pass | kernel bytes west -2,063, south 4,720,783 (counter resolution +-3,137 B per edge) |
 | region pick | `h1b 2x2 vision.addi_1024x768_pIsOs` | pass | 1 passing run(s) of 1; fastest 78,761 ns; constants 78,761 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.addi_1024x768_pIsOs (region plan h1b 2x2) default` | pass | kernel bytes west 2,772, south 4,718,831 (counter resolution +-3,155 B per edge) |
 | region pick | `h1b 8x8 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 10,687 ns; constants 10,687 ns; pick pipeline, header region = 8x8 |
@@ -2200,6 +2245,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan h1b 8x2) pipeline` | pass | kernel bytes west 2,005, south 4,719,948 (counter resolution +-2,831 B per edge) |
 | region pick | `h1b 4x4 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 13,561 ns; constants 13,561 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan h1b 4x4) pipeline` | pass | kernel bytes west -781, south 4,715,859 (counter resolution +-2,828 B per edge) |
+| region pick | `h1b 8x1 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 24,493 ns; constants 24,493 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan h1b 8x1) pipeline` | pass | kernel bytes west -1,358, south 4,719,599 (counter resolution +-2,879 B per edge) |
+| region pick | `h1b 4x2 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 24,225 ns; constants 24,225 ns; pick pipeline, header region = 4x2 |
+| hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan h1b 4x2) pipeline` | pass | kernel bytes west 1,225, south 4,717,116 (counter resolution +-2,882 B per edge) |
+| region pick | `h1b 2x4 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 24,418 ns; constants 24,418 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan h1b 2x4) pipeline` | pass | kernel bytes west 280, south 4,719,573 (counter resolution +-2,881 B per edge) |
+| region pick | `h1b 1x8 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 36,055 ns; constants 36,055 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan h1b 1x8) pipeline` | pass | kernel bytes west -2,533, south 4,718,538 (counter resolution +-2,938 B per edge) |
+| region pick | `h1b 4x1 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 43,717 ns; constants 43,717 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan h1b 4x1) pipeline` | pass | kernel bytes west -179, south 4,717,967 (counter resolution +-2,979 B per edge) |
 | region pick | `h1b 2x2 vision.eltwise_add_1024x768_pIsOs` | pass | 2 passing run(s) of 2; fastest 42,930 ns; constants 42,930 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `vision.eltwise_add_1024x768_pIsOs (region plan h1b 2x2) pipeline` | pass | kernel bytes west 1,219, south 4,719,884 (counter resolution +-2,974 B per edge) |
 | region pick | `h1b 8x8 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 27,549 ns; constants 27,549 ns; pick pipeline, header region = 8x8 |
@@ -2212,6 +2267,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan h1b 8x2) pipeline` | pass | kernel bytes west 12,586,795, south 92,694 (counter resolution +-8,686 B per edge) |
 | region pick | `h1b 4x4 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 37,412 ns; constants 37,412 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan h1b 4x4) pipeline` | pass | kernel bytes west 12,577,798, south 98,837 (counter resolution +-8,631 B per edge) |
+| region pick | `h1b 8x1 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 88,760 ns; constants 88,760 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan h1b 8x1) pipeline` | pass | kernel bytes west 12,587,297, south 56,079 (counter resolution +-8,892 B per edge) |
+| region pick | `h1b 4x2 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 52,059 ns; constants 52,059 ns; pick pipeline, header region = 4x2 |
+| hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan h1b 4x2) pipeline` | pass | kernel bytes west 12,578,892, south 54,945 (counter resolution +-8,708 B per edge) |
+| region pick | `h1b 2x4 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 43,938 ns; constants 43,938 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan h1b 2x4) pipeline` | pass | kernel bytes west 12,585,308, south 53,780 (counter resolution +-8,671 B per edge) |
+| region pick | `h1b 1x8 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 40,288 ns; constants 40,288 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan h1b 1x8) pipeline` | pass | kernel bytes west 12,579,707, south 51,367 (counter resolution +-8,646 B per edge) |
+| region pick | `h1b 4x1 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 82,808 ns; constants 82,808 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan h1b 4x1) pipeline` | pass | kernel bytes west 12,574,514, south 25,932 (counter resolution +-8,859 B per edge) |
 | region pick | `h1b 2x2 vision.eltwise_bias_1024x3072` | pass | 2 passing run(s) of 2; fastest 66,950 ns; constants 66,950 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `vision.eltwise_bias_1024x3072 (region plan h1b 2x2) pipeline` | pass | kernel bytes west 12,576,487, south 26,427 (counter resolution +-8,785 B per edge) |
 | region pick | `h1b 8x8 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 7,849 ns; constants 7,849 ns; pick default, header region = 8x8 |
@@ -2224,6 +2289,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan h1b 8x2) pipeline` | pass | kernel bytes west 3,144,683, south 26,367 (counter resolution +-2,777 B per edge) |
 | region pick | `h1b 4x4 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 12,367 ns; constants 12,367 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan h1b 4x4) pipeline` | pass | kernel bytes west 3,143,788, south 22,517 (counter resolution +-2,759 B per edge) |
+| region pick | `h1b 8x1 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 27,704 ns; constants 27,704 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan h1b 8x1) pipeline` | pass | kernel bytes west 3,146,072, south 11,076 (counter resolution +-2,835 B per edge) |
+| region pick | `h1b 4x2 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 21,657 ns; constants 21,657 ns; pick pipeline, header region = 4x2 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan h1b 4x2) pipeline` | pass | kernel bytes west 3,146,530, south 11,127 (counter resolution +-2,805 B per edge) |
+| region pick | `h1b 2x4 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 22,233 ns; constants 22,233 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan h1b 2x4) pipeline` | pass | kernel bytes west 3,145,404, south 12,377 (counter resolution +-2,809 B per edge) |
+| region pick | `h1b 1x8 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 19,645 ns; constants 19,645 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan h1b 1x8) pipeline` | pass | kernel bytes west 3,144,055, south 12,335 (counter resolution +-2,796 B per edge) |
+| region pick | `h1b 4x1 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 47,894 ns; constants 47,894 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan h1b 4x1) pipeline` | pass | kernel bytes west 3,144,874, south 5,763 (counter resolution +-2,939 B per edge) |
 | region pick | `h1b 2x2 vision.eltwise_bias_1024x768` | pass | 2 passing run(s) of 2; fastest 40,199 ns; constants 40,199 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768 (region plan h1b 2x2) pipeline` | pass | kernel bytes west 3,144,147, south 4,210 (counter resolution +-2,899 B per edge) |
 | region pick | `h1b 8x8 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 5,458 ns; constants 5,458 ns; pick pipeline, header region = 8x8 |
@@ -2236,6 +2311,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan h1b 8x2) pipeline` | pass | kernel bytes west 1,570,847, south 1,597,352 (counter resolution +-2,754 B per edge) |
 | region pick | `h1b 4x4 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 11,199 ns; constants 11,199 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan h1b 4x4) pipeline` | pass | kernel bytes west 1,575,109, south 1,596,413 (counter resolution +-2,753 B per edge) |
+| region pick | `h1b 8x1 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 23,780 ns; constants 23,780 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan h1b 8x1) pipeline` | pass | kernel bytes west 1,573,882, south 1,584,767 (counter resolution +-2,817 B per edge) |
+| region pick | `h1b 4x2 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 21,881 ns; constants 21,881 ns; pick pipeline, header region = 4x2 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan h1b 4x2) pipeline` | pass | kernel bytes west 1,572,897, south 1,583,981 (counter resolution +-2,806 B per edge) |
+| region pick | `h1b 2x4 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 21,436 ns; constants 21,436 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan h1b 2x4) pipeline` | pass | kernel bytes west 1,570,218, south 1,584,771 (counter resolution +-2,805 B per edge) |
+| region pick | `h1b 1x8 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 23,409 ns; constants 23,409 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan h1b 1x8) pipeline` | pass | kernel bytes west 1,572,430, south 1,583,675 (counter resolution +-2,816 B per edge) |
+| region pick | `h1b 4x1 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 45,875 ns; constants 45,875 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan h1b 4x1) pipeline` | pass | kernel bytes west 1,570,269, south 1,581,093 (counter resolution +-2,928 B per edge) |
 | region pick | `h1b 2x2 vision.eltwise_bias_1024x768_pOs` | pass | 2 passing run(s) of 2; fastest 42,135 ns; constants 42,135 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `vision.eltwise_bias_1024x768_pOs (region plan h1b 2x2) pipeline` | pass | kernel bytes west 1,572,708, south 1,577,025 (counter resolution +-2,907 B per edge) |
 | region pick | `h1b 8x8 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 45,153 ns; constants 45,153 ns; pick attn_s8x4_b1024x1024_async, header region = 8x8 |
@@ -2248,6 +2333,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan h1b 8x2) attn_s8x1_b256x1024_async` | pass | kernel bytes west 3,146,847, south 12,583,244 (counter resolution +-5,887 B per edge) |
 | region pick | `h1b 4x4 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 147,670 ns; constants 147,670 ns; pick attn_s4x4_b1024x512_async, header region = 4x4 |
 | hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan h1b 4x4) attn_s4x4_b1024x512_async` | pass | kernel bytes west 3,149,333, south 3,145,405 (counter resolution +-5,811 B per edge) |
+| region pick | `h1b 8x1 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 281,704 ns; constants 281,704 ns; pick attn_s4x1_b256x512_async, header region = 8x1 |
+| hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan h1b 8x1) attn_s4x1_b256x512_async` | pass | kernel bytes west 3,144,705, south 12,583,047 (counter resolution +-6,477 B per edge) |
+| region pick | `h1b 4x2 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 281,194 ns; constants 281,194 ns; pick attn_s4x1_b256x512_async, header region = 4x2 |
+| hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan h1b 4x2) attn_s4x1_b256x512_async` | pass | kernel bytes west 3,151,697, south 12,586,865 (counter resolution +-6,483 B per edge) |
+| region pick | `h1b 2x4 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 284,471 ns; constants 284,471 ns; pick attn_s1x4_b1024x128_async, header region = 2x4 |
+| hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan h1b 2x4) attn_s1x4_b1024x128_async` | pass | kernel bytes west 3,146,644, south 3,146,827 (counter resolution +-6,500 B per edge) |
+| region pick | `h1b 1x8 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 284,401 ns; constants 284,401 ns; pick attn_s1x4_b1024x128_async, header region = 1x8 |
+| hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan h1b 1x8) attn_s1x4_b1024x128_async` | pass | kernel bytes west 3,146,385, south 3,143,921 (counter resolution +-6,489 B per edge) |
+| region pick | `h1b 4x1 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 554,377 ns; constants 554,377 ns; pick attn_s2x1_b256x256_async, header region = 4x1 |
+| hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan h1b 4x1) attn_s2x1_b256x256_async` | pass | kernel bytes west 3,152,080, south 12,585,615 (counter resolution +-7,839 B per edge) |
 | region pick | `h1b 2x2 vision.flatattention_12x1024x1024x64` | pass | 5 passing run(s) of 5; fastest 554,674 ns; constants 554,674 ns; pick attn_s2x1_b256x256_async, header region = 2x2 |
 | hbm >= 0 | `vision.flatattention_12x1024x1024x64 (region plan h1b 2x2) attn_s2x1_b256x256_async` | pass | kernel bytes west 3,146,467, south 12,578,405 (counter resolution +-7,849 B per edge) |
 | region pick | `h1b 8x8 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 30,757 ns; constants 30,757 ns; pick default, header region = 8x8 |
@@ -2260,6 +2355,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.gelu_1024x3072 (region plan h1b 8x2) default` | pass | kernel bytes west 12,589,876, south 2,785 (counter resolution +-8,692 B per edge) |
 | region pick | `h1b 4x4 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 52,968 ns; constants 52,968 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `vision.gelu_1024x3072 (region plan h1b 4x4) default` | pass | kernel bytes west 12,584,616, south 682 (counter resolution +-8,714 B per edge) |
+| region pick | `h1b 8x1 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 92,343 ns; constants 92,343 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `vision.gelu_1024x3072 (region plan h1b 8x1) default` | pass | kernel bytes west 12,577,525, south 1,405 (counter resolution +-8,900 B per edge) |
+| region pick | `h1b 4x2 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 80,700 ns; constants 80,700 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `vision.gelu_1024x3072 (region plan h1b 4x2) default` | pass | kernel bytes west 12,588,785, south 5,890 (counter resolution +-8,853 B per edge) |
+| region pick | `h1b 2x4 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 77,594 ns; constants 77,594 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `vision.gelu_1024x3072 (region plan h1b 2x4) default` | pass | kernel bytes west 12,587,613, south 1,880 (counter resolution +-8,838 B per edge) |
+| region pick | `h1b 1x8 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 72,413 ns; constants 72,413 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `vision.gelu_1024x3072 (region plan h1b 1x8) default` | pass | kernel bytes west 12,582,443, south 3,333 (counter resolution +-8,802 B per edge) |
+| region pick | `h1b 4x1 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 145,035 ns; constants 145,035 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `vision.gelu_1024x3072 (region plan h1b 4x1) default` | pass | kernel bytes west 12,576,983, south -2,372 (counter resolution +-9,169 B per edge) |
 | region pick | `h1b 2x2 vision.gelu_1024x3072` | pass | 1 passing run(s) of 1; fastest 128,214 ns; constants 128,214 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.gelu_1024x3072 (region plan h1b 2x2) default` | pass | kernel bytes west 12,591,715, south -3,750 (counter resolution +-9,089 B per edge) |
 | region pick | `h1b 8x8 vision.gemm_1024x3072x768` | pass | 4 passing run(s) of 4; fastest 54,559 ns; constants 54,559 ns; pick Nosplit_x8y8g1_t128x192x192, header region = 8x8 |
@@ -2272,6 +2377,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.gemm_1024x3072x768 (region plan h1b 8x2) splitN_x1y1g16_t128x192x192` | pass | kernel bytes west 31,451,426, south 37,748,764 (counter resolution +-9,350 B per edge) |
 | region pick | `h1b 4x4 vision.gemm_1024x3072x768` | pass | 5 passing run(s) of 5; fastest 172,847 ns; constants 172,847 ns; pick Nosplit_x4y4g1_t256x128x128, header region = 4x4 |
 | hbm >= 0 | `vision.gemm_1024x3072x768 (region plan h1b 4x4) Nosplit_x4y4g1_t256x128x128` | pass | kernel bytes west 15,721,691, south 4,715,433 (counter resolution +-9,313 B per edge) |
+| region pick | `h1b 8x1 vision.gemm_1024x3072x768` | pass | 5 passing run(s) of 5; fastest 347,273 ns; constants 347,273 ns; pick splitN_x1y1g8_t128x192x192, header region = 8x1 |
+| hbm >= 0 | `vision.gemm_1024x3072x768 (region plan h1b 8x1) splitN_x1y1g8_t128x192x192` | pass | kernel bytes west 31,465,274, south 37,749,254 (counter resolution +-10,183 B per edge) |
+| region pick | `h1b 4x2 vision.gemm_1024x3072x768` | pass | 6 passing run(s) of 6; fastest 337,326 ns; constants 337,326 ns; pick splitN_x1y1g8_t256x128x128, header region = 4x2 |
+| hbm >= 0 | `vision.gemm_1024x3072x768 (region plan h1b 4x2) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 44,047,117, south 18,864,975 (counter resolution +-10,136 B per edge) |
+| region pick | `h1b 2x4 vision.gemm_1024x3072x768` | pass | 6 passing run(s) of 6; fastest 332,125 ns; constants 332,125 ns; pick splitN_x1y1g8_t256x128x128, header region = 2x4 |
+| hbm >= 0 | `vision.gemm_1024x3072x768 (region plan h1b 2x4) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 44,031,463, south 18,880,967 (counter resolution +-10,112 B per edge) |
+| region pick | `h1b 1x8 vision.gemm_1024x3072x768` | pass | 6 passing run(s) of 6; fastest 336,272 ns; constants 336,272 ns; pick splitN_x1y1g8_t256x128x128, header region = 1x8 |
+| hbm >= 0 | `vision.gemm_1024x3072x768 (region plan h1b 1x8) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 44,045,515, south 18,879,320 (counter resolution +-10,129 B per edge) |
+| region pick | `h1b 4x1 vision.gemm_1024x3072x768` | pass | 6 passing run(s) of 6; fastest 665,540 ns; constants 665,540 ns; pick splitN_x1y1g4_t128x256x128, header region = 4x1 |
+| hbm >= 0 | `vision.gemm_1024x3072x768 (region plan h1b 4x1) splitN_x1y1g4_t128x256x128` | pass | kernel bytes west 25,169,551, south 37,753,954 (counter resolution +-11,774 B per edge) |
 | region pick | `h1b 2x2 vision.gemm_1024x3072x768` | pass | 5 passing run(s) of 5; fastest 653,348 ns; constants 653,348 ns; pick splitN_x1y1g4_t256x128x128, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x3072x768 (region plan h1b 2x2) splitN_x1y1g4_t256x128x128` | pass | kernel bytes west 44,036,569, south 18,869,583 (counter resolution +-11,713 B per edge) |
 | region pick | `h1b 8x8 vision.gemm_1024x768x3072` | pass | 4 passing run(s) of 4; fastest 58,809 ns; constants 58,809 ns; pick Nosplit_x8y8g1_t128x96x256, header region = 8x8 |
@@ -2284,6 +2399,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.gemm_1024x768x3072 (region plan h1b 8x2) splitN_x2y2g4_t256x96x128` | pass | kernel bytes west 26,737,008, south 9,438,918 (counter resolution +-4,169 B per edge) |
 | region pick | `h1b 4x4 vision.gemm_1024x768x3072` | pass | 4 passing run(s) of 4; fastest 161,748 ns; constants 161,748 ns; pick Nosplit_x4y4g1_t128x192x192, header region = 4x4 |
 | hbm >= 0 | `vision.gemm_1024x768x3072 (region plan h1b 4x4) Nosplit_x4y4g1_t128x192x192` | pass | kernel bytes west 7,860,569, south 9,433,433 (counter resolution +-3,880 B per edge) |
+| region pick | `h1b 8x1 vision.gemm_1024x768x3072` | pass | 5 passing run(s) of 5; fastest 350,601 ns; constants 350,601 ns; pick splitK_x4y1g2_t64x192x192, header region = 8x1 |
+| hbm >= 0 | `vision.gemm_1024x768x3072 (region plan h1b 8x1) splitK_x4y1g2_t64x192x192` | pass | kernel bytes west 7,860,311, south 75,492,626 (counter resolution +-6,632 B per edge) |
+| region pick | `h1b 4x2 vision.gemm_1024x768x3072` | pass | 5 passing run(s) of 5; fastest 321,025 ns; constants 321,025 ns; pick splitN_x2y2g2_t128x192x192, header region = 4x2 |
+| hbm >= 0 | `vision.gemm_1024x768x3072 (region plan h1b 4x2) splitN_x2y2g2_t128x192x192` | pass | kernel bytes west 14,152,393, south 18,878,643 (counter resolution +-4,679 B per edge) |
+| region pick | `h1b 2x4 vision.gemm_1024x768x3072` | pass | 5 passing run(s) of 5; fastest 321,508 ns; constants 321,508 ns; pick splitN_x2y2g2_t128x192x192, header region = 2x4 |
+| hbm >= 0 | `vision.gemm_1024x768x3072 (region plan h1b 2x4) splitN_x2y2g2_t128x192x192` | pass | kernel bytes west 14,151,427, south 18,878,800 (counter resolution +-4,680 B per edge) |
+| region pick | `h1b 1x8 vision.gemm_1024x768x3072` | pass | 6 passing run(s) of 6; fastest 424,243 ns; constants 424,243 ns; pick splitN_x1y1g8_t256x96x128, header region = 1x8 |
+| hbm >= 0 | `vision.gemm_1024x768x3072 (region plan h1b 1x8) splitN_x1y1g8_t256x96x128` | pass | kernel bytes west 51,903,188, south 18,874,057 (counter resolution +-5,194 B per edge) |
+| region pick | `h1b 4x1 vision.gemm_1024x768x3072` | pass | 5 passing run(s) of 5; fastest 632,695 ns; constants 632,695 ns; pick splitN_x1y1g4_t128x192x192, header region = 4x1 |
+| hbm >= 0 | `vision.gemm_1024x768x3072 (region plan h1b 4x1) splitN_x1y1g4_t128x192x192` | pass | kernel bytes west 26,744,434, south 37,749,472 (counter resolution +-6,238 B per edge) |
 | region pick | `h1b 2x2 vision.gemm_1024x768x3072` | pass | 4 passing run(s) of 4; fastest 628,558 ns; constants 628,558 ns; pick splitN_x1y1g4_t128x192x192, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x3072 (region plan h1b 2x2) splitN_x1y1g4_t128x192x192` | pass | kernel bytes west 26,734,864, south 37,745,536 (counter resolution +-6,217 B per edge) |
 | region pick | `h1b 8x8 vision.gemm_1024x768x768` | pass | 5 passing run(s) of 5; fastest 19,514 ns; constants 19,514 ns; pick Nosplit_x8y8g1_t128x96x128, header region = 8x8 |
@@ -2296,6 +2421,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.gemm_1024x768x768 (region plan h1b 8x2) splitN_x2y2g4_t256x96x128` | pass | kernel bytes west 7,862,473, south 2,361,193 (counter resolution +-3,070 B per edge) |
 | region pick | `h1b 4x4 vision.gemm_1024x768x768` | pass | 4 passing run(s) of 4; fastest 46,246 ns; constants 46,246 ns; pick Nosplit_x4y4g1_t128x192x128, header region = 4x4 |
 | hbm >= 0 | `vision.gemm_1024x768x768 (region plan h1b 4x4) Nosplit_x4y4g1_t128x192x128` | pass | kernel bytes west 3,145,255, south 2,358,894 (counter resolution +-2,979 B per edge) |
+| region pick | `h1b 8x1 vision.gemm_1024x768x768` | pass | 4 passing run(s) of 4; fastest 109,879 ns; constants 109,879 ns; pick splitK_x4y1g2_t64x192x192, header region = 8x1 |
+| hbm >= 0 | `vision.gemm_1024x768x768 (region plan h1b 8x1) splitK_x4y1g2_t64x192x192` | pass | kernel bytes west 3,149,402, south 18,875,841 (counter resolution +-4,683 B per edge) |
+| region pick | `h1b 4x2 vision.gemm_1024x768x768` | pass | 5 passing run(s) of 5; fastest 89,308 ns; constants 89,308 ns; pick splitN_x2y2g2_t128x192x128, header region = 4x2 |
+| hbm >= 0 | `vision.gemm_1024x768x768 (region plan h1b 4x2) splitN_x2y2g2_t128x192x128` | pass | kernel bytes west 4,719,556, south 4,716,587 (counter resolution +-3,195 B per edge) |
+| region pick | `h1b 2x4 vision.gemm_1024x768x768` | pass | 5 passing run(s) of 5; fastest 89,327 ns; constants 89,327 ns; pick splitN_x2y2g2_t128x192x128, header region = 2x4 |
+| hbm >= 0 | `vision.gemm_1024x768x768 (region plan h1b 2x4) splitN_x2y2g2_t128x192x128` | pass | kernel bytes west 4,719,733, south 4,716,757 (counter resolution +-3,195 B per edge) |
+| region pick | `h1b 1x8 vision.gemm_1024x768x768` | pass | 6 passing run(s) of 6; fastest 115,195 ns; constants 115,195 ns; pick splitN_x1y1g8_t256x128x128, header region = 1x8 |
+| hbm >= 0 | `vision.gemm_1024x768x768 (region plan h1b 1x8) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 14,677,206, south 6,292,648 (counter resolution +-3,381 B per edge) |
+| region pick | `h1b 4x1 vision.gemm_1024x768x768` | pass | 5 passing run(s) of 5; fastest 170,462 ns; constants 170,462 ns; pick splitN_x1y1g4_t128x192x128, header region = 4x1 |
+| hbm >= 0 | `vision.gemm_1024x768x768 (region plan h1b 4x1) splitN_x1y1g4_t128x192x128` | pass | kernel bytes west 7,861,600, south 9,436,461 (counter resolution +-3,603 B per edge) |
 | region pick | `h1b 2x2 vision.gemm_1024x768x768` | pass | 5 passing run(s) of 5; fastest 167,174 ns; constants 167,174 ns; pick splitN_x1y1g4_t128x192x192, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x768 (region plan h1b 2x2) splitN_x1y1g4_t128x192x192` | pass | kernel bytes west 7,867,338, south 9,436,675 (counter resolution +-3,586 B per edge) |
 | region pick | `h1b 8x8 vision.gemm_1024x768x768_xfrom` | pass | 4 passing run(s) of 4; fastest 23,048 ns; constants 23,048 ns; pick Nosplit_x8y8g1_t128x96x64, header region = 8x8 |
@@ -2308,6 +2443,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan h1b 8x2) splitN_x2y2g4_t256x96x64` | pass | kernel bytes west 7,862,679, south 2,360,384 (counter resolution +-3,136 B per edge) |
 | region pick | `h1b 4x4 vision.gemm_1024x768x768_xfrom` | pass | 4 passing run(s) of 4; fastest 54,952 ns; constants 54,952 ns; pick Nosplit_x4y4g1_t256x192x64, header region = 4x4 |
 | hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan h1b 4x4) Nosplit_x4y4g1_t256x192x64` | pass | kernel bytes west 3,145,918, south 1,177,965 (counter resolution +-3,027 B per edge) |
+| region pick | `h1b 8x1 vision.gemm_1024x768x768_xfrom` | pass | 5 passing run(s) of 5; fastest 142,074 ns; constants 142,074 ns; pick splitK_x4y1g2_t64x192x64, header region = 8x1 |
+| hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan h1b 8x1) splitK_x4y1g2_t64x192x64` | pass | kernel bytes west 3,147,053, south 18,877,238 (counter resolution +-5,188 B per edge) |
+| region pick | `h1b 4x2 vision.gemm_1024x768x768_xfrom` | pass | 6 passing run(s) of 6; fastest 104,787 ns; constants 104,787 ns; pick splitN_x2y2g2_t256x192x64, header region = 4x2 |
+| hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan h1b 4x2) splitN_x2y2g2_t256x192x64` | pass | kernel bytes west 4,715,410, south 2,357,042 (counter resolution +-3,276 B per edge) |
+| region pick | `h1b 2x4 vision.gemm_1024x768x768_xfrom` | pass | 6 passing run(s) of 6; fastest 104,265 ns; constants 104,265 ns; pick splitN_x2y2g2_t256x192x64, header region = 2x4 |
+| hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan h1b 2x4) splitN_x2y2g2_t256x192x64` | pass | kernel bytes west 4,718,989, south 2,358,760 (counter resolution +-3,270 B per edge) |
+| region pick | `h1b 1x8 vision.gemm_1024x768x768_xfrom` | pass | 7 passing run(s) of 7; fastest 138,412 ns; constants 138,412 ns; pick splitN_x1y1g8_t256x96x64, header region = 1x8 |
+| hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan h1b 1x8) splitN_x1y1g8_t256x96x64` | pass | kernel bytes west 14,157,225, south 4,716,849 (counter resolution +-3,441 B per edge) |
+| region pick | `h1b 4x1 vision.gemm_1024x768x768_xfrom` | pass | 6 passing run(s) of 6; fastest 201,207 ns; constants 201,207 ns; pick splitN_x1y1g4_t256x192x64, header region = 4x1 |
+| hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan h1b 4x1) splitN_x1y1g4_t256x192x64` | pass | kernel bytes west 7,867,041, south 4,717,968 (counter resolution +-3,752 B per edge) |
 | region pick | `h1b 2x2 vision.gemm_1024x768x768_xfrom` | pass | 4 passing run(s) of 4; fastest 200,252 ns; constants 200,252 ns; pick splitN_x1y1g4_t256x192x64, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x768_xfrom (region plan h1b 2x2) splitN_x1y1g4_t256x192x64` | pass | kernel bytes west 7,861,407, south 4,721,421 (counter resolution +-3,751 B per edge) |
 | region pick | `h1b 8x8 vision.gemm_1024x768x768_zto` | pass | 5 passing run(s) of 5; fastest 27,113 ns; constants 27,113 ns; pick Nosplit_x8y8g1_t128x64x256, header region = 8x8 |
@@ -2320,6 +2465,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan h1b 8x2) splitN_x2y2g4_t256x64x192` | pass | kernel bytes west 14,680,753, south 3,143,869 (counter resolution +-3,828 B per edge) |
 | region pick | `h1b 4x4 vision.gemm_1024x768x768_zto` | pass | 4 passing run(s) of 4; fastest 50,165 ns; constants 50,165 ns; pick Nosplit_x4y4g1_t256x64x192, header region = 4x4 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan h1b 4x4) Nosplit_x4y4g1_t256x64x192` | pass | kernel bytes west 6,288,738, south 1,181,292 (counter resolution +-3,003 B per edge) |
+| region pick | `h1b 8x1 vision.gemm_1024x768x768_zto` | pass | 6 passing run(s) of 6; fastest 164,241 ns; constants 164,241 ns; pick Nosplit_x8y1g1_t128x64x128, header region = 8x1 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan h1b 8x1) Nosplit_x8y1g1_t128x64x128` | pass | kernel bytes west 5,239,923, south 12,586,341 (counter resolution +-4,179 B per edge) |
+| region pick | `h1b 4x2 vision.gemm_1024x768x768_zto` | pass | 6 passing run(s) of 6; fastest 110,758 ns; constants 110,758 ns; pick splitN_x2y2g2_t256x64x128, header region = 4x2 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan h1b 4x2) splitN_x2y2g2_t256x64x128` | pass | kernel bytes west 11,010,437, south 2,359,957 (counter resolution +-3,303 B per edge) |
+| region pick | `h1b 2x4 vision.gemm_1024x768x768_zto` | pass | 6 passing run(s) of 6; fastest 99,078 ns; constants 99,078 ns; pick splitN_x2y2g2_t256x64x192, header region = 2x4 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan h1b 2x4) splitN_x2y2g2_t256x64x192` | pass | kernel bytes west 11,012,170, south 2,360,685 (counter resolution +-3,249 B per edge) |
+| region pick | `h1b 1x8 vision.gemm_1024x768x768_zto` | pass | 5 passing run(s) of 5; fastest 126,129 ns; constants 126,129 ns; pick splitN_x1y1g8_t256x64x128, header region = 1x8 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan h1b 1x8) splitN_x1y1g8_t256x64x128` | pass | kernel bytes west 27,263,873, south 6,291,277 (counter resolution +-3,990 B per edge) |
+| region pick | `h1b 4x1 vision.gemm_1024x768x768_zto` | pass | 6 passing run(s) of 6; fastest 191,317 ns; constants 191,317 ns; pick splitN_x1y1g4_t256x64x192, header region = 4x1 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan h1b 4x1) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 20,443,760, south 4,722,095 (counter resolution +-3,708 B per edge) |
 | region pick | `h1b 2x2 vision.gemm_1024x768x768_zto` | pass | 4 passing run(s) of 4; fastest 178,822 ns; constants 178,822 ns; pick splitN_x1y1g4_t256x64x192, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto (region plan h1b 2x2) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 20,448,723, south 4,717,646 (counter resolution +-3,646 B per edge) |
 | region pick | `h1b 8x8 vision.gemm_1024x768x768_zto_pZs` | pass | 5 passing run(s) of 5; fastest 25,482 ns; constants 25,482 ns; pick Nosplit_x8y8g1_t128x64x256, header region = 8x8 |
@@ -2332,6 +2487,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan h1b 8x2) splitN_x2y2g4_t256x64x128` | pass | kernel bytes west 12,581,253, south 5,241,885 (counter resolution +-3,799 B per edge) |
 | region pick | `h1b 4x4 vision.gemm_1024x768x768_zto_pZs` | pass | 4 passing run(s) of 4; fastest 49,783 ns; constants 49,783 ns; pick Nosplit_x4y4g1_t256x64x192, header region = 4x4 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan h1b 4x4) Nosplit_x4y4g1_t256x64x192` | pass | kernel bytes west 4,715,609, south 2,750,275 (counter resolution +-3,001 B per edge) |
+| region pick | `h1b 8x1 vision.gemm_1024x768x768_zto_pZs` | pass | 5 passing run(s) of 5; fastest 165,924 ns; constants 165,924 ns; pick Nosplit_x8y1g1_t128x64x128, header region = 8x1 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan h1b 8x1) Nosplit_x8y1g1_t128x64x128` | pass | kernel bytes west 3,144,204, south 14,677,061 (counter resolution +-4,188 B per edge) |
+| region pick | `h1b 4x2 vision.gemm_1024x768x768_zto_pZs` | pass | 6 passing run(s) of 6; fastest 108,712 ns; constants 108,712 ns; pick splitN_x2y2g2_t256x64x192, header region = 4x2 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan h1b 4x2) splitN_x2y2g2_t256x64x192` | pass | kernel bytes west 9,434,709, south 3,930,716 (counter resolution +-3,295 B per edge) |
+| region pick | `h1b 2x4 vision.gemm_1024x768x768_zto_pZs` | pass | 6 passing run(s) of 6; fastest 98,821 ns; constants 98,821 ns; pick splitN_x2y2g2_t256x64x128, header region = 2x4 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan h1b 2x4) splitN_x2y2g2_t256x64x128` | pass | kernel bytes west 9,437,559, south 3,930,756 (counter resolution +-3,245 B per edge) |
+| region pick | `h1b 1x8 vision.gemm_1024x768x768_zto_pZs` | pass | 5 passing run(s) of 5; fastest 129,249 ns; constants 129,249 ns; pick splitN_x1y1g8_t256x64x192, header region = 1x8 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan h1b 1x8) splitN_x1y1g8_t256x64x192` | pass | kernel bytes west 25,167,644, south 8,385,909 (counter resolution +-4,007 B per edge) |
+| region pick | `h1b 4x1 vision.gemm_1024x768x768_zto_pZs` | pass | 6 passing run(s) of 6; fastest 193,505 ns; constants 193,505 ns; pick splitN_x1y1g4_t256x64x192, header region = 4x1 |
+| hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan h1b 4x1) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 18,876,058, south 6,292,589 (counter resolution +-3,720 B per edge) |
 | region pick | `h1b 2x2 vision.gemm_1024x768x768_zto_pZs` | pass | 4 passing run(s) of 4; fastest 179,319 ns; constants 179,319 ns; pick splitN_x1y1g4_t256x64x192, header region = 2x2 |
 | hbm >= 0 | `vision.gemm_1024x768x768_zto_pZs (region plan h1b 2x2) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 18,876,236, south 6,289,377 (counter resolution +-3,650 B per edge) |
 | region pick | `h1b 8x8 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 7,826 ns; constants 7,826 ns; pick default, header region = 8x8 |
@@ -2344,6 +2509,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `vision.layernorm_1024x768 (region plan h1b 8x2) default` | pass | kernel bytes west 1,574,859, south 1,767,762 (counter resolution +-2,764 B per edge) |
 | region pick | `h1b 4x4 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 12,282 ns; constants 12,282 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `vision.layernorm_1024x768 (region plan h1b 4x4) default` | pass | kernel bytes west 1,571,871, south 1,767,104 (counter resolution +-2,759 B per edge) |
+| region pick | `h1b 8x1 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 21,810 ns; constants 21,810 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `vision.layernorm_1024x768 (region plan h1b 8x1) default` | pass | kernel bytes west 1,574,519, south 1,769,377 (counter resolution +-2,806 B per edge) |
+| region pick | `h1b 4x2 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 21,140 ns; constants 21,140 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `vision.layernorm_1024x768 (region plan h1b 4x2) default` | pass | kernel bytes west 1,574,886, south 1,770,582 (counter resolution +-2,803 B per edge) |
+| region pick | `h1b 2x4 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 21,427 ns; constants 21,427 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `vision.layernorm_1024x768 (region plan h1b 2x4) default` | pass | kernel bytes west 1,572,332, south 1,769,175 (counter resolution +-2,805 B per edge) |
+| region pick | `h1b 1x8 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 21,261 ns; constants 21,261 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `vision.layernorm_1024x768 (region plan h1b 1x8) default` | pass | kernel bytes west 1,570,306, south 1,769,191 (counter resolution +-2,804 B per edge) |
+| region pick | `h1b 4x1 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 39,293 ns; constants 39,293 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `vision.layernorm_1024x768 (region plan h1b 4x1) default` | pass | kernel bytes west 1,573,334, south 1,772,113 (counter resolution +-2,895 B per edge) |
 | region pick | `h1b 2x2 vision.layernorm_1024x768` | pass | 1 passing run(s) of 1; fastest 40,393 ns; constants 40,393 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `vision.layernorm_1024x768 (region plan h1b 2x2) default` | pass | kernel bytes west 1,573,600, south 1,768,861 (counter resolution +-2,899 B per edge) |
 | region pick | `h1b 8x8 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 19,651 ns; constants 19,651 ns; pick pipeline, header region = 8x8 |
@@ -2356,6 +2531,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan h1b 8x2) pipeline` | pass | kernel bytes west 9,437,155, south 5,369 (counter resolution +-6,725 B per edge) |
 | region pick | `h1b 4x4 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 23,303 ns; constants 23,303 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan h1b 4x4) pipeline` | pass | kernel bytes west 9,439,050, south 746 (counter resolution +-6,665 B per edge) |
+| region pick | `h1b 8x1 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 66,039 ns; constants 66,039 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan h1b 8x1) pipeline` | pass | kernel bytes west 9,438,834, south 660 (counter resolution +-6,879 B per edge) |
+| region pick | `h1b 4x2 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 32,867 ns; constants 32,867 ns; pick pipeline, header region = 4x2 |
+| hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan h1b 4x2) pipeline` | pass | kernel bytes west 9,432,031, south -4,745 (counter resolution +-6,709 B per edge) |
+| region pick | `h1b 2x4 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 23,069 ns; constants 23,069 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan h1b 2x4) pipeline` | pass | kernel bytes west 9,437,093, south 2,626 (counter resolution +-6,657 B per edge) |
+| region pick | `h1b 1x8 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 22,071 ns; constants 22,071 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan h1b 1x8) pipeline` | pass | kernel bytes west 9,434,840, south -3,599 (counter resolution +-6,653 B per edge) |
+| region pick | `h1b 4x1 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 58,003 ns; constants 58,003 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan h1b 4x1) pipeline` | pass | kernel bytes west 9,436,348, south -5,802 (counter resolution +-6,834 B per edge) |
 | region pick | `h1b 2x2 connector.eltwise_pixel_shuffle_3072x768` | pass | 2 passing run(s) of 2; fastest 32,537 ns; constants 32,537 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `connector.eltwise_pixel_shuffle_3072x768 (region plan h1b 2x2) pipeline` | pass | kernel bytes west 9,439,291, south -1,841 (counter resolution +-6,711 B per edge) |
 | region pick | `h1b 8x8 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 1,515 ns; constants 1,515 ns; pick default, header region = 8x8 |
@@ -2368,6 +2553,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan h1b 8x2) pipeline` | pass | kernel bytes west 369,501, south 368,052 (counter resolution +-1,234 B per edge) |
 | region pick | `h1b 4x4 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 2,641 ns; constants 2,641 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan h1b 4x4) pipeline` | pass | kernel bytes west 368,228, south 368,948 (counter resolution +-1,235 B per edge) |
+| region pick | `h1b 8x1 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 4,891 ns; constants 4,891 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan h1b 8x1) pipeline` | pass | kernel bytes west 367,603, south 369,732 (counter resolution +-1,247 B per edge) |
+| region pick | `h1b 4x2 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 4,349 ns; constants 4,349 ns; pick pipeline, header region = 4x2 |
+| hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan h1b 4x2) pipeline` | pass | kernel bytes west 369,446, south 369,867 (counter resolution +-1,244 B per edge) |
+| region pick | `h1b 2x4 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 4,666 ns; constants 4,666 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan h1b 2x4) pipeline` | pass | kernel bytes west 368,468, south 368,511 (counter resolution +-1,245 B per edge) |
+| region pick | `h1b 1x8 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 4,854 ns; constants 4,854 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan h1b 1x8) pipeline` | pass | kernel bytes west 367,402, south 367,712 (counter resolution +-1,244 B per edge) |
+| region pick | `h1b 4x1 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 8,995 ns; constants 8,995 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan h1b 4x1) pipeline` | pass | kernel bytes west 367,582, south 369,112 (counter resolution +-1,266 B per edge) |
 | region pick | `h1b 2x2 connector.eltwise_scale_192x960_pOs` | pass | 2 passing run(s) of 2; fastest 8,402 ns; constants 8,402 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `connector.eltwise_scale_192x960_pOs (region plan h1b 2x2) pipeline` | pass | kernel bytes west 367,910, south 367,460 (counter resolution +-1,264 B per edge) |
 | region pick | `h1b 8x8 connector.gemm_192x960x12288` | pass | 4 passing run(s) of 4; fastest 69,447 ns; constants 69,447 ns; pick splitK_x8y2g4_t128x128x128, header region = 8x8 |
@@ -2380,6 +2575,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `connector.gemm_192x960x12288 (region plan h1b 8x2) splitN_x2y2g4_t96x128x256` | pass | kernel bytes west 19,268,644, south 25,164,295 (counter resolution +-3,239 B per edge) |
 | region pick | `h1b 4x4 connector.gemm_192x960x12288` | pass | 7 passing run(s) of 7; fastest 163,704 ns; constants 163,704 ns; pick splitN_x2y2g4_t96x128x256, header region = 4x4 |
 | hbm >= 0 | `connector.gemm_192x960x12288 (region plan h1b 4x4) splitN_x2y2g4_t96x128x256` | pass | kernel bytes west 19,266,888, south 25,168,139 (counter resolution +-3,202 B per edge) |
+| region pick | `h1b 8x1 connector.gemm_192x960x12288` | pass | 6 passing run(s) of 6; fastest 314,982 ns; constants 314,982 ns; pick splitN_x1y1g8_t192x128x192, header region = 8x1 |
+| hbm >= 0 | `connector.gemm_192x960x12288 (region plan h1b 8x1) splitN_x1y1g8_t192x128x192` | pass | kernel bytes west 38,138,841, south 25,163,322 (counter resolution +-3,957 B per edge) |
+| region pick | `h1b 4x2 connector.gemm_192x960x12288` | pass | 6 passing run(s) of 6; fastest 312,465 ns; constants 312,465 ns; pick splitN_x1y1g8_t192x128x192, header region = 4x2 |
+| hbm >= 0 | `connector.gemm_192x960x12288 (region plan h1b 4x2) splitN_x1y1g8_t192x128x192` | pass | kernel bytes west 38,145,167, south 25,166,236 (counter resolution +-3,947 B per edge) |
+| region pick | `h1b 2x4 connector.gemm_192x960x12288` | pass | 6 passing run(s) of 6; fastest 312,230 ns; constants 312,230 ns; pick splitN_x1y1g8_t192x128x192, header region = 2x4 |
+| hbm >= 0 | `connector.gemm_192x960x12288 (region plan h1b 2x4) splitN_x1y1g8_t192x128x192` | pass | kernel bytes west 38,139,563, south 25,164,862 (counter resolution +-3,945 B per edge) |
+| region pick | `h1b 1x8 connector.gemm_192x960x12288` | pass | 7 passing run(s) of 7; fastest 313,372 ns; constants 313,372 ns; pick splitN_x1y1g8_t192x128x192, header region = 1x8 |
+| hbm >= 0 | `connector.gemm_192x960x12288 (region plan h1b 1x8) splitN_x1y1g8_t192x128x192` | pass | kernel bytes west 38,138,693, south 25,168,124 (counter resolution +-3,952 B per edge) |
+| region pick | `h1b 4x1 connector.gemm_192x960x12288` | pass | 5 passing run(s) of 5; fastest 622,197 ns; constants 622,197 ns; pick splitN_x1y1g4_t192x128x192, header region = 4x1 |
+| hbm >= 0 | `connector.gemm_192x960x12288 (region plan h1b 4x1) splitN_x1y1g4_t192x128x192` | pass | kernel bytes west 38,142,911, south 25,160,462 (counter resolution +-5,497 B per edge) |
 | region pick | `h1b 2x2 connector.gemm_192x960x12288` | pass | 5 passing run(s) of 5; fastest 619,837 ns; constants 619,837 ns; pick splitN_x1y1g4_t192x128x192, header region = 2x2 |
 | hbm >= 0 | `connector.gemm_192x960x12288 (region plan h1b 2x2) splitN_x1y1g4_t192x128x192` | pass | kernel bytes west 38,137,459, south 25,170,089 (counter resolution +-5,484 B per edge) |
 | region pick | `h1b 8x8 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 3,309 ns; constants 3,309 ns; pick default, header region = 8x8 |
@@ -2392,6 +2597,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan h1b 8x2) default` | pass | kernel bytes west 461,875, south 925,091 (counter resolution +-1,414 B per edge) |
 | region pick | `h1b 4x4 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 6,387 ns; constants 6,387 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan h1b 4x4) default` | pass | kernel bytes west 462,357, south 926,403 (counter resolution +-1,417 B per edge) |
+| region pick | `h1b 8x1 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 10,935 ns; constants 10,935 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan h1b 8x1) default` | pass | kernel bytes west 463,506, south 924,802 (counter resolution +-1,440 B per edge) |
+| region pick | `h1b 4x2 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 10,241 ns; constants 10,241 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan h1b 4x2) default` | pass | kernel bytes west 462,220, south 924,815 (counter resolution +-1,439 B per edge) |
+| region pick | `h1b 2x4 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 10,459 ns; constants 10,459 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan h1b 2x4) default` | pass | kernel bytes west 462,473, south 925,311 (counter resolution +-1,437 B per edge) |
+| region pick | `h1b 1x8 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 11,701 ns; constants 11,701 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan h1b 1x8) default` | pass | kernel bytes west 463,115, south 925,033 (counter resolution +-1,442 B per edge) |
+| region pick | `h1b 4x1 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 19,423 ns; constants 19,423 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan h1b 4x1) default` | pass | kernel bytes west 462,605, south 925,296 (counter resolution +-1,485 B per edge) |
 | region pick | `h1b 2x2 prefix.addi_241x960_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 23,652 ns; constants 23,652 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.addi_241x960_pBwIsOs (region plan h1b 2x2) default` | pass | kernel bytes west 463,616, south 926,748 (counter resolution +-1,504 B per edge) |
 | region pick | `h1b 8x8 prefix.flatattention_15x241x241x64` | pass | 5 passing run(s) of 5; fastest 12,104 ns; constants 12,104 ns; pick attn_s2x4_b768x256, header region = 8x8 |
@@ -2404,6 +2619,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan h1b 8x2) attn_s1x2_b384x128` | pass | kernel bytes west 982,007, south 655,468 (counter resolution +-2,335 B per edge) |
 | region pick | `h1b 4x4 prefix.flatattention_15x241x241x64` | pass | 5 passing run(s) of 5; fastest 30,053 ns; constants 30,053 ns; pick attn_s2x4_b768x256, header region = 4x4 |
 | hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan h1b 4x4) attn_s2x4_b768x256` | pass | kernel bytes west 982,239, south 327,146 (counter resolution +-2,313 B per edge) |
+| region pick | `h1b 8x1 prefix.flatattention_15x241x241x64` | pass | 5 passing run(s) of 5; fastest 58,439 ns; constants 58,439 ns; pick attn_s1x1_b256x128, header region = 8x1 |
+| hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan h1b 8x1) attn_s1x1_b256x128` | pass | kernel bytes west 982,970, south 984,288 (counter resolution +-2,462 B per edge) |
+| region pick | `h1b 4x2 prefix.flatattention_15x241x241x64` | pass | 5 passing run(s) of 5; fastest 57,811 ns; constants 57,811 ns; pick attn_s1x1_b256x128, header region = 4x2 |
+| hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan h1b 4x2) attn_s1x1_b256x128` | pass | kernel bytes west 982,925, south 984,895 (counter resolution +-2,453 B per edge) |
+| region pick | `h1b 2x4 prefix.flatattention_15x241x241x64` | pass | 5 passing run(s) of 5; fastest 47,371 ns; constants 47,371 ns; pick attn_s1x4_b768x128, header region = 2x4 |
+| hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan h1b 2x4) attn_s1x4_b768x128` | pass | kernel bytes west 984,760, south 325,618 (counter resolution +-2,406 B per edge) |
+| region pick | `h1b 1x8 prefix.flatattention_15x241x241x64` | pass | 4 passing run(s) of 4; fastest 47,112 ns; constants 47,112 ns; pick attn_s1x4_b768x128, header region = 1x8 |
+| hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan h1b 1x8) attn_s1x4_b768x128` | pass | kernel bytes west 984,525, south 325,462 (counter resolution +-2,406 B per edge) |
+| region pick | `h1b 4x1 prefix.flatattention_15x241x241x64` | pass | 5 passing run(s) of 5; fastest 101,318 ns; constants 101,318 ns; pick attn_s2x1_b256x256, header region = 4x1 |
+| hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan h1b 4x1) attn_s2x1_b256x256` | pass | kernel bytes west 982,622, south 980,869 (counter resolution +-2,671 B per edge) |
 | region pick | `h1b 2x2 prefix.flatattention_15x241x241x64` | pass | 5 passing run(s) of 5; fastest 93,338 ns; constants 93,338 ns; pick attn_s1x2_b384x128, header region = 2x2 |
 | hbm >= 0 | `prefix.flatattention_15x241x241x64 (region plan h1b 2x2) attn_s1x2_b384x128` | pass | kernel bytes west 980,994, south 654,777 (counter resolution +-2,635 B per edge) |
 | region pick | `h1b 8x8 prefix.gemm_241x2560x960` | pass | 6 passing run(s) of 6; fastest 24,363 ns; constants 24,363 ns; pick splitN_x8y2g4_t128x80x128, header region = 8x8 |
@@ -2416,6 +2641,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.gemm_241x2560x960 (region plan h1b 8x2) splitN_x1y1g16_t256x160x96` | pass | kernel bytes west 9,176,331, south 4,917,071 (counter resolution +-2,835 B per edge) |
 | region pick | `h1b 4x4 prefix.gemm_241x2560x960` | pass | 7 passing run(s) of 7; fastest 56,354 ns; constants 56,354 ns; pick splitN_x1y1g16_t256x160x96, header region = 4x4 |
 | hbm >= 0 | `prefix.gemm_241x2560x960 (region plan h1b 4x4) splitN_x1y1g16_t256x160x96` | pass | kernel bytes west 9,173,085, south 4,913,022 (counter resolution +-2,821 B per edge) |
+| region pick | `h1b 8x1 prefix.gemm_241x2560x960` | pass | 6 passing run(s) of 6; fastest 111,423 ns; constants 111,423 ns; pick splitN_x1y1g8_t128x160x192, header region = 8x1 |
+| hbm >= 0 | `prefix.gemm_241x2560x960 (region plan h1b 8x1) splitN_x1y1g8_t128x160x192` | pass | kernel bytes west 9,173,222, south 9,832,656 (counter resolution +-3,096 B per edge) |
+| region pick | `h1b 4x2 prefix.gemm_241x2560x960` | pass | 6 passing run(s) of 6; fastest 95,728 ns; constants 95,728 ns; pick splitN_x2y2g2_t128x128x192, header region = 4x2 |
+| hbm >= 0 | `prefix.gemm_241x2560x960 (region plan h1b 4x2) splitN_x2y2g2_t128x128x192` | pass | kernel bytes west 6,224,552, south 4,915,948 (counter resolution +-3,018 B per edge) |
+| region pick | `h1b 2x4 prefix.gemm_241x2560x960` | pass | 6 passing run(s) of 6; fastest 95,203 ns; constants 95,203 ns; pick splitN_x2y2g2_t128x128x192, header region = 2x4 |
+| hbm >= 0 | `prefix.gemm_241x2560x960 (region plan h1b 2x4) splitN_x2y2g2_t128x128x192` | pass | kernel bytes west 6,227,763, south 4,916,182 (counter resolution +-3,016 B per edge) |
+| region pick | `h1b 1x8 prefix.gemm_241x2560x960` | pass | 6 passing run(s) of 6; fastest 96,507 ns; constants 96,507 ns; pick splitN_x1y1g8_t256x64x160, header region = 1x8 |
+| hbm >= 0 | `prefix.gemm_241x2560x960 (region plan h1b 1x8) splitN_x1y1g8_t256x64x160` | pass | kernel bytes west 20,971,050, south 4,915,384 (counter resolution +-3,021 B per edge) |
+| region pick | `h1b 4x1 prefix.gemm_241x2560x960` | pass | 5 passing run(s) of 5; fastest 178,163 ns; constants 178,163 ns; pick splitN_x1y1g4_t256x128x96, header region = 4x1 |
+| hbm >= 0 | `prefix.gemm_241x2560x960 (region plan h1b 4x1) splitN_x1y1g4_t256x128x96` | pass | kernel bytes west 11,137,897, south 4,915,862 (counter resolution +-3,432 B per edge) |
 | region pick | `h1b 2x2 prefix.gemm_241x2560x960` | pass | 6 passing run(s) of 6; fastest 173,259 ns; constants 173,259 ns; pick splitN_x1y1g4_t256x128x96, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x2560x960 (region plan h1b 2x2) splitN_x1y1g4_t256x128x96` | pass | kernel bytes west 11,139,508, south 4,917,473 (counter resolution +-3,406 B per edge) |
 | region pick | `h1b 8x8 prefix.gemm_241x320x960_zto_pZs` | pass | 6 passing run(s) of 6; fastest 9,570 ns; constants 9,570 ns; pick splitK_x4y2g8_t128x64x120, header region = 8x8 |
@@ -2428,6 +2663,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan h1b 8x2) splitN_x2y2g4_t128x64x192` | pass | kernel bytes west 1,966,599, south 1,245,473 (counter resolution +-1,234 B per edge) |
 | region pick | `h1b 4x4 prefix.gemm_241x320x960_zto_pZs` | pass | 6 passing run(s) of 6; fastest 14,993 ns; constants 14,993 ns; pick splitN_x2y2g4_t128x64x192, header region = 4x4 |
 | hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan h1b 4x4) splitN_x2y2g4_t128x64x192` | pass | kernel bytes west 1,966,575, south 1,245,829 (counter resolution +-1,219 B per edge) |
+| region pick | `h1b 8x1 prefix.gemm_241x320x960_zto_pZs` | pass | 5 passing run(s) of 5; fastest 31,199 ns; constants 31,199 ns; pick splitK_x4y1g2_t128x64x120, header region = 8x1 |
+| hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan h1b 8x1) splitK_x4y1g2_t128x64x120` | pass | kernel bytes west 1,180,188, south 2,228,860 (counter resolution +-1,516 B per edge) |
+| region pick | `h1b 4x2 prefix.gemm_241x320x960_zto_pZs` | pass | 6 passing run(s) of 6; fastest 21,215 ns; constants 21,215 ns; pick splitN_x1y1g8_t256x64x192, header region = 4x2 |
+| hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan h1b 4x2) splitN_x1y1g8_t256x64x192` | pass | kernel bytes west 3,931,745, south 1,245,766 (counter resolution +-1,253 B per edge) |
+| region pick | `h1b 2x4 prefix.gemm_241x320x960_zto_pZs` | pass | 6 passing run(s) of 6; fastest 20,733 ns; constants 20,733 ns; pick splitN_x1y1g8_t256x64x160, header region = 2x4 |
+| hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan h1b 2x4) splitN_x1y1g8_t256x64x160` | pass | kernel bytes west 3,931,776, south 1,246,328 (counter resolution +-1,249 B per edge) |
+| region pick | `h1b 1x8 prefix.gemm_241x320x960_zto_pZs` | pass | 7 passing run(s) of 7; fastest 21,848 ns; constants 21,848 ns; pick splitN_x1y1g8_t256x64x160, header region = 1x8 |
+| hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan h1b 1x8) splitN_x1y1g8_t256x64x160` | pass | kernel bytes west 3,931,389, south 1,245,568 (counter resolution +-1,252 B per edge) |
+| region pick | `h1b 4x1 prefix.gemm_241x320x960_zto_pZs` | pass | 7 passing run(s) of 7; fastest 41,160 ns; constants 41,160 ns; pick splitN_x1y1g4_t256x64x192, header region = 4x1 |
+| hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan h1b 4x1) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 3,933,165, south 1,244,204 (counter resolution +-1,351 B per edge) |
 | region pick | `h1b 2x2 prefix.gemm_241x320x960_zto_pZs` | pass | 4 passing run(s) of 4; fastest 37,363 ns; constants 37,363 ns; pick Nosplit_x2y2g1_t128x64x192, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x320x960_zto_pZs (region plan h1b 2x2) Nosplit_x2y2g1_t128x64x192` | pass | kernel bytes west 1,474,986, south 934,573 (counter resolution +-1,249 B per edge) |
 | region pick | `h1b 8x8 prefix.gemm_241x960x2560` | pass | 4 passing run(s) of 4; fastest 19,355 ns; constants 19,355 ns; pick splitK_x8y2g4_t128x128x128, header region = 8x8 |
@@ -2440,6 +2685,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.gemm_241x960x2560 (region plan h1b 8x2) Nosplit_x8y2g1_t128x128x128` | pass | kernel bytes west 1,834,137, south 5,244,148 (counter resolution +-1,865 B per edge) |
 | region pick | `h1b 4x4 prefix.gemm_241x960x2560` | pass | 6 passing run(s) of 6; fastest 48,672 ns; constants 48,672 ns; pick splitN_x2y2g4_t128x128x256, header region = 4x4 |
 | hbm >= 0 | `prefix.gemm_241x960x2560 (region plan h1b 4x4) splitN_x2y2g4_t128x128x256` | pass | kernel bytes west 5,767,667, south 5,242,302 (counter resolution +-1,859 B per edge) |
+| region pick | `h1b 8x1 prefix.gemm_241x960x2560` | pass | 4 passing run(s) of 4; fastest 93,664 ns; constants 93,664 ns; pick splitN_x1y1g8_t256x128x128, header region = 8x1 |
+| hbm >= 0 | `prefix.gemm_241x960x2560 (region plan h1b 8x1) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 11,011,500, south 5,242,166 (counter resolution +-2,084 B per edge) |
+| region pick | `h1b 4x2 prefix.gemm_241x960x2560` | pass | 5 passing run(s) of 5; fastest 90,858 ns; constants 90,858 ns; pick splitN_x1y1g8_t256x128x128, header region = 4x2 |
+| hbm >= 0 | `prefix.gemm_241x960x2560 (region plan h1b 4x2) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 11,011,285, south 5,244,042 (counter resolution +-2,071 B per edge) |
+| region pick | `h1b 2x4 prefix.gemm_241x960x2560` | pass | 5 passing run(s) of 5; fastest 90,210 ns; constants 90,210 ns; pick splitN_x1y1g8_t256x128x128, header region = 2x4 |
+| hbm >= 0 | `prefix.gemm_241x960x2560 (region plan h1b 2x4) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 11,008,477, south 5,244,026 (counter resolution +-2,067 B per edge) |
+| region pick | `h1b 1x8 prefix.gemm_241x960x2560` | pass | 6 passing run(s) of 6; fastest 90,786 ns; constants 90,786 ns; pick splitN_x1y1g8_t256x128x128, header region = 1x8 |
+| hbm >= 0 | `prefix.gemm_241x960x2560 (region plan h1b 1x8) splitN_x1y1g8_t256x128x128` | pass | kernel bytes west 11,009,575, south 5,243,780 (counter resolution +-2,070 B per edge) |
+| region pick | `h1b 4x1 prefix.gemm_241x960x2560` | pass | 5 passing run(s) of 5; fastest 178,731 ns; constants 178,731 ns; pick splitN_x1y1g4_t256x128x128, header region = 4x1 |
+| hbm >= 0 | `prefix.gemm_241x960x2560 (region plan h1b 4x1) splitN_x1y1g4_t256x128x128` | pass | kernel bytes west 11,011,905, south 5,242,050 (counter resolution +-2,511 B per edge) |
 | region pick | `h1b 2x2 prefix.gemm_241x960x2560` | pass | 5 passing run(s) of 5; fastest 176,337 ns; constants 176,337 ns; pick splitN_x1y1g4_t256x128x128, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x960x2560 (region plan h1b 2x2) splitN_x1y1g4_t256x128x128` | pass | kernel bytes west 11,008,165, south 5,242,260 (counter resolution +-2,498 B per edge) |
 | region pick | `h1b 8x8 prefix.gemm_241x960x960_xfrom` | pass | 4 passing run(s) of 4; fastest 11,162 ns; constants 11,162 ns; pick splitK_x8y2g4_t128x128x64, header region = 8x8 |
@@ -2452,6 +2707,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan h1b 8x2) Nosplit_x8y2g1_t128x128x64` | pass | kernel bytes west 1,016,609, south 1,964,956 (counter resolution +-1,587 B per edge) |
 | region pick | `h1b 4x4 prefix.gemm_241x960x960_xfrom` | pass | 5 passing run(s) of 5; fastest 25,451 ns; constants 25,451 ns; pick splitN_x4y2g2_t128x128x64, header region = 4x4 |
 | hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan h1b 4x4) splitN_x4y2g2_t128x128x64` | pass | kernel bytes west 1,507,783, south 1,965,636 (counter resolution +-1,584 B per edge) |
+| region pick | `h1b 8x1 prefix.gemm_241x960x960_xfrom` | pass | 5 passing run(s) of 5; fastest 46,941 ns; constants 46,941 ns; pick splitN_x1y1g8_t256x128x64, header region = 8x1 |
+| hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan h1b 8x1) splitN_x1y1g8_t256x128x64` | pass | kernel bytes west 4,457,506, south 1,965,787 (counter resolution +-1,690 B per edge) |
+| region pick | `h1b 4x2 prefix.gemm_241x960x960_xfrom` | pass | 6 passing run(s) of 6; fastest 45,067 ns; constants 45,067 ns; pick splitN_x1y1g8_t256x128x64, header region = 4x2 |
+| hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan h1b 4x2) splitN_x1y1g8_t256x128x64` | pass | kernel bytes west 4,457,758, south 1,966,823 (counter resolution +-1,683 B per edge) |
+| region pick | `h1b 2x4 prefix.gemm_241x960x960_xfrom` | pass | 5 passing run(s) of 5; fastest 44,309 ns; constants 44,309 ns; pick splitN_x1y1g8_t256x128x64, header region = 2x4 |
+| hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan h1b 2x4) splitN_x1y1g8_t256x128x64` | pass | kernel bytes west 4,456,609, south 1,965,459 (counter resolution +-1,678 B per edge) |
+| region pick | `h1b 1x8 prefix.gemm_241x960x960_xfrom` | pass | 7 passing run(s) of 7; fastest 44,358 ns; constants 44,358 ns; pick splitN_x1y1g8_t256x128x64, header region = 1x8 |
+| hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan h1b 1x8) splitN_x1y1g8_t256x128x64` | pass | kernel bytes west 4,456,683, south 1,964,946 (counter resolution +-1,679 B per edge) |
+| region pick | `h1b 4x1 prefix.gemm_241x960x960_xfrom` | pass | 6 passing run(s) of 6; fastest 87,136 ns; constants 87,136 ns; pick splitN_x1y1g4_t256x128x64, header region = 4x1 |
+| hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan h1b 4x1) splitN_x1y1g4_t256x128x64` | pass | kernel bytes west 4,455,852, south 1,964,510 (counter resolution +-1,890 B per edge) |
 | region pick | `h1b 2x2 prefix.gemm_241x960x960_xfrom` | pass | 4 passing run(s) of 4; fastest 85,990 ns; constants 85,990 ns; pick splitN_x1y1g4_t256x128x64, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x960x960_xfrom (region plan h1b 2x2) splitN_x1y1g4_t256x128x64` | pass | kernel bytes west 4,457,719, south 1,965,261 (counter resolution +-1,886 B per edge) |
 | region pick | `h1b 8x8 prefix.gemm_241x960x960_zto` | pass | 5 passing run(s) of 5; fastest 12,680 ns; constants 12,680 ns; pick splitK_x8y2g4_t128x64x120, header region = 8x8 |
@@ -2464,6 +2729,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan h1b 8x2) Nosplit_x8y2g1_t128x64x128` | pass | kernel bytes west 1,573,353, south 2,095,764 (counter resolution +-1,652 B per edge) |
 | region pick | `h1b 4x4 prefix.gemm_241x960x960_zto` | pass | 8 passing run(s) of 8; fastest 23,644 ns; constants 23,644 ns; pick splitN_x1y1g16_t256x64x160, header region = 4x4 |
 | hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan h1b 4x4) splitN_x1y1g16_t256x64x160` | pass | kernel bytes west 8,389,522, south 1,966,262 (counter resolution +-1,611 B per edge) |
+| region pick | `h1b 8x1 prefix.gemm_241x960x960_zto` | pass | 5 passing run(s) of 5; fastest 52,133 ns; constants 52,133 ns; pick Nosplit_x8y1g1_t128x64x128, header region = 8x1 |
+| hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan h1b 8x1) Nosplit_x8y1g1_t128x64x128` | pass | kernel bytes west 1,571,710, south 4,193,953 (counter resolution +-1,757 B per edge) |
+| region pick | `h1b 4x2 prefix.gemm_241x960x960_zto` | pass | 6 passing run(s) of 6; fastest 41,648 ns; constants 41,648 ns; pick splitN_x1y1g8_t256x64x192, header region = 4x2 |
+| hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan h1b 4x2) splitN_x1y1g8_t256x64x192` | pass | kernel bytes west 8,386,930, south 1,965,879 (counter resolution +-1,702 B per edge) |
+| region pick | `h1b 2x4 prefix.gemm_241x960x960_zto` | pass | 6 passing run(s) of 6; fastest 39,240 ns; constants 39,240 ns; pick splitN_x1y1g8_t256x64x160, header region = 2x4 |
+| hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan h1b 2x4) splitN_x1y1g8_t256x64x160` | pass | kernel bytes west 8,388,846, south 1,966,712 (counter resolution +-1,690 B per edge) |
+| region pick | `h1b 1x8 prefix.gemm_241x960x960_zto` | pass | 8 passing run(s) of 8; fastest 40,073 ns; constants 40,073 ns; pick splitN_x1y1g8_t256x64x160, header region = 1x8 |
+| hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan h1b 1x8) splitN_x1y1g8_t256x64x160` | pass | kernel bytes west 8,390,095, south 1,965,665 (counter resolution +-1,692 B per edge) |
+| region pick | `h1b 4x1 prefix.gemm_241x960x960_zto` | pass | 6 passing run(s) of 6; fastest 80,810 ns; constants 80,810 ns; pick splitN_x1y1g4_t256x64x192, header region = 4x1 |
+| hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan h1b 4x1) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 8,390,006, south 1,967,470 (counter resolution +-1,897 B per edge) |
 | region pick | `h1b 2x2 prefix.gemm_241x960x960_zto` | pass | 4 passing run(s) of 4; fastest 73,511 ns; constants 73,511 ns; pick splitN_x1y1g4_t256x64x192, header region = 2x2 |
 | hbm >= 0 | `prefix.gemm_241x960x960_zto (region plan h1b 2x2) splitN_x1y1g4_t256x64x192` | pass | kernel bytes west 8,386,851, south 1,965,567 (counter resolution +-1,861 B per edge) |
 | region pick | `h1b 8x8 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 3,909 ns; constants 3,909 ns; pick default, header region = 8x8 |
@@ -2476,6 +2751,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.rmsnorm_241x960 (region plan h1b 8x2) default` | pass | kernel bytes west 463,074, south 461,981 (counter resolution +-1,453 B per edge) |
 | region pick | `h1b 4x4 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 13,217 ns; constants 13,217 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `prefix.rmsnorm_241x960 (region plan h1b 4x4) default` | pass | kernel bytes west 463,016, south 462,631 (counter resolution +-1,453 B per edge) |
+| region pick | `h1b 8x1 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 24,751 ns; constants 24,751 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `prefix.rmsnorm_241x960 (region plan h1b 8x1) default` | pass | kernel bytes west 462,693, south 462,180 (counter resolution +-1,509 B per edge) |
+| region pick | `h1b 4x2 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 23,585 ns; constants 23,585 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `prefix.rmsnorm_241x960 (region plan h1b 4x2) default` | pass | kernel bytes west 463,557, south 463,585 (counter resolution +-1,504 B per edge) |
+| region pick | `h1b 2x4 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 23,612 ns; constants 23,612 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `prefix.rmsnorm_241x960 (region plan h1b 2x4) default` | pass | kernel bytes west 463,917, south 461,809 (counter resolution +-1,504 B per edge) |
+| region pick | `h1b 1x8 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 23,607 ns; constants 23,607 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `prefix.rmsnorm_241x960 (region plan h1b 1x8) default` | pass | kernel bytes west 463,547, south 463,573 (counter resolution +-1,504 B per edge) |
+| region pick | `h1b 4x1 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 46,338 ns; constants 46,338 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `prefix.rmsnorm_241x960 (region plan h1b 4x1) default` | pass | kernel bytes west 461,422, south 463,953 (counter resolution +-1,617 B per edge) |
 | region pick | `h1b 2x2 prefix.rmsnorm_241x960` | pass | 1 passing run(s) of 1; fastest 45,433 ns; constants 45,433 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.rmsnorm_241x960 (region plan h1b 2x2) default` | pass | kernel bytes west 464,197, south 462,270 (counter resolution +-1,613 B per edge) |
 | region pick | `h1b 8x8 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 2,372 ns; constants 2,372 ns; pick default, header region = 8x8 |
@@ -2488,6 +2773,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan h1b 8x2) default` | pass | kernel bytes west 179,909, south 327,207 (counter resolution +-1,016 B per edge) |
 | region pick | `h1b 4x4 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 6,066 ns; constants 6,066 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan h1b 4x4) default` | pass | kernel bytes west 181,130, south 328,253 (counter resolution +-1,015 B per edge) |
+| region pick | `h1b 8x1 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 12,126 ns; constants 12,126 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan h1b 8x1) default` | pass | kernel bytes west 179,676, south 326,835 (counter resolution +-1,044 B per edge) |
+| region pick | `h1b 4x2 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 12,463 ns; constants 12,463 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan h1b 4x2) default` | pass | kernel bytes west 180,494, south 327,831 (counter resolution +-1,045 B per edge) |
+| region pick | `h1b 2x4 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 12,469 ns; constants 12,469 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan h1b 2x4) default` | pass | kernel bytes west 180,481, south 327,815 (counter resolution +-1,045 B per edge) |
+| region pick | `h1b 1x8 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 11,933 ns; constants 11,933 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan h1b 1x8) default` | pass | kernel bytes west 180,950, south 327,932 (counter resolution +-1,043 B per edge) |
+| region pick | `h1b 4x1 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 24,115 ns; constants 24,115 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan h1b 4x1) default` | pass | kernel bytes west 180,798, south 327,529 (counter resolution +-1,104 B per edge) |
 | region pick | `h1b 2x2 prefix.rope_241x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 24,463 ns; constants 24,463 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.rope_241x320_pCwIsOsSw (region plan h1b 2x2) default` | pass | kernel bytes west 179,345, south 328,449 (counter resolution +-1,105 B per edge) |
 | region pick | `h1b 8x8 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 4,328 ns; constants 4,328 ns; pick default, header region = 8x8 |
@@ -2500,6 +2795,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.rope_241x960 (region plan h1b 8x2) default` | pass | kernel bytes west 998,412, south 490,253 (counter resolution +-1,438 B per edge) |
 | region pick | `h1b 4x4 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 8,516 ns; constants 8,516 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `prefix.rope_241x960 (region plan h1b 4x4) default` | pass | kernel bytes west 999,692, south 492,452 (counter resolution +-1,436 B per edge) |
+| region pick | `h1b 8x1 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 15,818 ns; constants 15,818 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `prefix.rope_241x960 (region plan h1b 8x1) default` | pass | kernel bytes west 999,984, south 491,765 (counter resolution +-1,472 B per edge) |
+| region pick | `h1b 4x2 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 15,224 ns; constants 15,224 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `prefix.rope_241x960 (region plan h1b 4x2) default` | pass | kernel bytes west 999,995, south 492,982 (counter resolution +-1,468 B per edge) |
+| region pick | `h1b 2x4 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 15,713 ns; constants 15,713 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `prefix.rope_241x960 (region plan h1b 2x4) default` | pass | kernel bytes west 998,276, south 490,409 (counter resolution +-1,471 B per edge) |
+| region pick | `h1b 1x8 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 15,271 ns; constants 15,271 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `prefix.rope_241x960 (region plan h1b 1x8) default` | pass | kernel bytes west 999,557, south 492,634 (counter resolution +-1,468 B per edge) |
+| region pick | `h1b 4x1 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 30,152 ns; constants 30,152 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `prefix.rope_241x960 (region plan h1b 4x1) default` | pass | kernel bytes west 998,530, south 490,540 (counter resolution +-1,542 B per edge) |
 | region pick | `h1b 2x2 prefix.rope_241x960` | pass | 1 passing run(s) of 1; fastest 32,214 ns; constants 32,214 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.rope_241x960 (region plan h1b 2x2) default` | pass | kernel bytes west 1,000,145, south 491,734 (counter resolution +-1,553 B per edge) |
 | region pick | `h1b 8x8 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 9,309 ns; constants 9,309 ns; pick default, header region = 8x8 |
@@ -2512,6 +2817,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `prefix.silu_gate_241x2560 (region plan h1b 8x2) default` | pass | kernel bytes west 3,702,552, south 226 (counter resolution +-2,488 B per edge) |
 | region pick | `h1b 4x4 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 12,609 ns; constants 12,609 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `prefix.silu_gate_241x2560 (region plan h1b 4x4) default` | pass | kernel bytes west 3,700,036, south 214 (counter resolution +-2,473 B per edge) |
+| region pick | `h1b 8x1 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 27,373 ns; constants 27,373 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `prefix.silu_gate_241x2560 (region plan h1b 8x1) default` | pass | kernel bytes west 3,700,447, south -1,831 (counter resolution +-2,548 B per edge) |
+| region pick | `h1b 4x2 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 21,031 ns; constants 21,031 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `prefix.silu_gate_241x2560 (region plan h1b 4x2) default` | pass | kernel bytes west 3,699,764, south -2,008 (counter resolution +-2,516 B per edge) |
+| region pick | `h1b 2x4 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 19,449 ns; constants 19,449 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `prefix.silu_gate_241x2560 (region plan h1b 2x4) default` | pass | kernel bytes west 3,702,509, south 214 (counter resolution +-2,508 B per edge) |
+| region pick | `h1b 1x8 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 19,011 ns; constants 19,011 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `prefix.silu_gate_241x2560 (region plan h1b 1x8) default` | pass | kernel bytes west 3,700,771, south -1,715 (counter resolution +-2,506 B per edge) |
+| region pick | `h1b 4x1 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 39,805 ns; constants 39,805 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `prefix.silu_gate_241x2560 (region plan h1b 4x1) default` | pass | kernel bytes west 3,699,358, south 1,551 (counter resolution +-2,610 B per edge) |
 | region pick | `h1b 2x2 prefix.silu_gate_241x2560` | pass | 1 passing run(s) of 1; fastest 36,319 ns; constants 36,319 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `prefix.silu_gate_241x2560 (region plan h1b 2x2) default` | pass | kernel bytes west 3,702,547, south 225 (counter resolution +-2,593 B per edge) |
 | region pick | `h1b 8x8 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 921 ns; constants 921 ns; pick default, header region = 8x8 |
@@ -2524,6 +2839,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan h1b 8x2) default` | pass | kernel bytes west 75,687, south 152,177 (counter resolution +-892 B per edge) |
 | region pick | `h1b 4x4 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 1,831 ns; constants 1,831 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan h1b 4x4) default` | pass | kernel bytes west 75,297, south 151,696 (counter resolution +-894 B per edge) |
+| region pick | `h1b 8x1 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 2,387 ns; constants 2,387 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan h1b 8x1) default` | pass | kernel bytes west 75,580, south 152,064 (counter resolution +-897 B per edge) |
+| region pick | `h1b 4x2 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 2,678 ns; constants 2,678 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan h1b 4x2) default` | pass | kernel bytes west 75,224, south 151,626 (counter resolution +-899 B per edge) |
+| region pick | `h1b 2x4 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 3,345 ns; constants 3,345 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan h1b 2x4) default` | pass | kernel bytes west 75,231, south 152,097 (counter resolution +-902 B per edge) |
+| region pick | `h1b 1x8 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 2,765 ns; constants 2,765 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan h1b 1x8) default` | pass | kernel bytes west 75,728, south 151,577 (counter resolution +-898 B per edge) |
+| region pick | `h1b 4x1 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 4,240 ns; constants 4,240 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan h1b 4x1) default` | pass | kernel bytes west 75,351, south 152,046 (counter resolution +-908 B per edge) |
 | region pick | `h1b 2x2 expert.addi_50x720_pBwIsOs` | pass | 1 passing run(s) of 1; fastest 5,185 ns; constants 5,185 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.addi_50x720_pBwIsOs (region plan h1b 2x2) default` | pass | kernel bytes west 74,733, south 151,746 (counter resolution +-911 B per edge) |
 | region pick | `h1b 8x8 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 498 ns; constants 498 ns; pick pipeline, header region = 8x8 |
@@ -2536,6 +2861,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan h1b 8x2) pipeline` | pass | kernel bytes west 3,353, south 6,690 (counter resolution +-785 B per edge) |
 | region pick | `h1b 4x4 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 1,006 ns; constants 1,006 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan h1b 4x4) pipeline` | pass | kernel bytes west 3,312, south 6,638 (counter resolution +-783 B per edge) |
+| region pick | `h1b 8x1 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 1,610 ns; constants 1,610 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan h1b 8x1) pipeline` | pass | kernel bytes west 3,405, south 6,754 (counter resolution +-788 B per edge) |
+| region pick | `h1b 4x2 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 1,865 ns; constants 1,865 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan h1b 4x2) default` | pass | kernel bytes west 3,424, south 6,778 (counter resolution +-789 B per edge) |
+| region pick | `h1b 2x4 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 1,560 ns; constants 1,560 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan h1b 2x4) pipeline` | pass | kernel bytes west 3,363, south 6,702 (counter resolution +-786 B per edge) |
+| region pick | `h1b 1x8 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 1,584 ns; constants 1,584 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan h1b 1x8) pipeline` | pass | kernel bytes west 3,405, south 6,754 (counter resolution +-788 B per edge) |
+| region pick | `h1b 4x1 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 3,508 ns; constants 3,508 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan h1b 4x1) pipeline` | pass | kernel bytes west 3,530, south 6,912 (counter resolution +-796 B per edge) |
 | region pick | `h1b 2x2 expert.eltwise_axpy_50x32_pIsOsZw` | pass | 2 passing run(s) of 2; fastest 3,390 ns; constants 3,390 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `expert.eltwise_axpy_50x32_pIsOsZw (region plan h1b 2x2) pipeline` | pass | kernel bytes west 3,508, south 6,885 (counter resolution +-794 B per edge) |
 | region pick | `h1b 8x8 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 622 ns; constants 622 ns; pick pipeline, header region = 8x8 |
@@ -2548,6 +2883,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.eltwise_bias_50x32 (region plan h1b 8x2) pipeline` | pass | kernel bytes west 6,666, south 983 (counter resolution +-784 B per edge) |
 | region pick | `h1b 4x4 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 881 ns; constants 881 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `expert.eltwise_bias_50x32 (region plan h1b 4x4) pipeline` | pass | kernel bytes west 6,641, south 972 (counter resolution +-783 B per edge) |
+| region pick | `h1b 8x1 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 1,445 ns; constants 1,445 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `expert.eltwise_bias_50x32 (region plan h1b 8x1) pipeline` | pass | kernel bytes west 6,693, south 603 (counter resolution +-785 B per edge) |
+| region pick | `h1b 4x2 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 1,419 ns; constants 1,419 ns; pick pipeline, header region = 4x2 |
+| hbm >= 0 | `expert.eltwise_bias_50x32 (region plan h1b 4x2) pipeline` | pass | kernel bytes west 6,707, south 609 (counter resolution +-786 B per edge) |
+| region pick | `h1b 2x4 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 1,399 ns; constants 1,399 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `expert.eltwise_bias_50x32 (region plan h1b 2x4) pipeline` | pass | kernel bytes west 6,695, south 604 (counter resolution +-785 B per edge) |
+| region pick | `h1b 1x8 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 1,414 ns; constants 1,414 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `expert.eltwise_bias_50x32 (region plan h1b 1x8) pipeline` | pass | kernel bytes west 6,720, south 614 (counter resolution +-786 B per edge) |
+| region pick | `h1b 4x1 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 2,770 ns; constants 2,770 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `expert.eltwise_bias_50x32 (region plan h1b 4x1) pipeline` | pass | kernel bytes west 6,837, south 269 (counter resolution +-792 B per edge) |
 | region pick | `h1b 2x2 expert.eltwise_bias_50x32` | pass | 2 passing run(s) of 2; fastest 2,877 ns; constants 2,877 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `expert.eltwise_bias_50x32 (region plan h1b 2x2) pipeline` | pass | kernel bytes west 6,844, south 272 (counter resolution +-793 B per edge) |
 | region pick | `h1b 8x8 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 855 ns; constants 855 ns; pick pipeline, header region = 8x8 |
@@ -2560,6 +2905,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.eltwise_bias_50x720 (region plan h1b 8x2) pipeline` | pass | kernel bytes west 153,179, south 25,019 (counter resolution +-890 B per edge) |
 | region pick | `h1b 4x4 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 1,155 ns; constants 1,155 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `expert.eltwise_bias_50x720 (region plan h1b 4x4) pipeline` | pass | kernel bytes west 153,078, south 25,109 (counter resolution +-888 B per edge) |
+| region pick | `h1b 8x1 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 1,865 ns; constants 1,865 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `expert.eltwise_bias_50x720 (region plan h1b 8x1) pipeline` | pass | kernel bytes west 153,114, south 13,484 (counter resolution +-892 B per edge) |
+| region pick | `h1b 4x2 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 1,707 ns; constants 1,707 ns; pick pipeline, header region = 4x2 |
+| hbm >= 0 | `expert.eltwise_bias_50x720 (region plan h1b 4x2) pipeline` | pass | kernel bytes west 153,313, south 13,570 (counter resolution +-892 B per edge) |
+| region pick | `h1b 2x4 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 1,625 ns; constants 1,625 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `expert.eltwise_bias_50x720 (region plan h1b 2x4) pipeline` | pass | kernel bytes west 152,810, south 13,353 (counter resolution +-891 B per edge) |
+| region pick | `h1b 1x8 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 1,591 ns; constants 1,591 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `expert.eltwise_bias_50x720 (region plan h1b 1x8) pipeline` | pass | kernel bytes west 153,276, south 13,554 (counter resolution +-892 B per edge) |
+| region pick | `h1b 4x1 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 2,652 ns; constants 2,652 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `expert.eltwise_bias_50x720 (region plan h1b 4x1) pipeline` | pass | kernel bytes west 153,091, south 7,844 (counter resolution +-896 B per edge) |
 | region pick | `h1b 2x2 expert.eltwise_bias_50x720` | pass | 2 passing run(s) of 2; fastest 2,713 ns; constants 2,713 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `expert.eltwise_bias_50x720 (region plan h1b 2x2) pipeline` | pass | kernel bytes west 152,979, south 7,797 (counter resolution +-896 B per edge) |
 | region pick | `h1b 8x8 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 828 ns; constants 828 ns; pick pipeline, header region = 8x8 |
@@ -2572,6 +2927,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan h1b 8x2) pipeline` | pass | kernel bytes west 74,626, south 102,970 (counter resolution +-889 B per edge) |
 | region pick | `h1b 4x4 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 1,066 ns; constants 1,066 ns; pick pipeline, header region = 4x4 |
 | hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan h1b 4x4) pipeline` | pass | kernel bytes west 75,323, south 103,028 (counter resolution +-888 B per edge) |
+| region pick | `h1b 8x1 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 1,644 ns; constants 1,644 ns; pick pipeline, header region = 8x1 |
+| hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan h1b 8x1) pipeline` | pass | kernel bytes west 75,234, south 91,244 (counter resolution +-891 B per edge) |
+| region pick | `h1b 4x2 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 1,774 ns; constants 1,774 ns; pick pipeline, header region = 4x2 |
+| hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan h1b 4x2) pipeline` | pass | kernel bytes west 75,627, south 91,340 (counter resolution +-892 B per edge) |
+| region pick | `h1b 2x4 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 1,502 ns; constants 1,502 ns; pick pipeline, header region = 2x4 |
+| hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan h1b 2x4) pipeline` | pass | kernel bytes west 75,022, south 91,293 (counter resolution +-890 B per edge) |
+| region pick | `h1b 1x8 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 1,478 ns; constants 1,478 ns; pick pipeline, header region = 1x8 |
+| hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan h1b 1x8) pipeline` | pass | kernel bytes west 75,421, south 91,172 (counter resolution +-891 B per edge) |
+| region pick | `h1b 4x1 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 2,374 ns; constants 2,374 ns; pick pipeline, header region = 4x1 |
+| hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan h1b 4x1) pipeline` | pass | kernel bytes west 75,330, south 85,159 (counter resolution +-896 B per edge) |
 | region pick | `h1b 2x2 expert.eltwise_bias_50x720_pOs` | pass | 2 passing run(s) of 2; fastest 2,547 ns; constants 2,547 ns; pick pipeline, header region = 2x2 |
 | hbm >= 0 | `expert.eltwise_bias_50x720_pOs (region plan h1b 2x2) pipeline` | pass | kernel bytes west 75,050, south 84,938 (counter resolution +-896 B per edge) |
 | region pick | `h1b 8x8 expert.flatattention_15x50x241x64` | pass | 4 passing run(s) of 4; fastest 6,515 ns; constants 6,515 ns; pick attn_s8x1_b192x256, header region = 8x8 |
@@ -2584,6 +2949,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan h1b 8x2) attn_s2x1_b192x256` | pass | kernel bytes west 246,586, south 327,600 (counter resolution +-1,211 B per edge) |
 | region pick | `h1b 4x4 expert.flatattention_15x50x241x64` | pass | 4 passing run(s) of 4; fastest 9,856 ns; constants 9,856 ns; pick attn_s2x1_b192x256, header region = 4x4 |
 | hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan h1b 4x4) attn_s2x1_b192x256` | pass | kernel bytes west 246,914, south 328,080 (counter resolution +-1,212 B per edge) |
+| region pick | `h1b 8x1 expert.flatattention_15x50x241x64` | pass | 5 passing run(s) of 5; fastest 15,661 ns; constants 15,661 ns; pick attn_s1x1_b192x128, header region = 8x1 |
+| hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan h1b 8x1) attn_s1x1_b192x128` | pass | kernel bytes west 246,705, south 327,246 (counter resolution +-1,241 B per edge) |
+| region pick | `h1b 4x2 expert.flatattention_15x50x241x64` | pass | 4 passing run(s) of 4; fastest 15,643 ns; constants 15,643 ns; pick attn_s1x1_b192x128, header region = 4x2 |
+| hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan h1b 4x2) attn_s1x1_b192x128` | pass | kernel bytes west 246,286, south 326,633 (counter resolution +-1,240 B per edge) |
+| region pick | `h1b 2x4 expert.flatattention_15x50x241x64` | pass | 4 passing run(s) of 4; fastest 15,363 ns; constants 15,363 ns; pick attn_s1x1_b192x128, header region = 2x4 |
+| hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan h1b 2x4) attn_s1x1_b192x128` | pass | kernel bytes west 245,706, south 328,261 (counter resolution +-1,239 B per edge) |
+| region pick | `h1b 1x8 expert.flatattention_15x50x241x64` | pass | 4 passing run(s) of 4; fastest 16,181 ns; constants 16,181 ns; pick attn_s1x1_b192x128, header region = 1x8 |
+| hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan h1b 1x8) attn_s1x1_b192x128` | pass | kernel bytes west 245,345, south 328,895 (counter resolution +-1,243 B per edge) |
+| region pick | `h1b 4x1 expert.flatattention_15x50x241x64` | pass | 4 passing run(s) of 4; fastest 27,385 ns; constants 27,385 ns; pick attn_s2x1_b192x256, header region = 4x1 |
+| hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan h1b 4x1) attn_s2x1_b192x256` | pass | kernel bytes west 246,271, south 326,872 (counter resolution +-1,297 B per edge) |
 | region pick | `h1b 2x2 expert.flatattention_15x50x241x64` | pass | 4 passing run(s) of 4; fastest 27,168 ns; constants 27,168 ns; pick attn_s2x1_b192x256, header region = 2x2 |
 | hbm >= 0 | `expert.flatattention_15x50x241x64 (region plan h1b 2x2) attn_s2x1_b192x256` | pass | kernel bytes west 244,510, south 326,881 (counter resolution +-1,294 B per edge) |
 | region pick | `h1b 8x8 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 9,207 ns; constants 9,207 ns; pick attn_s4x1_b192x384, header region = 8x8 |
@@ -2596,6 +2971,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan h1b 8x2) attn_s2x1_b192x192` | pass | kernel bytes west 244,924, south 492,323 (counter resolution +-1,237 B per edge) |
 | region pick | `h1b 4x4 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 15,865 ns; constants 15,865 ns; pick attn_s2x1_b192x192, header region = 4x4 |
 | hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan h1b 4x4) attn_s2x1_b192x192` | pass | kernel bytes west 246,216, south 492,433 (counter resolution +-1,240 B per edge) |
+| region pick | `h1b 8x1 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 22,534 ns; constants 22,534 ns; pick attn_s1x1_b192x128, header region = 8x1 |
+| hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan h1b 8x1) attn_s1x1_b192x128` | pass | kernel bytes west 246,887, south 491,230 (counter resolution +-1,272 B per edge) |
+| region pick | `h1b 4x2 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 22,575 ns; constants 22,575 ns; pick attn_s1x1_b192x128, header region = 4x2 |
+| hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan h1b 4x2) attn_s1x1_b192x128` | pass | kernel bytes west 244,640, south 491,825 (counter resolution +-1,272 B per edge) |
+| region pick | `h1b 2x4 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 22,588 ns; constants 22,588 ns; pick attn_s1x1_b192x128, header region = 2x4 |
+| hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan h1b 2x4) attn_s1x1_b192x128` | pass | kernel bytes west 246,935, south 491,327 (counter resolution +-1,272 B per edge) |
+| region pick | `h1b 1x8 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 23,449 ns; constants 23,449 ns; pick attn_s1x1_b192x128, header region = 1x8 |
+| hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan h1b 1x8) attn_s1x1_b192x128` | pass | kernel bytes west 246,450, south 490,347 (counter resolution +-1,276 B per edge) |
+| region pick | `h1b 4x1 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 40,774 ns; constants 40,774 ns; pick attn_s4x1_b192x384, header region = 4x1 |
+| hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan h1b 4x1) attn_s4x1_b192x384` | pass | kernel bytes west 246,968, south 491,212 (counter resolution +-1,362 B per edge) |
 | region pick | `h1b 2x2 expert.flatattention_15x50x291x64` | pass | 4 passing run(s) of 4; fastest 43,346 ns; constants 43,346 ns; pick attn_s1x1_b192x128, header region = 2x2 |
 | hbm >= 0 | `expert.flatattention_15x50x291x64 (region plan h1b 2x2) attn_s1x1_b192x128` | pass | kernel bytes west 245,556, south 491,111 (counter resolution +-1,377 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 6 passing run(s) of 6; fastest 7,159 ns; constants 7,159 ns; pick Nosplit_x8y8g1_t32x64x64, header region = 8x8 |
@@ -2608,6 +2993,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan h1b 8x2) splitN_x2y2g4_t128x64x64` | pass | kernel bytes west -435, south 1,245,030 (counter resolution +-1,149 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 5 passing run(s) of 5; fastest 8,738 ns; constants 8,738 ns; pick splitN_x2y2g4_t128x64x64, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan h1b 4x4) splitN_x2y2g4_t128x64x64` | pass | kernel bytes west -631, south 1,244,184 (counter resolution +-1,148 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 6 passing run(s) of 6; fastest 9,923 ns; constants 9,923 ns; pick splitN_x1y1g8_t256x64x64, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan h1b 8x1) splitN_x1y1g8_t256x64x64` | pass | kernel bytes west 561, south 1,899,763 (counter resolution +-1,156 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 7 passing run(s) of 7; fastest 9,902 ns; constants 9,902 ns; pick splitN_x1y1g8_t256x64x64, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan h1b 4x2) splitN_x1y1g8_t256x64x64` | pass | kernel bytes west 747, south 1,900,797 (counter resolution +-1,156 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 5 passing run(s) of 5; fastest 10,731 ns; constants 10,731 ns; pick splitN_x1y1g8_t256x64x64, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan h1b 2x4) splitN_x1y1g8_t256x64x64` | pass | kernel bytes west 398, south 1,900,147 (counter resolution +-1,161 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 7 passing run(s) of 7; fastest 15,182 ns; constants 15,182 ns; pick splitN_x1y1g8_t256x64x64, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan h1b 1x8) splitN_x1y1g8_t256x64x64` | pass | kernel bytes west -723, south 1,901,533 (counter resolution +-1,179 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 7 passing run(s) of 7; fastest 19,060 ns; constants 19,060 ns; pick splitN_x1y1g4_t256x64x64, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan h1b 4x1) splitN_x1y1g4_t256x64x64` | pass | kernel bytes west -776, south 1,899,528 (counter resolution +-1,201 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_241x320x320_xfrom_zto_pXsZs` | pass | 4 passing run(s) of 4; fastest 19,155 ns; constants 19,155 ns; pick splitN_x1y1g4_t256x64x64, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_241x320x320_xfrom_zto_pXsZs (region plan h1b 2x2) splitN_x1y1g4_t256x64x64` | pass | kernel bytes west -288, south 1,899,844 (counter resolution +-1,202 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_50x2048x720` | pass | 6 passing run(s) of 6; fastest 10,907 ns; constants 10,907 ns; pick splitK_x8y1g8_t50x128x90, header region = 8x8 |
@@ -2620,6 +3015,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_50x2048x720 (region plan h1b 8x2) splitN_x8y1g2_t50x128x128` | pass | kernel bytes west 358,082, south 3,144,906 (counter resolution +-1,264 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_50x2048x720` | pass | 7 passing run(s) of 7; fastest 10,425 ns; constants 10,425 ns; pick splitN_x4y1g4_t64x128x192, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_50x2048x720 (region plan h1b 4x4) splitN_x4y1g4_t64x128x192` | pass | kernel bytes west 654,270, south 3,146,651 (counter resolution +-1,268 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_50x2048x720` | pass | 6 passing run(s) of 6; fastest 17,495 ns; constants 17,495 ns; pick splitN_x2y1g4_t64x256x192, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_50x2048x720 (region plan h1b 8x1) splitN_x2y1g4_t64x256x192` | pass | kernel bytes west 654,510, south 3,145,516 (counter resolution +-1,303 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_50x2048x720` | pass | 6 passing run(s) of 6; fastest 16,834 ns; constants 16,834 ns; pick splitN_x2y1g4_t64x256x192, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_50x2048x720 (region plan h1b 4x2) splitN_x2y1g4_t64x256x192` | pass | kernel bytes west 655,620, south 3,145,053 (counter resolution +-1,302 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_50x2048x720` | pass | 6 passing run(s) of 6; fastest 16,812 ns; constants 16,812 ns; pick splitN_x2y1g4_t64x256x128, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_50x2048x720 (region plan h1b 2x4) splitN_x2y1g4_t64x256x128` | pass | kernel bytes west 654,288, south 3,145,482 (counter resolution +-1,300 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_50x2048x720` | pass | 6 passing run(s) of 6; fastest 25,514 ns; constants 25,514 ns; pick splitN_x1y1g8_t64x256x96, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_50x2048x720 (region plan h1b 1x8) splitN_x1y1g8_t64x256x96` | pass | kernel bytes west 1,048,263, south 3,144,743 (counter resolution +-1,342 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_50x2048x720` | pass | 5 passing run(s) of 5; fastest 30,870 ns; constants 30,870 ns; pick splitN_x2y1g2_t64x256x192, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_50x2048x720 (region plan h1b 4x1) splitN_x2y1g2_t64x256x192` | pass | kernel bytes west 655,067, south 3,147,048 (counter resolution +-1,371 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_50x2048x720` | pass | 6 passing run(s) of 6; fastest 30,385 ns; constants 30,385 ns; pick splitN_x1y1g4_t64x256x192, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x2048x720 (region plan h1b 2x2) splitN_x1y1g4_t64x256x192` | pass | kernel bytes west 1,048,154, south 3,144,475 (counter resolution +-1,367 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_50x320x720_zto_pZs` | pass | 6 passing run(s) of 6; fastest 3,790 ns; constants 3,790 ns; pick splitK_x8y1g8_t50x64x96, header region = 8x8 |
@@ -2632,6 +3037,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan h1b 8x2) splitK_x8y1g2_t50x64x192` | pass | kernel bytes west 77,403, south 836,871 (counter resolution +-979 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_50x320x720_zto_pZs` | pass | 5 passing run(s) of 5; fastest 6,515 ns; constants 6,515 ns; pick splitN_x4y2g2_t25x64x256, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan h1b 4x4) splitN_x4y2g2_t25x64x256` | pass | kernel bytes west 152,797, south 837,554 (counter resolution +-922 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_50x320x720_zto_pZs` | pass | 7 passing run(s) of 7; fastest 6,511 ns; constants 6,511 ns; pick splitN_x4y1g2_t50x64x256, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan h1b 8x1) splitN_x4y1g2_t50x64x256` | pass | kernel bytes west 154,084, south 838,354 (counter resolution +-921 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_50x320x720_zto_pZs` | pass | 7 passing run(s) of 7; fastest 6,787 ns; constants 6,787 ns; pick splitN_x4y1g2_t50x64x256, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan h1b 4x2) splitN_x4y1g2_t50x64x256` | pass | kernel bytes west 153,982, south 838,160 (counter resolution +-926 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_50x320x720_zto_pZs` | pass | 4 passing run(s) of 4; fastest 6,762 ns; constants 6,762 ns; pick splitN_x1y1g8_t50x64x256, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan h1b 2x4) splitN_x1y1g8_t50x64x256` | pass | kernel bytes west 614,776, south 837,927 (counter resolution +-925 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_50x320x720_zto_pZs` | pass | 6 passing run(s) of 6; fastest 8,868 ns; constants 8,868 ns; pick splitN_x1y1g8_t50x64x256, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan h1b 1x8) splitN_x1y1g8_t50x64x256` | pass | kernel bytes west 613,897, south 837,320 (counter resolution +-933 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_50x320x720_zto_pZs` | pass | 7 passing run(s) of 7; fastest 12,215 ns; constants 12,215 ns; pick splitK_x2y1g2_t50x64x192, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan h1b 4x1) splitK_x2y1g2_t50x64x192` | pass | kernel bytes west 231,068, south 628,328 (counter resolution +-979 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_50x320x720_zto_pZs` | pass | 7 passing run(s) of 7; fastest 11,437 ns; constants 11,437 ns; pick splitN_x1y1g4_t50x64x256, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x320x720_zto_pZs (region plan h1b 2x2) splitN_x1y1g4_t50x64x256` | pass | kernel bytes west 615,329, south 836,756 (counter resolution +-948 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_50x32x720` | pass | 5 passing run(s) of 5; fastest 2,221 ns; constants 2,221 ns; pick splitK_x1y2g32_t32x32x32, header region = 8x8 |
@@ -2644,6 +3059,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_50x32x720 (region plan h1b 8x2) splitK_x1y2g8_t32x32x96` | pass | kernel bytes west 101,840, south 49,618 (counter resolution +-816 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_50x32x720` | pass | 4 passing run(s) of 4; fastest 2,318 ns; constants 2,318 ns; pick splitK_x1y1g16_t50x32x45, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_50x32x720 (region plan h1b 4x4) splitK_x1y1g16_t50x32x45` | pass | kernel bytes west 125,460, south 45,781 (counter resolution +-815 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_50x32x720` | pass | 4 passing run(s) of 4; fastest 3,081 ns; constants 3,081 ns; pick splitK_x1y1g8_t50x32x90, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_50x32x720 (region plan h1b 8x1) splitK_x1y1g8_t50x32x90` | pass | kernel bytes west 99,797, south 46,040 (counter resolution +-819 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_50x32x720` | pass | 4 passing run(s) of 4; fastest 2,595 ns; constants 2,595 ns; pick splitK_x1y1g8_t50x32x90, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_50x32x720 (region plan h1b 4x2) splitK_x1y1g8_t50x32x90` | pass | kernel bytes west 99,529, south 45,667 (counter resolution +-816 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_50x32x720` | pass | 4 passing run(s) of 4; fastest 2,540 ns; constants 2,540 ns; pick splitK_x1y1g8_t50x32x90, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_50x32x720 (region plan h1b 2x4) splitK_x1y1g8_t50x32x90` | pass | kernel bytes west 99,863, south 45,717 (counter resolution +-815 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_50x32x720` | pass | 4 passing run(s) of 4; fastest 2,942 ns; constants 2,942 ns; pick splitK_x1y1g8_t50x32x90, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_50x32x720 (region plan h1b 1x8) splitK_x1y1g8_t50x32x90` | pass | kernel bytes west 99,271, south 45,750 (counter resolution +-817 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_50x32x720` | pass | 4 passing run(s) of 4; fastest 3,480 ns; constants 3,480 ns; pick splitK_x1y1g4_t64x32x192, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_50x32x720 (region plan h1b 4x1) splitK_x1y1g4_t64x32x192` | pass | kernel bytes west 102,500, south 48,523 (counter resolution +-818 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_50x32x720` | pass | 4 passing run(s) of 4; fastest 3,239 ns; constants 3,239 ns; pick splitK_x1y1g4_t50x32x96, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x32x720 (region plan h1b 2x2) splitK_x1y1g4_t50x32x96` | pass | kernel bytes west 80,545, south 49,188 (counter resolution +-817 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_50x720x1440` | pass | 4 passing run(s) of 4; fastest 8,152 ns; constants 8,152 ns; pick splitK_x8y1g8_t50x96x96, header region = 8x8 |
@@ -2656,6 +3081,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_50x720x1440 (region plan h1b 8x2) splitK_x4y1g4_t64x192x128` | pass | kernel bytes west 296,572, south 2,360,783 (counter resolution +-1,169 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_50x720x1440` | pass | 6 passing run(s) of 6; fastest 9,163 ns; constants 9,163 ns; pick splitK_x4y1g4_t64x192x128, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_50x720x1440 (region plan h1b 4x4) splitK_x4y1g4_t64x192x128` | pass | kernel bytes west 296,267, south 2,360,762 (counter resolution +-1,172 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_50x720x1440` | pass | 5 passing run(s) of 5; fastest 13,685 ns; constants 13,685 ns; pick splitK_x4y1g2_t64x192x192, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_50x720x1440 (region plan h1b 8x1) splitK_x4y1g2_t64x192x192` | pass | kernel bytes west 296,883, south 2,360,989 (counter resolution +-1,162 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_50x720x1440` | pass | 6 passing run(s) of 6; fastest 13,407 ns; constants 13,407 ns; pick splitK_x4y1g2_t64x192x192, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_50x720x1440 (region plan h1b 4x2) splitK_x4y1g2_t64x192x192` | pass | kernel bytes west 296,992, south 2,361,267 (counter resolution +-1,165 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_50x720x1440` | pass | 7 passing run(s) of 7; fastest 15,052 ns; constants 15,052 ns; pick splitK_x2y1g4_t64x192x128, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_50x720x1440 (region plan h1b 2x4) splitK_x2y1g4_t64x192x128` | pass | kernel bytes west 493,623, south 2,360,694 (counter resolution +-1,202 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_50x720x1440` | pass | 7 passing run(s) of 7; fastest 23,186 ns; constants 23,186 ns; pick splitN_x1y2g4_t32x192x160, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_50x720x1440 (region plan h1b 1x8) splitN_x1y2g4_t32x192x160` | pass | kernel bytes west 837,241, south 2,213,210 (counter resolution +-1,096 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_50x720x1440` | pass | 5 passing run(s) of 5; fastest 21,702 ns; constants 21,702 ns; pick splitN_x2y1g2_t64x192x160, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_50x720x1440 (region plan h1b 4x1) splitN_x2y1g2_t64x192x160` | pass | kernel bytes west 468,386, south 2,213,176 (counter resolution +-1,092 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_50x720x1440` | pass | 6 passing run(s) of 6; fastest 21,411 ns; constants 21,411 ns; pick splitN_x1y1g4_t64x192x160, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x1440 (region plan h1b 2x2) splitN_x1y1g4_t64x192x160` | pass | kernel bytes west 837,161, south 2,213,767 (counter resolution +-1,089 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_50x720x2048` | pass | 4 passing run(s) of 4; fastest 9,863 ns; constants 9,863 ns; pick splitK_x8y1g8_t50x96x128, header region = 8x8 |
@@ -2668,6 +3103,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_50x720x2048 (region plan h1b 8x2) splitK_x4y1g4_t64x192x128` | pass | kernel bytes west 361,908, south 3,147,398 (counter resolution +-1,213 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_50x720x2048` | pass | 6 passing run(s) of 6; fastest 11,125 ns; constants 11,125 ns; pick splitK_x4y1g4_t64x192x128, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_50x720x2048 (region plan h1b 4x4) splitK_x4y1g4_t64x192x128` | pass | kernel bytes west 362,216, south 3,147,502 (counter resolution +-1,217 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_50x720x2048` | pass | 5 passing run(s) of 5; fastest 17,134 ns; constants 17,134 ns; pick splitK_x4y1g2_t64x192x128, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_50x720x2048 (region plan h1b 8x1) splitK_x4y1g2_t64x192x128` | pass | kernel bytes west 361,921, south 3,147,060 (counter resolution +-1,225 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_50x720x2048` | pass | 6 passing run(s) of 6; fastest 16,857 ns; constants 16,857 ns; pick splitK_x4y1g2_t64x192x128, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_50x720x2048 (region plan h1b 4x2) splitK_x4y1g2_t64x192x128` | pass | kernel bytes west 361,887, south 3,147,651 (counter resolution +-1,228 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_50x720x2048` | pass | 6 passing run(s) of 6; fastest 18,556 ns; constants 18,556 ns; pick splitK_x2y1g4_t64x192x128, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_50x720x2048 (region plan h1b 2x4) splitK_x2y1g4_t64x192x128` | pass | kernel bytes west 624,149, south 3,146,953 (counter resolution +-1,256 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_50x720x2048` | pass | 7 passing run(s) of 7; fastest 30,113 ns; constants 30,113 ns; pick splitN_x1y1g4_t64x192x256, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_50x720x2048 (region plan h1b 1x8) splitN_x1y1g4_t64x192x256` | pass | kernel bytes west 1,148,752, south 3,147,345 (counter resolution +-1,172 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_50x720x2048` | pass | 5 passing run(s) of 5; fastest 29,245 ns; constants 29,245 ns; pick splitN_x2y1g2_t64x192x256, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_50x720x2048 (region plan h1b 4x1) splitN_x2y1g2_t64x192x256` | pass | kernel bytes west 624,504, south 3,147,374 (counter resolution +-1,170 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_50x720x2048` | pass | 6 passing run(s) of 6; fastest 28,831 ns; constants 28,831 ns; pick splitN_x1y1g4_t64x192x256, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x2048 (region plan h1b 2x2) splitN_x1y1g4_t64x192x256` | pass | kernel bytes west 1,148,661, south 3,147,237 (counter resolution +-1,167 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_50x720x32_pXs` | pass | 7 passing run(s) of 7; fastest 1,951 ns; constants 1,951 ns; pick splitN_x4y2g8_t32x32x32, header region = 8x8 |
@@ -2680,6 +3125,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan h1b 8x2) splitN_x1y2g8_t32x96x32` | pass | kernel bytes west 99,829, south 83,560 (counter resolution +-902 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_50x720x32_pXs` | pass | 6 passing run(s) of 6; fastest 2,096 ns; constants 2,096 ns; pick splitN_x1y2g8_t32x96x32, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan h1b 4x4) splitN_x1y2g8_t32x96x32` | pass | kernel bytes west 99,892, south 83,797 (counter resolution +-901 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_50x720x32_pXs` | pass | 4 passing run(s) of 4; fastest 2,825 ns; constants 2,825 ns; pick Nosplit_x8y1g1_t50x96x32, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan h1b 8x1) Nosplit_x8y1g1_t50x96x32` | pass | kernel bytes west 78,325, south 53,742 (counter resolution +-903 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_50x720x32_pXs` | pass | 5 passing run(s) of 5; fastest 2,400 ns; constants 2,400 ns; pick splitN_x1y2g4_t32x192x32, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan h1b 4x2) splitN_x1y2g4_t32x192x32` | pass | kernel bytes west 99,869, south 67,195 (counter resolution +-904 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_50x720x32_pXs` | pass | 5 passing run(s) of 5; fastest 2,142 ns; constants 2,142 ns; pick splitN_x1y2g4_t32x192x32, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan h1b 2x4) splitN_x1y2g4_t32x192x32` | pass | kernel bytes west 99,791, south 67,285 (counter resolution +-902 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_50x720x32_pXs` | pass | 5 passing run(s) of 5; fastest 2,334 ns; constants 2,334 ns; pick splitN_x1y2g4_t32x192x32, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan h1b 1x8) splitN_x1y2g4_t32x192x32` | pass | kernel bytes west 99,690, south 67,159 (counter resolution +-901 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_50x720x32_pXs` | pass | 5 passing run(s) of 5; fastest 3,004 ns; constants 3,004 ns; pick splitN_x2y1g2_t64x192x32, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan h1b 4x1) splitN_x2y1g2_t64x192x32` | pass | kernel bytes west 99,897, south 58,890 (counter resolution +-907 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_50x720x32_pXs` | pass | 6 passing run(s) of 6; fastest 2,707 ns; constants 2,707 ns; pick splitN_x1y1g4_t64x192x32, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x32_pXs (region plan h1b 2x2) splitN_x1y1g4_t64x192x32` | pass | kernel bytes west 100,134, south 66,994 (counter resolution +-904 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_50x720x720` | pass | 4 passing run(s) of 4; fastest 5,310 ns; constants 5,310 ns; pick splitK_x4y2g8_t32x192x96, header region = 8x8 |
@@ -2692,6 +3147,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_50x720x720 (region plan h1b 8x2) splitK_x4y1g4_t64x192x96` | pass | kernel bytes west 197,995, south 1,181,156 (counter resolution +-1,096 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_50x720x720` | pass | 6 passing run(s) of 6; fastest 6,224 ns; constants 6,224 ns; pick splitK_x4y1g4_t64x192x96, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_50x720x720 (region plan h1b 4x4) splitK_x4y1g4_t64x192x96` | pass | kernel bytes west 198,410, south 1,181,226 (counter resolution +-1,105 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_50x720x720` | pass | 5 passing run(s) of 5; fastest 8,521 ns; constants 8,521 ns; pick splitK_x4y1g2_t64x192x128, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_50x720x720 (region plan h1b 8x1) splitK_x4y1g2_t64x192x128` | pass | kernel bytes west 198,070, south 1,181,087 (counter resolution +-1,082 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_50x720x720` | pass | 7 passing run(s) of 7; fastest 8,265 ns; constants 8,265 ns; pick splitK_x4y1g2_t64x192x128, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_50x720x720 (region plan h1b 4x2) splitK_x4y1g2_t64x192x128` | pass | kernel bytes west 198,054, south 1,181,032 (counter resolution +-1,085 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_50x720x720` | pass | 7 passing run(s) of 7; fastest 9,450 ns; constants 9,450 ns; pick splitN_x2y1g4_t50x96x128, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_50x720x720 (region plan h1b 2x4) splitN_x2y1g4_t50x96x128` | pass | kernel bytes west 385,313, south 1,181,307 (counter resolution +-983 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_50x720x720` | pass | 6 passing run(s) of 6; fastest 13,720 ns; constants 13,720 ns; pick splitN_x1y1g8_t64x96x128, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_50x720x720 (region plan h1b 1x8) splitN_x1y1g8_t64x96x128` | pass | kernel bytes west 886,627, south 1,181,508 (counter resolution +-1,006 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_50x720x720` | pass | 5 passing run(s) of 5; fastest 12,839 ns; constants 12,839 ns; pick splitN_x1y1g4_t64x192x192, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_50x720x720 (region plan h1b 4x1) splitN_x1y1g4_t64x192x192` | pass | kernel bytes west 493,440, south 1,181,342 (counter resolution +-1,004 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_50x720x720` | pass | 6 passing run(s) of 6; fastest 12,493 ns; constants 12,493 ns; pick splitN_x2y1g2_t64x192x192, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x720 (region plan h1b 2x2) splitN_x2y1g2_t64x192x192` | pass | kernel bytes west 296,885, south 1,181,136 (counter resolution +-1,000 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_50x720x960_xfrom` | pass | 6 passing run(s) of 6; fastest 6,274 ns; constants 6,274 ns; pick splitK_x4y2g8_t32x192x64, header region = 8x8 |
@@ -2704,6 +3169,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan h1b 8x2) splitK_x4y1g4_t64x192x64` | pass | kernel bytes west 230,890, south 1,574,821 (counter resolution +-1,128 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_50x720x960_xfrom` | pass | 4 passing run(s) of 4; fastest 7,407 ns; constants 7,407 ns; pick splitK_x4y1g4_t64x192x64, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan h1b 4x4) splitK_x4y1g4_t64x192x64` | pass | kernel bytes west 230,884, south 1,574,848 (counter resolution +-1,129 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_50x720x960_xfrom` | pass | 6 passing run(s) of 6; fastest 11,885 ns; constants 11,885 ns; pick splitK_x4y1g2_t64x192x64, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan h1b 8x1) splitK_x4y1g2_t64x192x64` | pass | kernel bytes west 231,101, south 1,574,466 (counter resolution +-1,126 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_50x720x960_xfrom` | pass | 4 passing run(s) of 4; fastest 11,748 ns; constants 11,748 ns; pick splitK_x4y1g2_t64x192x64, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan h1b 4x2) splitK_x4y1g2_t64x192x64` | pass | kernel bytes west 231,317, south 1,574,553 (counter resolution +-1,126 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_50x720x960_xfrom` | pass | 4 passing run(s) of 4; fastest 12,998 ns; constants 12,998 ns; pick splitK_x2y1g4_t64x192x64, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan h1b 2x4) splitK_x2y1g4_t64x192x64` | pass | kernel bytes west 361,745, south 1,574,460 (counter resolution +-1,156 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_50x720x960_xfrom` | pass | 4 passing run(s) of 4; fastest 19,023 ns; constants 19,023 ns; pick splitK_x1y1g8_t64x256x64, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan h1b 1x8) splitK_x1y1g8_t64x256x64` | pass | kernel bytes west 492,785, south 1,574,312 (counter resolution +-1,204 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_50x720x960_xfrom` | pass | 6 passing run(s) of 6; fastest 18,973 ns; constants 18,973 ns; pick splitN_x1y1g4_t64x192x64, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan h1b 4x1) splitN_x1y1g4_t64x192x64` | pass | kernel bytes west 591,559, south 1,476,010 (counter resolution +-1,044 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_50x720x960_xfrom` | pass | 4 passing run(s) of 4; fastest 18,664 ns; constants 18,664 ns; pick splitN_x1y1g4_t64x192x64, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x720x960_xfrom (region plan h1b 2x2) splitN_x1y1g4_t64x192x64` | pass | kernel bytes west 591,420, south 1,476,038 (counter resolution +-1,044 B per edge) |
 | region pick | `h1b 8x8 expert.gemm_50x960x720_zto` | pass | 5 passing run(s) of 5; fastest 6,754 ns; constants 6,754 ns; pick splitN_x8y2g4_t32x32x256, header region = 8x8 |
@@ -2716,6 +3191,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.gemm_50x960x720_zto (region plan h1b 8x2) splitN_x8y1g2_t64x64x256` | pass | kernel bytes west 327,659, south 1,572,363 (counter resolution +-1,036 B per edge) |
 | region pick | `h1b 4x4 expert.gemm_50x960x720_zto` | pass | 5 passing run(s) of 5; fastest 7,265 ns; constants 7,265 ns; pick splitN_x4y1g4_t64x64x256, header region = 4x4 |
 | hbm >= 0 | `expert.gemm_50x960x720_zto (region plan h1b 4x4) splitN_x4y1g4_t64x64x256` | pass | kernel bytes west 523,604, south 1,572,837 (counter resolution +-1,035 B per edge) |
+| region pick | `h1b 8x1 expert.gemm_50x960x720_zto` | pass | 6 passing run(s) of 6; fastest 13,971 ns; constants 13,971 ns; pick splitN_x4y1g2_t64x64x192, header region = 8x1 |
+| hbm >= 0 | `expert.gemm_50x960x720_zto (region plan h1b 8x1) splitN_x4y1g2_t64x64x192` | pass | kernel bytes west 525,125, south 1,572,846 (counter resolution +-1,067 B per edge) |
+| region pick | `h1b 4x2 expert.gemm_50x960x720_zto` | pass | 7 passing run(s) of 7; fastest 13,457 ns; constants 13,457 ns; pick splitN_x1y1g8_t64x64x256, header region = 4x2 |
+| hbm >= 0 | `expert.gemm_50x960x720_zto (region plan h1b 4x2) splitN_x1y1g8_t64x64x256` | pass | kernel bytes west 1,704,184, south 1,571,848 (counter resolution +-1,069 B per edge) |
+| region pick | `h1b 2x4 expert.gemm_50x960x720_zto` | pass | 4 passing run(s) of 4; fastest 13,299 ns; constants 13,299 ns; pick splitN_x1y1g8_t64x64x256, header region = 2x4 |
+| hbm >= 0 | `expert.gemm_50x960x720_zto (region plan h1b 2x4) splitN_x1y1g8_t64x64x256` | pass | kernel bytes west 1,703,304, south 1,573,277 (counter resolution +-1,067 B per edge) |
+| region pick | `h1b 1x8 expert.gemm_50x960x720_zto` | pass | 6 passing run(s) of 6; fastest 16,317 ns; constants 16,317 ns; pick splitN_x1y1g8_t64x64x256, header region = 1x8 |
+| hbm >= 0 | `expert.gemm_50x960x720_zto (region plan h1b 1x8) splitN_x1y1g8_t64x64x256` | pass | kernel bytes west 1,703,489, south 1,573,942 (counter resolution +-1,079 B per edge) |
+| region pick | `h1b 4x1 expert.gemm_50x960x720_zto` | pass | 6 passing run(s) of 6; fastest 26,101 ns; constants 26,101 ns; pick splitN_x1y1g4_t64x64x256, header region = 4x1 |
+| hbm >= 0 | `expert.gemm_50x960x720_zto (region plan h1b 4x1) splitN_x1y1g4_t64x64x256` | pass | kernel bytes west 1,704,274, south 1,573,027 (counter resolution +-1,131 B per edge) |
 | region pick | `h1b 2x2 expert.gemm_50x960x720_zto` | pass | 6 passing run(s) of 6; fastest 22,986 ns; constants 22,986 ns; pick splitN_x1y1g4_t64x64x256, header region = 2x2 |
 | hbm >= 0 | `expert.gemm_50x960x720_zto (region plan h1b 2x2) splitN_x1y1g4_t64x64x256` | pass | kernel bytes west 1,703,310, south 1,571,866 (counter resolution +-1,116 B per edge) |
 | region pick | `h1b 8x8 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 1,248 ns; constants 1,248 ns; pick default, header region = 8x8 |
@@ -2728,6 +3213,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.rmsnorm_50x720 (region plan h1b 8x2) default` | pass | kernel bytes west 78,204, south 75,429 (counter resolution +-908 B per edge) |
 | region pick | `h1b 4x4 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 3,161 ns; constants 3,161 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `expert.rmsnorm_50x720 (region plan h1b 4x4) default` | pass | kernel bytes west 78,205, south 75,431 (counter resolution +-908 B per edge) |
+| region pick | `h1b 8x1 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 5,338 ns; constants 5,338 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `expert.rmsnorm_50x720 (region plan h1b 8x1) default` | pass | kernel bytes west 78,292, south 75,184 (counter resolution +-919 B per edge) |
+| region pick | `h1b 4x2 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 5,278 ns; constants 5,278 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `expert.rmsnorm_50x720 (region plan h1b 4x2) default` | pass | kernel bytes west 78,270, south 75,155 (counter resolution +-918 B per edge) |
+| region pick | `h1b 2x4 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 5,307 ns; constants 5,307 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `expert.rmsnorm_50x720 (region plan h1b 2x4) default` | pass | kernel bytes west 78,290, south 75,182 (counter resolution +-919 B per edge) |
+| region pick | `h1b 1x8 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 5,304 ns; constants 5,304 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `expert.rmsnorm_50x720 (region plan h1b 1x8) default` | pass | kernel bytes west 78,363, south 75,277 (counter resolution +-919 B per edge) |
+| region pick | `h1b 4x1 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 9,225 ns; constants 9,225 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `expert.rmsnorm_50x720 (region plan h1b 4x1) default` | pass | kernel bytes west 78,027, south 75,659 (counter resolution +-938 B per edge) |
 | region pick | `h1b 2x2 expert.rmsnorm_50x720` | pass | 1 passing run(s) of 1; fastest 9,234 ns; constants 9,234 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.rmsnorm_50x720 (region plan h1b 2x2) default` | pass | kernel bytes west 78,062, south 75,706 (counter resolution +-938 B per edge) |
 | region pick | `h1b 8x8 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 726 ns; constants 726 ns; pick default, header region = 8x8 |
@@ -2740,6 +3235,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan h1b 8x2) default` | pass | kernel bytes west 35,380, south 63,731 (counter resolution +-834 B per edge) |
 | region pick | `h1b 4x4 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 1,673 ns; constants 1,673 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan h1b 4x4) default` | pass | kernel bytes west 35,286, south 63,870 (counter resolution +-835 B per edge) |
+| region pick | `h1b 8x1 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 2,478 ns; constants 2,478 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan h1b 8x1) default` | pass | kernel bytes west 35,338, south 64,443 (counter resolution +-838 B per edge) |
+| region pick | `h1b 4x2 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 2,598 ns; constants 2,598 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan h1b 4x2) default` | pass | kernel bytes west 35,342, south 64,447 (counter resolution +-838 B per edge) |
+| region pick | `h1b 2x4 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 2,593 ns; constants 2,593 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan h1b 2x4) default` | pass | kernel bytes west 35,350, south 64,458 (counter resolution +-838 B per edge) |
+| region pick | `h1b 1x8 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 2,771 ns; constants 2,771 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan h1b 1x8) default` | pass | kernel bytes west 35,214, south 64,804 (counter resolution +-840 B per edge) |
+| region pick | `h1b 4x1 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 4,621 ns; constants 4,621 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan h1b 4x1) default` | pass | kernel bytes west 35,327, south 64,802 (counter resolution +-849 B per edge) |
 | region pick | `h1b 2x2 expert.rope_50x320_pCwIsOsSw` | pass | 1 passing run(s) of 1; fastest 4,513 ns; constants 4,513 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.rope_50x320_pCwIsOsSw (region plan h1b 2x2) default` | pass | kernel bytes west 35,231, south 64,685 (counter resolution +-848 B per edge) |
 | region pick | `h1b 8x8 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 1,336 ns; constants 1,336 ns; pick default, header region = 8x8 |
@@ -2752,6 +3257,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.rope_50x960 (region plan h1b 8x2) default` | pass | kernel bytes west 250,562, south 122,411 (counter resolution +-941 B per edge) |
 | region pick | `h1b 4x4 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 2,213 ns; constants 2,213 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `expert.rope_50x960 (region plan h1b 4x4) default` | pass | kernel bytes west 250,594, south 122,437 (counter resolution +-941 B per edge) |
+| region pick | `h1b 8x1 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 3,709 ns; constants 3,709 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `expert.rope_50x960 (region plan h1b 8x1) default` | pass | kernel bytes west 249,616, south 122,002 (counter resolution +-947 B per edge) |
+| region pick | `h1b 4x2 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 3,538 ns; constants 3,538 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `expert.rope_50x960 (region plan h1b 4x2) default` | pass | kernel bytes west 250,529, south 123,493 (counter resolution +-946 B per edge) |
+| region pick | `h1b 2x4 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 3,545 ns; constants 3,545 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `expert.rope_50x960 (region plan h1b 2x4) default` | pass | kernel bytes west 250,536, south 123,498 (counter resolution +-946 B per edge) |
+| region pick | `h1b 1x8 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 3,560 ns; constants 3,560 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `expert.rope_50x960 (region plan h1b 1x8) default` | pass | kernel bytes west 250,392, south 123,384 (counter resolution +-946 B per edge) |
+| region pick | `h1b 4x1 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 6,605 ns; constants 6,605 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `expert.rope_50x960 (region plan h1b 4x1) default` | pass | kernel bytes west 250,710, south 123,584 (counter resolution +-961 B per edge) |
 | region pick | `h1b 2x2 expert.rope_50x960` | pass | 1 passing run(s) of 1; fastest 6,609 ns; constants 6,609 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.rope_50x960 (region plan h1b 2x2) default` | pass | kernel bytes west 250,681, south 123,561 (counter resolution +-961 B per edge) |
 | region pick | `h1b 8x8 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 723 ns; constants 723 ns; pick default, header region = 8x8 |
@@ -2764,6 +3279,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.silu_50x720 (region plan h1b 8x2) default` | pass | kernel bytes west 152,154, south 1,612 (counter resolution +-892 B per edge) |
 | region pick | `h1b 4x4 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 1,497 ns; constants 1,497 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `expert.silu_50x720 (region plan h1b 4x4) default` | pass | kernel bytes west 152,175, south 1,981 (counter resolution +-889 B per edge) |
+| region pick | `h1b 8x1 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 2,352 ns; constants 2,352 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `expert.silu_50x720 (region plan h1b 8x1) default` | pass | kernel bytes west 151,739, south 1,442 (counter resolution +-894 B per edge) |
+| region pick | `h1b 4x2 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 2,170 ns; constants 2,170 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `expert.silu_50x720 (region plan h1b 4x2) default` | pass | kernel bytes west 152,079, south 1,535 (counter resolution +-893 B per edge) |
+| region pick | `h1b 2x4 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 2,030 ns; constants 2,030 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `expert.silu_50x720 (region plan h1b 2x4) default` | pass | kernel bytes west 152,216, south 1,413 (counter resolution +-892 B per edge) |
+| region pick | `h1b 1x8 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 2,024 ns; constants 2,024 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `expert.silu_50x720 (region plan h1b 1x8) default` | pass | kernel bytes west 151,707, south 1,383 (counter resolution +-895 B per edge) |
+| region pick | `h1b 4x1 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 3,635 ns; constants 3,635 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `expert.silu_50x720 (region plan h1b 4x1) default` | pass | kernel bytes west 152,278, south 1,420 (counter resolution +-900 B per edge) |
 | region pick | `h1b 2x2 expert.silu_50x720` | pass | 1 passing run(s) of 1; fastest 3,456 ns; constants 3,456 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.silu_50x720 (region plan h1b 2x2) default` | pass | kernel bytes west 151,754, south 1,888 (counter resolution +-899 B per edge) |
 | region pick | `h1b 8x8 expert.silu_gate_50x2048` | pass | 1 passing run(s) of 1; fastest 1,975 ns; constants 1,975 ns; pick default, header region = 8x8 |
@@ -2776,6 +3301,16 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | hbm >= 0 | `expert.silu_gate_50x2048 (region plan h1b 8x2) default` | pass | kernel bytes west 614,318, south -23 (counter resolution +-1,113 B per edge) |
 | region pick | `h1b 4x4 expert.silu_gate_50x2048` | pass | 1 passing run(s) of 1; fastest 2,949 ns; constants 2,949 ns; pick default, header region = 4x4 |
 | hbm >= 0 | `expert.silu_gate_50x2048 (region plan h1b 4x4) default` | pass | kernel bytes west 613,679, south 110 (counter resolution +-1,107 B per edge) |
+| region pick | `h1b 8x1 expert.silu_gate_50x2048` | pass | 1 passing run(s) of 1; fastest 5,151 ns; constants 5,151 ns; pick default, header region = 8x1 |
+| hbm >= 0 | `expert.silu_gate_50x2048 (region plan h1b 8x1) default` | pass | kernel bytes west 613,555, south 78 (counter resolution +-1,119 B per edge) |
+| region pick | `h1b 4x2 expert.silu_gate_50x2048` | pass | 1 passing run(s) of 1; fastest 4,556 ns; constants 4,556 ns; pick default, header region = 4x2 |
+| hbm >= 0 | `expert.silu_gate_50x2048 (region plan h1b 4x2) default` | pass | kernel bytes west 614,039, south -1,060 (counter resolution +-1,116 B per edge) |
+| region pick | `h1b 2x4 expert.silu_gate_50x2048` | pass | 1 passing run(s) of 1; fastest 4,169 ns; constants 4,169 ns; pick default, header region = 2x4 |
+| hbm >= 0 | `expert.silu_gate_50x2048 (region plan h1b 2x4) default` | pass | kernel bytes west 613,610, south 411 (counter resolution +-1,114 B per edge) |
+| region pick | `h1b 1x8 expert.silu_gate_50x2048` | pass | 1 passing run(s) of 1; fastest 4,342 ns; constants 4,342 ns; pick default, header region = 1x8 |
+| hbm >= 0 | `expert.silu_gate_50x2048 (region plan h1b 1x8) default` | pass | kernel bytes west 615,310, south -697 (counter resolution +-1,117 B per edge) |
+| region pick | `h1b 4x1 expert.silu_gate_50x2048` | pass | 1 passing run(s) of 1; fastest 7,288 ns; constants 7,288 ns; pick default, header region = 4x1 |
+| hbm >= 0 | `expert.silu_gate_50x2048 (region plan h1b 4x1) default` | pass | kernel bytes west 614,039, south -426 (counter resolution +-1,130 B per edge) |
 | region pick | `h1b 2x2 expert.silu_gate_50x2048` | pass | 1 passing run(s) of 1; fastest 7,310 ns; constants 7,310 ns; pick default, header region = 2x2 |
 | hbm >= 0 | `expert.silu_gate_50x2048 (region plan h1b 2x2) default` | pass | kernel bytes west 613,393, south -611 (counter resolution +-1,130 B per edge) |
 | region sum | `h1b 8x8 vision` | pass | op graph count x ns 14.409027 ms; constants composed 14.409027 ms; driver summary CSV 14.409027 ms |
@@ -2823,6 +3358,56 @@ On H1b, collective FlatAttention with a per-cluster score tile (Br/sy) x (Bc/sx)
 | region sum | `h1b 4x4 prefix by class` | pass | calls x ns per class gemm 3.847376, attn 0.480848, row 1.075601 ms, sum 5.403825 ms; composed 5.403825 ms |
 | region sum | `h1b 4x4 expert by class` | pass | calls x ns per class gemm 8.843738, attn 2.057680, row 2.656410 ms, sum 13.557828 ms; composed 13.557828 ms |
 | region sum | `h1b 4x4 W1 by class` | pass | calls x ns per class gemm 32.407564, attn 7.854648, row 12.795029 ms, sum 53.057241 ms; composed 53.057241 ms |
+| region sum | `h1b 8x1 vision` | pass | op graph count x ns 76.314882 ms; constants composed 76.314882 ms; driver summary CSV 76.314882 ms |
+| region sum | `h1b 8x1 connector` | pass | op graph count x ns 0.385912 ms; constants composed 0.385912 ms; driver summary CSV 0.385912 ms |
+| region sum | `h1b 8x1 prefix` | pass | op graph count x ns 10.634511 ms; constants composed 10.634511 ms; driver summary CSV 10.634511 ms |
+| region sum | `h1b 8x1 expert` | pass | op graph count x ns 21.263078 ms; constants composed 21.263078 ms; driver summary CSV 21.263078 ms |
+| region sum | `h1b 8x1 W1` | pass | op graph count x ns 108.598383 ms; constants composed 108.598383 ms; driver summary CSV 108.598383 ms |
+| region sum | `h1b 8x1 vision by class` | pass | calls x ns per class gemm 48.426969, attn 10.141344, row 17.746569 ms, sum 76.314882 ms; composed 76.314882 ms |
+| region sum | `h1b 8x1 connector by class` | pass | calls x ns per class gemm 0.314982, attn 0.000000, row 0.070930 ms, sum 0.385912 ms; composed 0.385912 ms |
+| region sum | `h1b 8x1 prefix by class` | pass | calls x ns per class gemm 7.647712, attn 0.935024, row 2.051775 ms, sum 10.634511 ms; composed 10.634511 ms |
+| region sum | `h1b 8x1 expert by class` | pass | calls x ns per class gemm 13.958448, attn 3.055600, row 4.249030 ms, sum 21.263078 ms; composed 21.263078 ms |
+| region sum | `h1b 8x1 W1 by class` | pass | calls x ns per class gemm 70.348111, attn 14.131968, row 24.118304 ms, sum 108.598383 ms; composed 108.598383 ms |
+| region sum | `h1b 4x2 vision` | pass | op graph count x ns 64.889718 ms; constants composed 64.889718 ms; driver summary CSV 64.889718 ms |
+| region sum | `h1b 4x2 connector` | pass | op graph count x ns 0.349681 ms; constants composed 0.349681 ms; driver summary CSV 0.349681 ms |
+| region sum | `h1b 4x2 prefix` | pass | op graph count x ns 9.393825 ms; constants composed 9.393825 ms; driver summary CSV 9.393825 ms |
+| region sum | `h1b 4x2 expert` | pass | op graph count x ns 20.893262 ms; constants composed 20.893262 ms; driver summary CSV 20.893262 ms |
+| region sum | `h1b 4x2 W1` | pass | op graph count x ns 95.526486 ms; constants composed 95.526486 ms; driver summary CSV 95.526486 ms |
+| region sum | `h1b 4x2 vision by class` | pass | calls x ns per class gemm 39.555444, attn 10.122984, row 15.211290 ms, sum 64.889718 ms; composed 64.889718 ms |
+| region sum | `h1b 4x2 connector by class` | pass | calls x ns per class gemm 0.312465, attn 0.000000, row 0.037216 ms, sum 0.349681 ms; composed 0.349681 ms |
+| region sum | `h1b 4x2 prefix by class` | pass | calls x ns per class gemm 6.583344, attn 0.924976, row 1.885505 ms, sum 9.393825 ms; composed 9.393825 ms |
+| region sum | `h1b 4x2 expert by class` | pass | calls x ns per class gemm 13.627822, attn 3.057440, row 4.208000 ms, sum 20.893262 ms; composed 20.893262 ms |
+| region sum | `h1b 4x2 W1 by class` | pass | calls x ns per class gemm 60.079075, attn 14.105400, row 21.342011 ms, sum 95.526486 ms; composed 95.526486 ms |
+| region sum | `h1b 2x4 vision` | pass | op graph count x ns 63.374388 ms; constants composed 63.374388 ms; driver summary CSV 63.374388 ms |
+| region sum | `h1b 2x4 connector` | pass | op graph count x ns 0.339965 ms; constants composed 0.339965 ms; driver summary CSV 0.339965 ms |
+| region sum | `h1b 2x4 prefix` | pass | op graph count x ns 9.124012 ms; constants composed 9.124012 ms; driver summary CSV 9.124012 ms |
+| region sum | `h1b 2x4 expert` | pass | op graph count x ns 21.498656 ms; constants composed 21.498656 ms; driver summary CSV 21.498656 ms |
+| region sum | `h1b 2x4 W1` | pass | op graph count x ns 94.337021 ms; constants composed 94.337021 ms; driver summary CSV 94.337021 ms |
+| region sum | `h1b 2x4 vision by class` | pass | calls x ns per class gemm 38.234229, attn 10.240956, row 14.899203 ms, sum 63.374388 ms; composed 63.374388 ms |
+| region sum | `h1b 2x4 connector by class` | pass | calls x ns per class gemm 0.312230, attn 0.000000, row 0.027735 ms, sum 0.339965 ms; composed 0.339965 ms |
+| region sum | `h1b 2x4 prefix by class` | pass | calls x ns per class gemm 6.490096, attn 0.757936, row 1.875980 ms, sum 9.124012 ms; composed 9.124012 ms |
+| region sum | `h1b 2x4 expert by class` | pass | calls x ns per class gemm 14.101776, attn 3.036080, row 4.360800 ms, sum 21.498656 ms; composed 21.498656 ms |
+| region sum | `h1b 2x4 W1 by class` | pass | calls x ns per class gemm 59.138331, attn 14.034972, row 21.163718 ms, sum 94.337021 ms; composed 94.337021 ms |
+| region sum | `h1b 1x8 vision` | pass | op graph count x ns 72.104280 ms; constants composed 72.104280 ms; driver summary CSV 72.10428 ms |
+| region sum | `h1b 1x8 connector` | pass | op graph count x ns 0.340297 ms; constants composed 0.340297 ms; driver summary CSV 0.340297 ms |
+| region sum | `h1b 1x8 prefix` | pass | op graph count x ns 9.237527 ms; constants composed 9.237527 ms; driver summary CSV 9.237527 ms |
+| region sum | `h1b 1x8 expert` | pass | op graph count x ns 28.108912 ms; constants composed 28.108912 ms; driver summary CSV 28.108912 ms |
+| region sum | `h1b 1x8 W1` | pass | op graph count x ns 109.791016 ms; constants composed 109.791016 ms; driver summary CSV 109.791016 ms |
+| region sum | `h1b 1x8 vision by class` | pass | calls x ns per class gemm 46.553529, attn 10.238436, row 15.312315 ms, sum 72.104280 ms; composed 72.104280 ms |
+| region sum | `h1b 1x8 connector by class` | pass | calls x ns per class gemm 0.313372, attn 0.000000, row 0.026925 ms, sum 0.340297 ms; composed 0.340297 ms |
+| region sum | `h1b 1x8 prefix by class` | pass | calls x ns per class gemm 6.590832, attn 0.753792, row 1.892903 ms, sum 9.237527 ms; composed 9.237527 ms |
+| region sum | `h1b 1x8 expert by class` | pass | calls x ns per class gemm 20.720572, attn 3.170400, row 4.217940 ms, sum 28.108912 ms; composed 28.108912 ms |
+| region sum | `h1b 1x8 W1 by class` | pass | calls x ns per class gemm 74.178305, attn 14.162628, row 21.450083 ms, sum 109.791016 ms; composed 109.791016 ms |
+| region sum | `h1b 4x1 vision` | pass | op graph count x ns 125.919201 ms; constants composed 125.919201 ms; driver summary CSV 125.919201 ms |
+| region sum | `h1b 4x1 connector` | pass | op graph count x ns 0.689195 ms; constants composed 0.689195 ms; driver summary CSV 0.689195 ms |
+| region sum | `h1b 4x1 prefix` | pass | op graph count x ns 17.842098 ms; constants composed 17.842098 ms; driver summary CSV 17.842098 ms |
+| region sum | `h1b 4x1 expert` | pass | op graph count x ns 37.061290 ms; constants composed 37.061290 ms; driver summary CSV 37.06129 ms |
+| region sum | `h1b 4x1 W1` | pass | op graph count x ns 181.511784 ms; constants composed 181.511784 ms; driver summary CSV 181.511784 ms |
+| region sum | `h1b 4x1 vision by class` | pass | calls x ns per class gemm 75.311070, attn 19.957572, row 30.650559 ms, sum 125.919201 ms; composed 125.919201 ms |
+| region sum | `h1b 4x1 connector by class` | pass | calls x ns per class gemm 0.622197, attn 0.000000, row 0.066998 ms, sum 0.689195 ms; composed 0.689195 ms |
+| region sum | `h1b 4x1 prefix by class` | pass | calls x ns per class gemm 12.565168, attn 1.621088, row 3.655842 ms, sum 17.842098 ms; composed 17.842098 ms |
+| region sum | `h1b 4x1 expert by class` | pass | calls x ns per class gemm 24.439050, attn 5.452720, row 7.169520 ms, sum 37.061290 ms; composed 37.061290 ms |
+| region sum | `h1b 4x1 W1 by class` | pass | calls x ns per class gemm 112.937485, attn 27.031380, row 41.542919 ms, sum 181.511784 ms; composed 181.511784 ms |
 | region sum | `h1b 2x2 vision` | pass | op graph count x ns 120.627864 ms; constants composed 120.627864 ms; driver summary CSV 120.627864 ms |
 | region sum | `h1b 2x2 connector` | pass | op graph count x ns 0.660776 ms; constants composed 0.660776 ms; driver summary CSV 0.660776 ms |
 | region sum | `h1b 2x2 prefix` | pass | op graph count x ns 17.350809 ms; constants composed 17.350809 ms; driver summary CSV 17.350809 ms |

@@ -15,7 +15,7 @@ from workload_modeling import smolvla_ops as m
 
 RES = rp.RES
 H1_REGIONS = ["8x4", "4x8", "8x2", "4x4", "8x1", "4x2", "2x4", "1x8", "4x1", "2x2"]
-H1B_REGIONS = ["8x8", "8x4", "4x8", "8x2", "4x4", "2x2"]
+H1B_REGIONS = ["8x8", "8x4", "4x8", "8x2", "4x4", "8x1", "4x2", "2x4", "1x8", "4x1", "2x2"]   # wave 2 (2026-12-04): + 8x1 4x2 2x4 1x8 4x1
 REVISED_PSWEEP_W1_NS = 33_113_403         # S2b revised h1_psweep W1 composed (stage 1: 32,713,337; S2: 33,139,163)
 
 
