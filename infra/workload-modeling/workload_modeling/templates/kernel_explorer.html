@@ -662,8 +662,9 @@ function meshSvg(k, c, overlayTrace, overlay, region, hb) {
   return svg;
 }
 // ------------------------------------------------------------------ HBM edges on the mesh
-// One port per row (west) and per column (south): filled = a cluster of this mapping sits on that row / column and so
-// reaches the edge through it (alias rule, DATA.arch.hbm.port_rule); hollow = no traffic of this run enters there.
+// One port per row (west) and per column (south): filled = a cluster of this mapping sits on that row / column and can
+// reach the edge through it (alias rule, DATA.arch.hbm.port_rule; an upper bound: loaders may use fewer); dashed = no
+// traffic of this run enters there.
 // Bytes and placement are per edge (the 8 channels of an edge sit behind one interleaving controller).
 const EDGE_COLOR = { west: "--s4", south: "--s3" };
 function hbmView(h, place, mesh, region, missing, activeIds) {
@@ -685,7 +686,7 @@ function edgeTip(hb, e) {
     (v ? `<br>kernel bytes ${fmt(v.traffic / 1e6, 3)} MB (<i>measured</i>) in ${us(hb.h.t_ns)} µs (<i>measured</i>, kernel timed window)` +
          `<br>achieved ${fmt(v.gbps, 1)} GB/s = BWU_traffic ${pct(Math.max(0, v.bwu_traffic))} % of ${fmt(v.peak / 1e9, 0)} GB/s (<i>estimate</i>)`
        : `<br><span class="muted">HBM bytes missing: ${esc(hb.missing || "no measured row")}</span>`) +
-    `<br>ports in use: ${portSpan(hb.ports[e])} of 0-${A.ports - 1} (from ${hb.how})`;
+    `<br>ports reachable: ${portSpan(hb.ports[e])} of 0-${A.ports - 1} (rows / columns of ${hb.how}; from source, not measured)`;
 }
 function hbmEdgesSvg(svg, hb, g) {
   const { N, cell, x0, y0 } = g, sw = 10;
@@ -696,7 +697,7 @@ function hbmEdgesSvg(svg, hb, g) {
       const a = e === "west" ? { x: x0 - sw - 4, y: y0 + (N - 1 - i) * cell + 3, width: sw, height: cell - 6 }
                              : { x: x0 + i * cell + 3, y: y0 + N * cell + 3, width: cell - 6, height: sw };
       const r = sv("rect", { ...a, rx: 3, fill: on ? col : css("--surface-1"), stroke: col, "stroke-width": on ? 0 : 1.2, "stroke-dasharray": on ? "" : "3 2" });
-      hover(r, () => edgeTip(hb, e) + `<br>port ${i} (${e === "west" ? "row" : "column"} ${i}): ${on ? "in use" : "not used by this run"}`);
+      hover(r, () => edgeTip(hb, e) + `<br>port ${i} (${e === "west" ? "row" : "column"} ${i}): ${on ? "reachable by this run's clusters" : "no traffic of this run"}`);
       svg.append(r);
     }
     const val = v ? `${pct(Math.max(0, v.bwu_traffic))} %` : "missing";
@@ -719,7 +720,7 @@ function hbmBlock(runs, opts = {}) {
     return `<div style="margin-top:6px"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(${EDGE_COLOR[e]});margin-right:6px"></i><b>${e}</b> <span class="sec">(${A.edges[e].chan} channels, ${fmt(A.edges[e].peak / 1e9, 0)} GB/s peak) · tensors ${tensorList(ts)}</span></div>${lines}`;
   }).join("");
   return `<div class="hbmBlock"><h3 style="margin:10px 0 2px">HBM edges</h3>${rows}
-    <p class="sec" style="font-size:12px;margin-top:6px">Bars: BWU_traffic per edge = kernel HBM bytes / (kernel time x edge peak), <i>estimate</i>; bytes and time <i>measured</i> (DRAMSys counters minus preload and output check; kernel timed window); GB/s = bytes / time. Peak: ${esc(A.peak_source)}${opts.d9 ? "; against the chip's edge peak also on a region (D9)" : ""}. <b>Per edge only</b>: no per-channel bytes are kept, and each edge's controller interleaves every tensor over all 8 channels. Ports drawn along the mesh: filled = in use by this run, dashed = no traffic of this run enters there; <s>struck</s> tensors (in brackets on the mesh) are placed by the plan but not read by the kernel.
+    <p class="sec" style="font-size:12px;margin-top:6px">Bars: BWU_traffic per edge = kernel HBM bytes / (kernel time x edge peak), <i>estimate</i>; bytes and time <i>measured</i> (DRAMSys counters minus preload and output check; kernel timed window); GB/s = bytes / time. Peak: ${esc(A.peak_source)}${opts.d9 ? "; against the chip's edge peak also on a region (D9)" : ""}. <b>Per edge only</b>: no per-channel bytes are kept, and each edge's controller interleaves every tensor over all 8 channels. Ports drawn along the mesh: filled = reachable by the run's clusters (a row / column with an active cluster; from the GVSoC source, not measured: the kernel's loader clusters may use fewer), dashed = no traffic of this run enters there; <s>struck</s> tensors (in brackets on the mesh) are placed by the plan but not read by the kernel.
       <details><summary>port rule</summary>${esc(A.port_rule)}.</details></p></div>`;
 }
 function gemmCellInfo(k, c, m) {
