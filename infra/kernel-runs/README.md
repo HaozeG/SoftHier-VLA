@@ -101,3 +101,26 @@ simulator stamp (patches 0001-0012) and the frozen kernel build (worktree diff k
 an optional absolute-tolerance GEMM check, the same binary for configs that do not set it (re-run of a
 frozen-build pick: 32,353 ns, unchanged); the splitK picks set it. Sweep candidates may span builds (spec §4.3
 item 11).
+
+## FA32: FlatAttention paper point and mesh scale on the unpatched simulator (summary only)
+
+Study of 2026-12-03 (LOG.md rows "FA32 + patch hunt"), run on the second simulation host; the simulator trees, run
+folders and logs stay there (not in git). `results/fa32_summary.csv` keeps one row per run: MHA prefill
+S = 1024, d = 64, FlatAttention async with an 8 x 8 group.
+
+- `set = scale`: upstream `soft_hier_je@4610405` without any local patch. `path = make` is upstream's attention
+  make flow with preload data and its own check. `path = flow` is upstream's LLM flow exactly as the paper's
+  `prefill_mha.sh` runs it (mapping by `attn_auto.opt()`, no preload data, so no check; `flatten_numer 0`, which
+  sets the RedMulE compute type and the collectives to "NONE"). `fp16_big_arch` is the paper's 32 x 32 mesh
+  (16 groups of 8 x 8, 965 MHz).
+- `set = patch`: release-tree bisection of our patch series on a 4-head benchmark with our kernel (`3a24d2c`).
+  `safe` = base + the wall-time and numerics patches 0001 0002 0004 0007 0008 0011 0012 0013. Patch 0010 (instruction
+  memory `width_log2` default, so instruction fetch is bandwidth-limited; upstream keeps unlimited fetch) is the only
+  one that changes ns: +30.4 % on arch_8x8 (RedMulE 32 x 16), +48.9 % on arch_h1.
+- Labels: `ns` is *measured* (each run's kernel timer, "Execution period", checked against the logs on 2026-12-04).
+  `util_pct` = 4 S^2 d heads / (ns x clock x RedMulE peak per cycle) is *estimate* (65,536 FLOP/cycle at 1 GHz for
+  arch_8x8, 131,072 for arch_h1, 1,048,576 at 0.965 GHz for fp16_big_arch). `check` is the run's own output check.
+- Readings (*inference*): the paper flow reaches its 82.8 % at 64 heads per group (`Af`). At 4 heads per group the
+  32 x 32 mesh costs +3.0 % cycles against one 8 x 8 group (`B1` vs `A1f`). Paper flow vs make path (-6.5 %) comes
+  only from the RedMulE "NONE" compute type (`A1r`, `A1c`). Unpatched vs our full series is patch 0010 alone
+  (`h64_ours_p13_minus0010` = je `A` within 0.08 %). H1b (`H1B_README.md`) drops patch 0010 for this reason.
