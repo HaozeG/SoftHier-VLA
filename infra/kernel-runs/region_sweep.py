@@ -113,7 +113,7 @@ S7B_REGIONS = ["2x4", "8x1", "1x8", "4x1"]
 # the key on that region (results/region_pick_h1.csv; 8 x 8: the S2b overlay pick). Parallel-safe like s7b; runs
 # $SHVLA_DATA/stage1-h1b/region-h1b/<R>/<key>/<cand>; results region_sweep_h1b.csv, region_pick_h1b.csv,
 # region_sweep_summary_h1b.csv (h1btable).
-H1B_REGIONS = ["8x8", "8x4", "4x8", "4x4", "2x2"]
+H1B_REGIONS = ["8x8", "8x4", "4x8", "4x4", "2x2", "8x2"]   # 8x2: owner addition 2026-12-04
 DATA_H1B = DATA.parent / "stage1-h1b"
 SWEEPS = {"s7": S7_REGIONS, "s7b": S7B_REGIONS, "h1b": H1B_REGIONS}
 PARALLEL = ("s7b", "h1b")                           # sets whose `run` is parallel-safe and run_dir portable
