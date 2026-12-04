@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import os
+import re
 import statistics
 from pathlib import Path
 
@@ -47,9 +48,11 @@ PICK, SWEEP, SUMMARY, REGRESS = ("region_pick_h1.csv", "region_sweep_h1.csv", "r
 # region of the set and the reference of its own bundle. Never mixed.
 SETS = {
     "h1": dict(picks=(PICK, "region_pick_s7b_h1.csv"), sweeps=(SWEEP, "region_sweep_s7b_h1.csv"),
-               summaries=(SUMMARY, "region_sweep_summary_s7b_h1.csv"), hbm="hbm_bytes_h1.csv", ref=m.REGION_REF),
+               summaries=(SUMMARY, "region_sweep_summary_s7b_h1.csv"), hbm="hbm_bytes_h1.csv", ref=m.REGION_REF,
+               pilot="region_pilot_h1.csv"),
     "h1b": dict(picks=("region_pick_h1b.csv",), sweeps=("region_sweep_h1b.csv",),
-                summaries=("region_sweep_summary_h1b.csv",), hbm="hbm_bytes_h1b.csv", ref="8x8"),
+                summaries=("region_sweep_summary_h1b.csv",), hbm="hbm_bytes_h1b.csv", ref="8x8",
+                pilot="runs_h1b_pilot.csv"),
 }
 H1B_LABEL = ("H1b = H1 + 8 Spatz per cluster + simulator without patch 0010, a separate hardware variant; reference "
              "hardware with provisional parameter values (the instruction-fetch width and the Spatz count are still to "
@@ -118,7 +121,34 @@ def run_setting(run_dir: str, kind: str, region: str) -> dict | None:
         text = (f"{mode}, {len(heads)} of {G} groups of {sx}x{sy} busy ({'/'.join(map(str, heads))} KV heads), "
                 f"block {i('ATTN_FLATTEN_SHAPE_Y')}x{i('ATTN_FLATTEN_SHAPE_X')}, padded q {i('ATTN_Q_SEQUENCE_LENGTH')} "
                 f"kv {i('ATTN_KV_SEQUENCE_LENGTH')}")
-        return dict(gx=sx, gy=sy, groups=len(heads), active=len(heads) * sx * sy, text=text)
+        return dict(gx=sx, gy=sy, groups=len(heads), active=len(heads) * sx * sy, text=text, hkv=hkv)
+    return None
+
+
+RE_GEMM_CAND = re.compile(r"^(Nosplit|splitN|splitK)_x(\d+)y(\d+)g(\d+)_t(\d+)x(\d+)x(\d+)$")
+RE_ATTN_CAND = re.compile(r"_s(\d+)x(\d+)_b(\d+)x(\d+)(_async)?$")
+
+
+def cand_setting(cand: str, kind: str, region: str, hkv: int | None) -> dict | None:
+    """Mapping of a run from its candidate name, for run folders not on this host (H1b and its pilot ran on another
+    host): GEMM <strategy>_x<sx>y<sy>g<groups>_t<m>x<n>x<k>; attention ..._s<sx>x<sy>_b<Br>x<Bc>[_async], the groups
+    of R that work from the key's KV heads (hkv, read from another run of the key). Same fields as run_setting."""
+    rx, ry = dims(region)
+    mg = RE_GEMM_CAND.match(cand) if kind == "gemm" else None
+    if mg:
+        st, sx, sy, g, mt, nt, kt = mg.groups()
+        sx, sy, g = int(sx), int(sy), int(g)
+        return dict(gx=sx, gy=sy, groups=g, active=g * sx * sy,
+                    text=f"{st}, {g} group(s) of {sx}x{sy}, tile {mt}x{nt}x{kt} (from the run name)")
+    ma = RE_ATTN_CAND.search(cand) if kind == "attn" and hkv else None
+    if ma:
+        sx, sy, br, bc = (int(x) for x in ma.groups()[:4])
+        G = rx * ry // (sx * sy)
+        heads = rg.attn_group_heads(hkv, G)
+        mode = "async" if ma.group(5) else "collective"
+        return dict(gx=sx, gy=sy, groups=len(heads), active=len(heads) * sx * sy, hkv=hkv,
+                    text=f"{mode}, {len(heads)} of {G} groups of {sx}x{sy} busy ({'/'.join(map(str, heads))} KV heads), "
+                         f"block {br}x{bc} (from the run name)")
     return None
 
 
@@ -237,6 +267,61 @@ class RegionPlan:
                     s5_1_cand=p["s5_1_cand"], ok=int(p["ok"]), sim=int(p["sim"]), run_dir=p["run_dir"],
                     setting=run_setting(p["run_dir"], kind, region), **self._metrics(key, ns, p["run_dir"], region))
 
+    # ---------------------------------------------------------------------------------------------- every variant
+    def _pilot_rows(self) -> list[dict]:
+        """The pilot runs of the set (S6 exhaustive / random / top on 4x4 and 2x4; H1b: their reruns on H1b), in the
+        sweep's columns. H1b's pilot file names the run as <region>/<key>/<cand> and has no model columns."""
+        out = []
+        for r in _rows(self.cfg["pilot"]):
+            if "key" not in r:
+                region, key, cand = r["name"].split("/", 2)
+                sel = r["note"].split(",")[0].replace("S6 ", "")
+                r = dict(r, key=key, region=region, cand=cand, sel=sel, model_rank="", model_ns="")
+            out.append(r)
+        return out
+
+    def _variants(self, key: str, picks: dict) -> dict:
+        """Every run of a key per region of the set (not the 8 x 8 reference on H1): the region sweep's runs (S5 top
+        N plus seeds) and the pilot's, a pilot run also in the sweep (same run folder) once, marked both. Per run:
+        measured time and check status, the S5 model rank and time where the driver recorded them, the mapping from
+        the run's header and the measured kernel HBM bytes (west, south, counter resolution) or why they are
+        missing. pick = the region's pick (its run folder)."""
+        kind = self.ex.kernels[key]["kind"]
+        out: dict[str, list] = {}
+        seen: dict[tuple, dict] = {}
+        hkv = next((q["setting"]["hkv"] for q in list(picks.values()) + [self._ref_cache.get(key)]
+                    if q and q.get("setting") and q["setting"].get("hkv")), None)
+        rows = [(r, "sweep") for r in self.sweep if r["key"] == key] + \
+               [(r, "pilot") for r in self._pilots if r["key"] == key]
+        for r, src in rows:
+            R = r["region"]
+            if R == REF and self.hw == "h1":
+                continue
+            d = (R, r["run_dir"].strip())
+            if d in seen:
+                seen[d]["src"] = "sweep + pilot"
+                continue
+            h = self.hbm.get(r["run_dir"].strip())
+            hb = [int(h["kernel_west"]), int(h["kernel_south"]), int(h["res_edge"])] if h and h["status"] == "ok" else None
+            try:
+                st = run_setting(r["run_dir"], kind, R)
+            except (KeyError, ValueError, OSError):
+                st = None
+            if st is None and kind != "row":
+                st = cand_setting(r["cand"], kind, R, hkv)
+            num = lambda x: int(float(x)) if x not in ("", None) else None
+            p = picks.get(R)
+            v = dict(cand=r["cand"], ns=num(r["measured_ns"]), status=r["status"], bad=num(r.get("bad")),
+                     sel=r.get("sel", ""), model_rank=num(r.get("model_rank")), model_ns=num(r.get("model_ns")),
+                     src=src, pick=bool(p and p.get("run_dir", "").strip() == d[1]), setting=st, hb=hb,
+                     hbm_missing=None if hb else self.ex.hbm_missing(r["run_dir"], self.hbm, self.cfg["hbm"]),
+                     run_dir=d[1])
+            seen[d] = v
+            out.setdefault(R, []).append(v)
+        for vs in out.values():
+            vs.sort(key=lambda v: (v["ns"] is None, v["ns"] or 0, v["cand"]))
+        return out
+
     # ---------------------------------------------------------------------------------------------- composed
     def _sums(self, region: str, summary: dict) -> dict:
         """Per stage and W1: composed ns from the op graph with h1_region.<region>; checked against constants and
@@ -334,12 +419,17 @@ class RegionPlan:
             if not r["purpose"].startswith("repeat"):
                 self._rr.setdefault(r["old_run_dir"], dict(r, src="S2b rerun"))
         keys = []
+        self._pilots = self._pilot_rows()
+        self._ref_cache: dict[str, dict] = {}
         for key in self.keys:
             k = ex.kernels[key]
             ref = self._ref(key)
             by = {R: self._pick(key, R, ref["ns"]) for R in self.regions}
+            picks = dict(by, **({self.ref_name: ref} if self.hw != "h1" else {}))
+            self._ref_cache[key] = ref
             keys.append(dict(key=key, stage=key.split(".")[0], kind=k["kind"], calls=self.calls[key], ai=k["ai"],
-                             act=k["act_call"], wt=k["weights_call"], ref=ref, by=by, place=k["hbm_place"]))
+                             act=k["act_call"], wt=k["weights_call"], ref=ref, by=by, place=k["hbm_place"],
+                             variants=self._variants(key, picks)))
         summ: dict[str, dict] = {}
         for f in self.cfg["summaries"]:
             for r in _rows(f):

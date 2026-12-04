@@ -170,6 +170,7 @@ details summary { cursor: pointer; color: var(--text-secondary); }
         <div class="scroll" style="max-height:560px"><table id="regionKeys"></table></div></div>
       <div style="min-width:0;flex-basis:400px" class="grow"><div id="regionDetail"></div></div>
     </div>
+    <div id="regionVariants"></div>
   </div>
 
   <div class="card" id="checkLine"></div>
@@ -865,7 +866,7 @@ function renderDetail(P, keepScroll) {
 }
 
 // ------------------------------------------------------------------ region plan (DATA.regions; one card, own state)
-const RS = { hw: "h1", region: null, key: null, kind: "all", sort: "order", sortRev: false };
+const RS = { hw: "h1", region: null, key: null, kind: "all", sort: "order", sortRev: false, variant: null };
 // region bundle of the selected hardware: H1 (DATA.regions) or the separate variant H1b (DATA.regions_h1b), never mixed
 const RB = () => RS.hw === "h1b" && DATA.regions_h1b ? DATA.regions_h1b : DATA.regions;
 const H1B_NOTE = "<b>H1b, a separate hardware variant (not H1):</b> H1 + 8 Spatz per cluster + simulator without patch 0010; reference hardware with provisional parameter values (the instruction-fetch width and the Spatz count are still to be fixed). FlatAttention score tiles of 4096 elements per cluster or fewer are excluded by <code>region.ATTN_MIN_TILE_H1B</code> (a known wrong-output defect, kept excluded by owner decision 2026-12-04; <code>docs/analysis/h1b-flatattention-small-tile.md</code>). Constants <code>h1b_region.&lt;R&gt;</code>; \"8 x 8\" here is the H1b 8 x 8 region pick, and x 8x8 is against it. Times measured on H1b; composed times estimate.";
@@ -888,14 +889,14 @@ function renderRegion() {
   if (!DATA.regions) { $("#regionCard").style.display = "none"; return; }
   const hs = $("#regionHwSeg"); hs.innerHTML = "";
   [["h1", "H1"], ["h1b", "H1b (variant, provisional)"]].filter(([h]) => h === "h1" || DATA.regions_h1b).forEach(([h, l]) => {
-    const b = el("button", {}, l); if (h === RS.hw) b.className = "on"; b.onclick = () => { RS.hw = h; renderRegion(); writeHash(); }; hs.append(b); });
+    const b = el("button", {}, l); if (h === RS.hw) b.className = "on"; b.onclick = () => { RS.hw = h; RS.variant = null; renderRegion(); writeHash(); }; hs.append(b); });
   const note = $("#regionHwNote"); note.style.display = RS.hw === "h1b" && DATA.regions_h1b ? "" : "none"; note.innerHTML = H1B_NOTE;
   const R = RB();
   if (!RS.region || !R.regions.find(r => r.name === RS.region)) RS.region = R.regions[0].name;
   const reg = R.regions.find(r => r.name === RS.region), ref = R.ref;
   const seg = $("#regionSeg"); seg.innerHTML = "";
   R.regions.forEach(r => { const b = el("button", { title: `${r.clusters} clusters` }, `${r.rx} x ${r.ry} <span class="muted">${fmt(r.stages.W1.ns / 1e6, 2)} ms · ${r.x.W1.toFixed(2)}x</span>`);
-    if (r.name === RS.region) b.className = "on"; b.onclick = () => { RS.region = r.name; renderRegion(); writeHash(); }; seg.append(b); });
+    if (r.name === RS.region) b.className = "on"; b.onclick = () => { RS.region = r.name; RS.variant = null; renderRegion(); writeHash(); }; seg.append(b); });
   const n = (x, d) => `<td class="n">${x == null ? "–" : fmt(x, d)}</td>`;
   $("#regionStages").innerHTML = `<tr><th>stage</th><th class="n">8 x 8, ms</th><th class="n">${reg.rx} x ${reg.ry}, ms</th><th class="n">x 8x8</th><th class="n" title="all FLOP of the stage at the 8 x 8 peak / time">MFU 8 x 8, %</th><th class="n" title="all FLOP of the stage at the region's peak (${reg.clusters} clusters) / time">MFU ${reg.rx} x ${reg.ry}, %</th></tr>` +
     R.stages.concat(["W1"]).map(st => `<tr${st === "W1" ? ' style="font-weight:600"' : ""}><td>${st === "W1" ? "W1 (call)" : st}</td>${n(ref.stages[st].ns / 1e6, 3)}${n(reg.stages[st].ns / 1e6, 3)}<td class="n">${reg.x[st].toFixed(2)}x</td>${n(100 * ref.stages[st].mfu, 1)}${n(100 * reg.stages[st].mfu, 1)}</tr>`).join("");
@@ -919,7 +920,7 @@ function renderRegion() {
       <td class="n">${k.ref.ns ? us(k.ref.ns) : "–"}</td><td class="n">${p.ns ? us(p.ns) : "–"}</td><td class="n">${p.x ? p.x.toFixed(2) + "x" : "–"}</td>
       <td class="n">${p.ns && k.ref.ns ? fmt(k.calls * (p.ns - k.ref.ns) / 1e6, 3) : "–"}</td><td class="n">${p.mfu == null ? "–" : pct(p.mfu)}</td><td class="n">${p.ns == null ? "–" : bwuText(p.hbm, p.hbm_missing)}</td>
       <td class="mono">${esc(p.cand || "no passing pick")}</td><td class="n">${p.via === "row" ? "row" : p.s5_rank == null ? "–" : p.s5_rank + (p.via === "seed" ? " (seed)" : "")}</td>`;
-    tr.onclick = () => { RS.key = k.key; renderRegion(); writeHash(); };
+    tr.onclick = () => { RS.key = k.key; RS.variant = null; renderRegion(); writeHash(); };
     t.append(tr);
   }
   renderRegionKinds(reg);
@@ -939,7 +940,7 @@ function renderRegionHbm(reg) {
     return `<td title="${esc(`${st}, ${c.label}: west ${pct(v.bwu.west)} %, south ${pct(v.bwu.south)} %, total ${pct(v.total)} % (${fmt(v.bytes.west / 1e6, 1)} / ${fmt(v.bytes.south / 1e6, 1)} MB measured)`)}"${c.name === reg.name ? ' style="background:var(--surface-2)"' : ""}>${bar("west")}${bar("south")}${inc}</td>`; };
   t.innerHTML = `<tr><th>stage</th>${cols.map(c => `<th class="${R.regions.some(r => r.name === c.name) ? "sort" : ""}" data-r="${c.name}"${c.name === reg.name ? ' style="box-shadow:inset 0 -3px 0 var(--s2)"' : ""}>${c.label}</th>`).join("")}</tr>` +
     R.stages.concat(["W1"]).map(st => `<tr${st === "W1" ? ' style="font-weight:600"' : ""}><td>${st === "W1" ? "W1 (call)" : st}</td>${cols.map(c => cell(c, st)).join("")}</tr>`).join("");
-  t.querySelectorAll("th[data-r]").forEach(h => { if (R.regions.find(r => r.name === h.dataset.r)) h.onclick = () => { RS.region = h.dataset.r; renderRegion(); writeHash(); }; });
+  t.querySelectorAll("th[data-r]").forEach(h => { if (R.regions.find(r => r.name === h.dataset.r)) h.onclick = () => { RS.region = h.dataset.r; RS.variant = null; renderRegion(); writeHash(); }; });
 }
 // time by kernel class per stage on the selected region next to the 8 x 8 reference (DATA.regions classes)
 function renderRegionKinds(reg) {
@@ -983,14 +984,16 @@ function renderRegionKinds(reg) {
 }
 function renderRegionDetail(reg) {
   const d = $("#regionDetail"); const R = RB(); const k = R.keys.find(x => x.key === RS.key);
-  if (!k) { d.innerHTML = `<h3 style="margin-top:0">Mapping</h3><p class="sec">Pick a run key in the table.</p>`; return; }
+  if (!k) { d.innerHTML = `<h3 style="margin-top:0">Mapping</h3><p class="sec">Pick a run key in the table.</p>`; $("#regionVariants").innerHTML = ""; return; }
   const p = k.by[RS.region] || {}, ref = k.ref;
+  const vs = (k.variants || {})[RS.region] || [], vv = vs.find(v => v.run_dir === RS.variant);
+  const vq = vv ? variantRun(vv) : null;
   const line = (name, q, rx, ry) => `<tr><td>${name}</td><td class="mono">${esc(q.cand || "–")}</td><td class="n">${q.ns ? us(q.ns) : "–"}</td><td class="n">${q.setting ? q.setting.active : "–"}</td><td class="n">${q.mfu == null ? "–" : pct(q.mfu)}</td><td class="n">${q.ns == null ? "–" : bwuText(q.hbm, q.hbm_missing)}</td></tr>`;
   d.innerHTML = `<h3 class="mono" style="margin-top:0">${esc(k.key)}</h3>
     <p class="sec">${k.calls} calls · AI ${fmt(k.ai, 1)} FLOP/B · activation ${fmt(k.act / 1e6, 3)} MB · weight ${fmt(k.wt / 1e6, 3)} MB per call (op model)${p.x ? ` · <b>${p.x.toFixed(2)}x</b> the 8 x 8 time` : ""}</p>
-    <table><tr><th>region</th><th>pick</th><th class="n">µs</th><th class="n">active</th><th class="n">MFU, %</th><th class="n">BWU, % (W / S)</th></tr>${line("8 x 8", ref, R.ref.rx, R.ref.ry)}${line(`${reg.rx} x ${reg.ry}`, p, reg.rx, reg.ry)}</table>
+    <table><tr><th>region</th><th>pick</th><th class="n">µs</th><th class="n">active</th><th class="n">MFU, %</th><th class="n">BWU, % (W / S)</th></tr>${line("8 x 8", ref, R.ref.rx, R.ref.ry)}${line(`${reg.rx} x ${reg.ry}`, p, reg.rx, reg.ry)}${vq ? line(`${reg.rx} x ${reg.ry} variant`, vq, reg.rx, reg.ry) : ""}</table>
     <p class="sec" style="margin:6px 0">${p.setting ? esc(p.setting.text) : "row kernel at default parameters: rows spread over R by row rank (which clusters get rows is not traced on the region, so the mesh shows only R)"}${p.via && p.via !== "row" ? `; S5 rank ${p.s5_rank}${p.via === "seed" ? ` (seed: ${esc(p.sel)})` : ""}, S5 #1 ${esc(p.s5_1_cand)} ${p.gap_s5_1 ? "+" + fmt(p.gap_s5_1, 1) + " %" : "(the pick)"}; ${p.ok} of ${p.sim} simulated runs passed` : ""}</p>
-    <div class="row" style="align-items:flex-start;gap:8px"><div><div class="sec">8 x 8 reference</div><div class="rm0"></div></div><div><div class="sec">${reg.rx} x ${reg.ry} (outlined)</div><div class="rm1"></div></div></div>
+    <div class="row" style="align-items:flex-start;gap:8px"><div><div class="sec">8 x 8 reference</div><div class="rm0"></div></div><div><div class="sec">${reg.rx} x ${reg.ry} (outlined)${vq ? `: variant <span class="mono">${esc(vv.cand)}</span> <button class="btn backPick" style="padding:1px 8px">back to pick</button>` : ""}</div><div class="rm1"></div></div></div>
     <p class="sec" style="font-size:12.5px">Group placement from the generated kernel header and <code>region.h</code> (groups row-major over R from the region-relative position); y = 0 at the bottom, HBM on the west and south edges. A region at (0, 0) uses all 8 channels of each HBM edge it has traffic on; it enters each edge's controller through the NoC links of its own rows (west) and columns (south), which bounds its bandwidth per edge (ingress bound, estimate).</p>
     <div class="hbmBox"></div>`;
   const hbs = [];
@@ -999,8 +1002,57 @@ function renderRegionDetail(reg) {
     hbs.push({ label, hb }); if (!mesh) return;
     const s = meshSvg({ kind: k.kind }, { mesh, setting: null }, null, null, region, hb); s.style.width = "100%"; s.style.maxWidth = "360px"; s.style.height = "auto"; d.querySelector(host).append(s); };
   draw(".rm0", ref, R.ref.rx, R.ref.ry, null, "8 x 8");
-  draw(".rm1", p, reg.rx, reg.ry, [reg.rx, reg.ry], `${reg.rx} x ${reg.ry}`);
+  draw(".rm1", vq || p, reg.rx, reg.ry, [reg.rx, reg.ry], vq ? "variant" : `${reg.rx} x ${reg.ry}`);
   d.querySelector(".hbmBox").innerHTML = hbmBlock(hbs, { d9: true });
+  const bp = d.querySelector(".backPick"); if (bp) bp.onclick = () => { RS.variant = null; renderRegion(); };
+  renderRegionVariants(k, reg, vs);
+}
+// a region variant as a pick-like run for the mesh and HBM views: HBM from its measured bytes (west, south, resolution)
+function variantRun(v) {
+  const A = DATA.arch.hbm; let hbm = null;
+  if (v.hb && v.ns) { const t = v.ns * 1e-9, edges = {};
+    ["west", "south"].forEach((e, i) => { const b = v.hb[i], pk = A.edges[e].peak; edges[e] = { chan: A.edges[e].chan, peak: pk, traffic: b, bwu_traffic: b / (t * pk), gbps: b / v.ns }; });
+    const tot = v.hb[0] + v.hb[1]; hbm = { edges, traffic: tot, bwu_traffic: tot / (t * DATA.arch.bw), res_edge: v.hb[2], t_ns: v.ns }; }
+  return { cand: v.cand, ns: v.ns, setting: v.setting, hbm, hbm_missing: hbm ? null : (v.hbm_missing || "no measured time"), mfu: null };
+}
+// every run of the key on the selected region (sweep: S5 top N + seeds; pilot), fastest first, like the plan pages'
+// candidate plot: dot = measured time (hollow = output check failed), diamond = S5 model time where recorded
+function renderRegionVariants(k, reg, vs) {
+  const host = $("#regionVariants"); host.innerHTML = "";
+  const R = RB();
+  if (!vs.length) { host.innerHTML = `<p class="sec">No runs of this key on ${reg.rx} x ${reg.ry} in the result files.</p>`; return; }
+  const ok = vs.filter(v => v.status === "ok").length, pil = vs.filter(v => v.src.includes("pilot")).length, swp = vs.filter(v => v.src.includes("sweep")).length;
+  host.innerHTML = `<h3 style="margin:14px 0 2px">Runs of <span class="mono">${esc(k.key)}</span> on ${reg.rx} x ${reg.ry} (${vs.length}), fastest first</h3>
+    <p class="sec" style="margin-top:0">${ok} passed the output check, ${vs.length - ok} wrong or failed; ${swp} from the region sweep (${R.hw === "h1b" ? "<code>region_sweep_h1b.csv</code>" : "<code>region_sweep_h1.csv</code>, <code>region_sweep_s7b_h1.csv</code>"}: the S5 model's top ${R.s5_top} plus seeds), ${pil} pilot run(s) (${R.hw === "h1b" ? "<code>runs_h1b_pilot.csv</code>, H1b reruns of the S6 pilot" : "<code>region_pilot_h1.csv</code>, S6 exhaustive / random / top"}; one also in the sweep is listed once, marked both). Times measured; model time and rank are the S5 model's (estimate). Click a run for its mapping and HBM in the panel above.</p>
+    <div class="legend"><span>● measured, ○ hollow = output check failed</span><span>◆ S5 model time (estimate)</span><span>★ the region's pick</span><span>P = pilot run</span><span>#n = S5 model rank</span></div>`;
+  const div = el("div"); host.append(div);
+  const max = Math.max(...vs.flatMap(v => [v.ns || 0, v.model_ns || 0])) * 1.05 || 1;
+  const W = div.clientWidth || host.clientWidth || 900, L = 330, Rm = 150, rh = 19, top = 22;
+  const svg = sv("svg", { width: "100%", height: top + vs.length * rh + 8 }); div.append(svg);
+  const sx = x => L + (W - L - Rm) * x / max;
+  niceTicks(max).forEach(t => { const x = sx(t); svg.append(sv("line", { x1: x, x2: x, y1: top - 4, y2: top + vs.length * rh, stroke: css("--grid") }));
+    const tx = sv("text", { x, y: top - 8, "text-anchor": "middle" }); tx.textContent = `${fmt(t / 1e3, 0)} µs`; svg.append(tx); });
+  const color = v => css(v.setting && /splitK/.test(v.setting.text) ? "--s4" : v.setting && /splitN/.test(v.setting.text) ? "--s2" : v.setting && /async/.test(v.setting.text) ? "--s2" : "--s1");
+  vs.forEach((v, i) => {
+    const y = top + i * rh + rh / 2, cur = v.run_dir === RS.variant || (!RS.variant && v.pick);
+    const g = sv("g", { style: "cursor:pointer" });
+    g.append(sv("rect", { x: 0, y: y - rh / 2, width: W, height: rh, fill: cur ? css("--surface-2") : "transparent" }));
+    const lab = sv("text", { x: L - 10, y: y + 4, "text-anchor": "end", class: v.pick ? "ink" : "", "font-family": "ui-monospace, monospace", "font-size": 11 });
+    lab.textContent = (v.pick ? "★ " : "") + v.cand + (v.model_rank ? ` #${v.model_rank}` : "") + (v.src !== "sweep" ? (v.src === "pilot" ? " P" : " S+P") : ""); g.append(lab);
+    const col = color(v);
+    if (v.model_ns) { const mx = sx(v.model_ns); g.append(sv("path", { d: `M${mx} ${y - 4} L${mx + 4} ${y} L${mx} ${y + 4} L${mx - 4} ${y} Z`, fill: css("--text-muted") })); }
+    if (v.ns) {
+      g.append(sv("line", { x1: L, x2: sx(v.ns), y1: y, y2: y, stroke: css("--grid"), "stroke-width": 2 }));
+      const filled = v.status === "ok";
+      g.append(sv("circle", { cx: sx(v.ns), cy: y, r: v.pick ? 6 : 4.5, fill: filled ? col : css("--surface-1"), stroke: filled ? css("--surface-1") : col, "stroke-width": 2 }));
+      const t = sv("text", { x: Math.max(sx(v.ns), v.model_ns ? sx(v.model_ns) : 0) + 9, y: y + 4 }); t.textContent = us(v.ns) + (filled ? "" : ` ${v.status}${v.bad ? ` (${v.bad.toLocaleString()} bad)` : ""}`); g.append(t);
+    } else { const t = sv("text", { x: L + 4, y: y + 4 }); t.textContent = v.status; g.append(t); }
+    hover(g, () => `<b class="mono">${esc(v.cand)}</b>${v.pick ? " ★ pick" : ""}<br>${v.setting ? esc(v.setting.text) : "row kernel, default parameters"}<br>measured ${v.ns ? us(v.ns) + " µs" : "–"} · ${esc(v.status)}${v.bad ? `, ${v.bad.toLocaleString()} bad` : ""}` +
+      (v.model_ns ? `<br>S5 model ${us(v.model_ns)} µs (estimate), rank ${v.model_rank ?? "–"}` : "<br><span class='muted'>no model time recorded</span>") +
+      `<br>selected as: ${esc(v.sel || "–")} · ${esc(v.src)}<br>HBM: ${v.hb ? `${fmt(v.hb[0] / 1e6, 3)} / ${fmt(v.hb[1] / 1e6, 3)} MB west / south (measured)` : `missing (${esc(v.hbm_missing || "")})`}<br><span class="muted">${esc(v.run_dir)}</span>`);
+    g.addEventListener("click", () => { RS.variant = v.pick ? null : v.run_dir; renderRegionDetail(reg); writeHash(); $("#regionDetail").scrollIntoView({ behavior: "smooth", block: "nearest" }); });
+    svg.append(g);
+  });
 }
 
 function renderPane(P) { renderPaneHead(P); renderStages(P); renderStageCharts(P); renderBudget(P); renderKinds(P); renderKernels(P); renderDetail(P, true); }
@@ -1034,12 +1086,12 @@ function readHash() {
   state.views.forEach((id, j) => { const st = state.panes[j], P = planById(id);
     const kk = h.get("k" + j) || (j === 0 ? h.get("k") : null); if (kk && P.kernels[kk]) st.kernel = kk;
     if (h.get("c" + j)) st.cand = h.get("c" + j); if (h.get("m" + j)) st.meshMode = h.get("m" + j); });
-  if (h.get("r")) RS.region = h.get("r"); if (h.get("rk")) RS.key = h.get("rk"); if (h.get("hw") === "h1b") RS.hw = "h1b";
+  if (h.get("r")) RS.region = h.get("r"); if (h.get("rk")) RS.key = h.get("rk"); if (h.get("hw") === "h1b") RS.hw = "h1b"; if (h.get("rv")) RS.variant = h.get("rv");
 }
 function writeHash() {
   const h = new URLSearchParams({ v: state.views.filter(id => !planById(id).loaded).join(",") });
   state.panes.forEach((st, j) => { if (st.kernel) h.set("k" + j, st.kernel); if (st.cand) h.set("c" + j, st.cand); if (st.meshMode) h.set("m" + j, st.meshMode); });
-  if (DATA.regions && RS.region) h.set("r", RS.region); if (RS.key) h.set("rk", RS.key); if (RS.hw !== "h1") h.set("hw", RS.hw);
+  if (DATA.regions && RS.region) h.set("r", RS.region); if (RS.key) h.set("rk", RS.key); if (RS.hw !== "h1") h.set("hw", RS.hw); if (RS.variant) h.set("rv", RS.variant);
   history.replaceState(null, "", "#" + h.toString());
 }
 readHash();

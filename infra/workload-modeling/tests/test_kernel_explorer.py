@@ -247,3 +247,32 @@ def test_hbm_ingress_bound_from_the_arch():
     assert a["link_gbps"] == 128 and a["edges"]["west"]["links"] == 8 and a["edges"]["south"]["chan"] == 8
     assert ex.ingress_bound("west", 2) == 256e9 and ex.ingress_bound("south", 8) == 512e9
     assert "req_muxed" in a["rule"] and "114-150" in a["rule"]
+
+
+def test_region_variants_list_every_run_of_the_set():
+    # per key and region every run of the region sweep and the pilot (a pilot run also in the sweep once); exactly
+    # one is the pick (its run folder); non-row runs carry a mapping (header, else the run name); HBM bytes or a
+    # missing reason; H1 lists no 8 x 8 runs (its reference is the S2 rerun), H1b lists its 8 x 8 region
+    import csv
+    ex = kx.Explorer()
+    for R, files, pilot in ((ex.region, ("region_sweep_h1.csv", "region_sweep_s7b_h1.csv"), "region_pilot_h1.csv"),
+                            (ex.region_h1b, ("region_sweep_h1b.csv",), "runs_h1b_pilot.csv")):
+        rows = [r for f in files for r in csv.DictReader((kx.RES / f).open())]
+        dirs = {(r["region"], r["run_dir"].strip()) for r in rows}
+        for r in csv.DictReader((kx.RES / pilot).open()):
+            dirs.add((r["region"], r["run_dir"].strip()))
+        keys = {k["key"] for k in R["keys"]}
+        shown = set()
+        for k in R["keys"]:
+            for reg, vs in k["variants"].items():
+                # a pilot-only region (H1b 2x4: not a region of the set, no pick) is never selectable on the page
+                shown_regions = {r["name"] for r in R["regions"]} | ({"8x8"} if R["hw"] == "h1b" else set())
+                assert sum(v["pick"] for v in vs) == (1 if reg in shown_regions else 0), (R["hw"], k["key"], reg)
+                for v in vs:
+                    shown.add((reg, v["run_dir"]))
+                    assert (v["hb"] is None) != (v["hbm_missing"] is None)
+                    assert k["kind"] == "row" or v["setting"], (k["key"], reg, v["cand"])
+        assert ("8x8" in {r for k in R["keys"] for r in k["variants"]}) == (R["hw"] == "h1b")
+        want = {d for d in dirs if R["hw"] == "h1b" or d[0] != "8x8"}
+        # runs of keys outside W1 (none expected) would be the only ones not shown
+        assert want - shown == set() or all(not any(k in d[1] for k in keys) for d in want - shown)
