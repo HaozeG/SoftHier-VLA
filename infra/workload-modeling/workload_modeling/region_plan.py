@@ -161,7 +161,8 @@ class RegionPlan:
         mfu = None if k["kind"] == "row" else k["flop_call"] / (t * self.ex.peak_cl * rx * ry)
         h = self.ex.hbm_metrics(run_dir, t, self.hbm)
         bwu = None if not h else dict(total=h["bwu_traffic"], **{e: h["edges"][e]["bwu_traffic"] for e in EDGES})
-        return dict(mfu=mfu, bwu=bwu)
+        miss = None if h else self.ex.hbm_missing(run_dir, self.hbm, self.cfg["hbm"])
+        return dict(mfu=mfu, bwu=bwu, hbm=h, hbm_missing=miss)
 
     def _hbm_check(self, run_dir: str, what: str) -> None:
         ex = self.ex
@@ -298,6 +299,28 @@ class RegionPlan:
                            + f" ms, sum {got / 1e6:.6f} ms; composed {stages[st]['ns'] / 1e6:.6f} ms")
         return out
 
+    def _hbm_stages(self, region: str, keys: list[dict], stages: dict) -> dict:
+        """BWU_traffic per stage and W1 on a region (estimate): calls x measured kernel bytes of the region's picks
+        per edge / (composed stage time x the chip's edge peak, D9), as the plan pages' stage table. Keys without
+        measured bytes are listed (missing) and leave the cell incomplete."""
+        peak = self.ex.hbm_arch()["edges"]
+        out = {st: dict(bytes={e: 0 for e in EDGES}, missing=[]) for st in m.STAGES + ("W1",)}
+        for k in keys:
+            p = k["ref"] if region == self.ref_name else k["by"].get(region)
+            if not p or p.get("ns") is None:
+                continue
+            for st in (k["stage"], "W1"):
+                if p.get("hbm"):
+                    for e in EDGES:
+                        out[st]["bytes"][e] += k["calls"] * p["hbm"]["edges"][e]["traffic"]
+                else:
+                    out[st]["missing"].append(k["key"])
+        for st, v in out.items():
+            t = stages[st]["ns"] * 1e-9
+            v["bwu"] = {e: v["bytes"][e] / (t * peak[e]["peak"]) if t else None for e in EDGES}
+            v["total"] = sum(v["bytes"].values()) / (t * sum(x["peak"] for x in peak.values())) if t else None
+        return out
+
     @property
     def _tag(self) -> str:
         """prefix of the check names of a hardware variant (H1: none, as before)"""
@@ -316,7 +339,7 @@ class RegionPlan:
             ref = self._ref(key)
             by = {R: self._pick(key, R, ref["ns"]) for R in self.regions}
             keys.append(dict(key=key, stage=key.split(".")[0], kind=k["kind"], calls=self.calls[key], ai=k["ai"],
-                             act=k["act_call"], wt=k["weights_call"], ref=ref, by=by))
+                             act=k["act_call"], wt=k["weights_call"], ref=ref, by=by, place=k["hbm_place"]))
         summ: dict[str, dict] = {}
         for f in self.cfg["summaries"]:
             for r in _rows(f):
@@ -333,10 +356,11 @@ class RegionPlan:
             rx, ry = dims(R)
             regions.append(dict(name=R, rx=rx, ry=ry, clusters=rx * ry, stages=st,
                                 x={s: st[s]["ns"] / ref_st[s]["ns"] for s in st}, s5=self._s5(R, keys),
-                                classes=self._classes(R, keys, st)))
+                                classes=self._classes(R, keys, st), hbm_stages=self._hbm_stages(R, keys, st)))
         return dict(hw=self.hw, regions=regions, ref=dict(name="8x8", rx=dims(REF)[0], ry=dims(REF)[1],
                                               clusters=dims(REF)[0] * dims(REF)[1], stages=ref_st,
-                                              classes=self._classes(self.ref_name, keys, ref_st)),
+                                              classes=self._classes(self.ref_name, keys, ref_st),
+                                              hbm_stages=self._hbm_stages(self.ref_name, keys, ref_st)),
                     keys=keys, stages=list(m.STAGES), s5_top=S5_TOP, psweep_ms=self.psweep_ms,
                     design="docs/designs/stage1-submesh-mapping.md", page="docs/analysis/region-mapping-h1.md")
 

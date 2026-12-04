@@ -66,6 +66,34 @@ PLAN_KDIR = {"gemm": "SummaGEMM", "attn": "FlatAttention", "elt": "Eltwise", "ac
 FALLBACK_FIX = "upstream opt() setting(s)"        # plan_runs.fallback(): fastest passing earlier setting
 # HBM edges with columns in results/hbm_bytes_h1.csv (infra/kernel-runs/hbm_bytes.py; H1 has channels on these two)
 HBM_EDGES = ("west", "south")
+# HBM ports per edge (GVSoC soft_hier flex_cluster.py: west port i at NoC (0, i + 1), south port i at (i + 1, 0)); with
+# hbm_node_aliase = 8 a cluster reaches the west edge through the port of its own row and the south edge through the
+# port of its own column (pulp/floonoc/floonoc_network_interface.cpp, edge alias: node_id = y - 1 / x - 1). All ports
+# of an edge feed one controller that interleaves addresses over the edge's 8 channels (128 B, XOR scrambling), so a
+# tensor on an edge is spread over all its channels: placement and bytes exist per edge, not per channel.
+HBM_PORT_RULE = ("a cluster reaches the west edge through the port of its own row and the south edge through the port "
+                 "of its own column (GVSoC soft_hier flex_cluster.py port placement; floonoc_network_interface.cpp edge "
+                 "alias, hbm_node_aliase = 8). Each edge's ports feed one controller that interleaves every address "
+                 "over the edge's 8 channels (128 B, XOR scrambling): a tensor on an edge uses all its channels, so "
+                 "bytes and placement are per edge (no per-channel counters are kept: hbm_bytes.py sums the 8 "
+                 "DRAMSys controllers of an edge)")
+
+
+def hbm_tensors(kernel: str, place: dict, cfg: dict) -> list[dict]:
+    """The arrays of a deploy_plan run with their HBM edge: name (array initial, X / W / Z ...), role (in / out:
+    *_eaddr is the output the kernel writes), edge, and whether the kernel touches it. Unused: Activation's gate G
+    without gate_enable and bias B without bias_enable; Eltwise scale and pixel_shuffle read no Z (Eltwise.h). The
+    plan still places those arrays (deploy_plan.DEFAULTS), so they show as placed but unused."""
+    unused = set()
+    if kernel == "acti":
+        if not int(cfg.get("gate_enable", 0)):
+            unused.add("G_addr")
+        if not int(cfg.get("bias_enable", 0)):
+            unused.add("B_addr")
+    if kernel == "elt" and cfg.get("op") in ("'scale'", "'pixel_shuffle'"):
+        unused.add("Z_addr")
+    return [dict(array=a, name=a.split("_")[0], role="out" if a.endswith("_eaddr") else "in", edge=e,
+                 used=a not in unused) for a, e in place.items()]
 
 
 def _rows(path: Path) -> list[dict]:
@@ -446,6 +474,8 @@ class Explorer:
         k["t_ideal_ns"] = f / self.peak * 1e9
         # bandwidth utilization (diagnostic, never a ranking criterion): the selected run's measured bytes
         k["hbm"] = self.hbm_metrics(k["selected"].get("run_dir", ""), t)
+        k["hbm_missing"] = None if k["hbm"] else self.hbm_missing(k["selected"].get("run_dir", ""))
+        k["hbm_place"] = self.hbm_place(k["name"])
         if k["kind"] != "row":
             s = k["selected"]["setting"]
             # f_pad = shape padding (whole tiles, work_ratio) x RedMulE array padding (whole 32 x 64 output blocks).
@@ -475,10 +505,21 @@ class Explorer:
                 continue
             peak = ch * self.bw_chan
             b = int(r[f"kernel_{e}"])
-            edges[e] = dict(chan=ch, peak=peak, traffic=b, bwu_traffic=b / (t * peak))
+            # achieved bandwidth over the kernel's timed window (bytes / t, GB/s = B/ns); = bwu_traffic x peak
+            edges[e] = dict(chan=ch, peak=peak, traffic=b, bwu_traffic=b / (t * peak), gbps=b / t / 1e9)
         tot = int(r["kernel_total"])
         return dict(run_dir=run_dir.strip(), edges=edges, traffic=tot, bwu_traffic=tot / (t * self.bw),
-                    res_edge=int(r["res_edge"]))
+                    res_edge=int(r["res_edge"]), t_ns=t * 1e9)
+
+    def hbm_missing(self, run_dir: str, table: dict | None = None, name: str = "hbm_bytes_h1.csv") -> str:
+        """Why a run has no HBM metrics (shown instead of the numbers)."""
+        r = (self.hbm if table is None else table).get(run_dir.strip())
+        return f"no row in {name}" if not r else f"{name} status {r['status']}"
+
+    def hbm_place(self, key: str) -> list[dict]:
+        """HBM edge of every array of a plan run key (deploy_plan place, the `_p` suffix decoded)."""
+        run = self.plan_runs.get(key)
+        return hbm_tensors(run["kernel"], run["place"], run["cfg"]) if run else []
 
     def _check_hbm(self) -> None:
         """Bandwidth check per pick (each plan's selected run, both pages): the measured kernel bytes have an ok row
@@ -1005,7 +1046,8 @@ class Explorer:
         return dict(
             arch=dict(peak=self.peak, peak_cluster=self.peak_cl, bw=self.bw, mesh=[MESH_X, MESH_Y], rm_blk=list(self.rm_blk),
                       # RedMulE CE array (constants.yaml arch.h1): ce_h x ce_w CEs, ce_pipe + 1 outputs per CE
-                      ce=[int(self.c.value(f"arch.h1.redmule_{x}")) for x in ("h", "w", "pipe")]),
+                      ce=[int(self.c.value(f"arch.h1.redmule_{x}")) for x in ("h", "w", "pipe")],
+                      hbm=self.hbm_arch()),
             pages=[dict(name=p["name"], desc=p["desc"], ops=p["ops"], budget=self.budget(p),
                         total_ms=p["sums"]["total_ms"], mfu=p["sums"]["total"]["mfu"], group=p["group"],
                         stage_mfu={s["stage"]: s["mfu"] for s in p["sums"]["stages"]},
@@ -1017,6 +1059,19 @@ class Explorer:
             context=dict(glossary=glossary(self), dataflow=dataflow(self), limits=LIMITS),
             views=self.views(), plans=self.plan_bundles(kernels), regions=self.region,
             regions_h1b=self.region_h1b)
+
+    def hbm_arch(self) -> dict:
+        """HBM edges for the mesh view: channels, peak and ports per edge, the peak's source and the port rule."""
+        nch = int(self.c.value(f"arch.{ARCH}.hbm_channels"))
+        bwc = self.c.value(f"arch.{ARCH}.hbm_bw_per_channel")
+        ports = {"west": MESH_Y, "south": MESH_X}
+        return dict(edges={e: dict(chan=nch // len(HBM_EDGES), peak=nch // len(HBM_EDGES) * self.bw_chan,
+                                   ports=ports[e]) for e in HBM_EDGES},
+                    bw_chan_gbps=bwc, peak_source=(
+                        f"{nch // len(HBM_EDGES)} channels per edge (arch_h1.py hbm_chan_placement [8,0,0,8]) x "
+                        f"{bwc:g} GB/s per channel (constants.yaml arch.{ARCH}.hbm_bw_per_channel, measured: DRAMSys "
+                        f"MAX BW per controller) = {nch // len(HBM_EDGES) * bwc:,.0f} GB/s per edge; H1b has H1's HBM"),
+                    port_rule=HBM_PORT_RULE)
 
     def _own_interface(self, k: dict, sel: str, sel_dir: str) -> None:
         """Kernel parameters of one plan: values over that plan's own runs of the key (upstream rule:

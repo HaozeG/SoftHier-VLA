@@ -186,3 +186,54 @@ def test_stage_table_expert_split_and_one_mfu():
     w1 = {r["label"]: r for r in ex.stage_tables["W1"]}
     step = next(r for r in ex.stage_tables["W1"] if r["kind"] == "step")
     assert step["weights_mb"] <= w1["expert"]["footprint_mb"]
+
+
+def test_every_displayed_pick_has_hbm_data_or_is_marked_missing():
+    # the mesh view's HBM edges and the BWU columns: each pick shown (plan bundles, region references and picks, H1
+    # and H1b) carries measured bytes, or an explicit hbm_missing reason; GB/s = BWU_traffic x edge peak (kernel
+    # time, not the whole simulation); every plan kernel carries its arrays' edges, equal to tensor_edges_h1.csv
+    import csv
+    ex = kx.Explorer()
+    d = ex.data()
+    assert set(d["arch"]["hbm"]["edges"]) == set(kx.HBM_EDGES)
+    picks = [(f"{p['id']} {k['name']}", k["hbm"], k["hbm_missing"], k["time_ns"], k["hbm_place"])
+             for p in d["plans"] for k in p["kernels"].values()]
+    for R in (d["regions"], d["regions_h1b"]):
+        for k in R["keys"]:
+            for name, q in [("8x8", k["ref"])] + list(k["by"].items()):
+                if q and q.get("ns") is not None:
+                    picks.append((f"{R['hw']} {name} {k['key']}", q["hbm"], q["hbm_missing"], q["ns"], k["place"]))
+    assert len(picks) > 400
+    for what, h, missing, ns, place in picks:
+        assert (h is None) != (missing is None), what
+        assert place and {t["edge"] for t in place} <= set(kx.HBM_EDGES), what
+        if h:
+            assert abs(h["t_ns"] - ns) < 1e-6, what
+            for e in h["edges"].values():
+                assert abs(e["gbps"] * 1e9 - e["bwu_traffic"] * e["peak"]) < 1e-3 * e["peak"], what
+    te = {r["run_dir"]: dict(x.split(":") for x in r["edges"].split())
+          for r in csv.DictReader((kx.RES / "tensor_edges_h1.csv").open())}
+    n = 0
+    for k in ex.kernels.values():
+        got = te.get(k["selected"]["run_dir"].strip())
+        if not got:
+            continue
+        n += 1
+        for t in k["hbm_place"]:
+            key = t["name"] if t["name"] in got else t["name"] + "_E"
+            assert got.get(key, t["edge"]) == t["edge"], (k["name"], t)
+    assert n > 10
+
+
+def test_region_hbm_stage_summary_sums_the_picks():
+    # per region and stage: calls x measured bytes per edge / (composed time x edge peak); W1 = all stages
+    ex = kx.Explorer()
+    for R in (ex.region, ex.region_h1b):
+        for reg in R["regions"] + [R["ref"]]:
+            hs = reg["hbm_stages"]
+            for e in kx.HBM_EDGES:
+                assert sum(hs[st]["bytes"][e] for st in R["stages"]) == hs["W1"]["bytes"][e]
+                for st, v in hs.items():
+                    t = reg["stages"][st]["ns"] * 1e-9
+                    assert abs(v["bwu"][e] - v["bytes"][e] / (t * ex.hbm_arch()["edges"][e]["peak"])) < 1e-12
+            assert not hs["W1"]["missing"], (R["hw"], reg["name"])
