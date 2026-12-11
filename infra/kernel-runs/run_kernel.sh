@@ -68,9 +68,11 @@ cd "$SH"
 # Measurement run: gvsoc directly, no trace flags (`make run` adds --trace=/chip/cluster_0/redmule, and any trace
 # flag switches gapy to the debug build, which is slower); stdin from /dev/null.
 # --trace-only skips it: the traced run reports the same time and check (same binary).
+# The run reuses a cached gvsoc_config.json when nothing gapy reads has changed (infra/softhier/gvsoc_run_cached.sh;
+# saves ~10 s of gapy per run; SHVLA_CFG_CACHE=0 always runs gapy).
 if [ $TRACE_ONLY = 0 ]; then
-timeout "$SHVLA_SIM_TIMEOUT" ./install/bin/gvsoc --target=pulp.chips.flex_cluster.flex_cluster \
-  --binary sw_build/softhier.elf run --preload "$PLD" < /dev/null > "$OUT/run.log" 2>&1 \
+timeout "$SHVLA_SIM_TIMEOUT" bash "$HERE/../softhier/gvsoc_run_cached.sh" sw_build/softhier.elf "$PLD" \
+  < /dev/null > "$OUT/run.log" 2>&1 \
   || { echo "run failed or timed out, see $OUT/run.log" >&2; exit 1; }
 fi
 if [ $TRACE = 1 ]; then

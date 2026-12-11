@@ -11,3 +11,6 @@
 0011-shvla-RedMulE-model-zero-initialise-X-W-Y-Z-buffers-.patch
 0012-shvla-FlooNoC-reductions-start-from-the-identity-fp1.patch
 0013-shvla-power-trace-VCD-resync-event-only-when-a-power.patch
+0014-shvla-RedMulE-model-fp16_to_float-via-a-64-Ki-entry-.patch
+0015-shvla-RedMulE-model-matmul_fp16-row-wise-with-AVX2-F.patch
+0016-shvla-Snitch-ISS-cached-label-classes-fp_ss-trace-on.patch

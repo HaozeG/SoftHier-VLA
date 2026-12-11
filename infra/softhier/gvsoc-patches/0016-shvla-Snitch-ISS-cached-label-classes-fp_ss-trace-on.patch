@@ -1,0 +1,267 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Haoze <90812991+HaozeG@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 13:32:03 +0100
+Subject: [PATCH] [shvla] Snitch ISS: cached label classes, fp_ss trace only
+ when active (host speed)
+
+Callgrind on a lab server (2026-12-03): strstr() on the instruction label ran four
+times per integer instruction in int_offload_exec (8 % of instructions in a
+GELU run) and up to 22 times per FP instruction in Iss::get_latency; the FP
+subsystem formatted the full instruction trace (iss_trace_save_args,
+iss_trace_dump -> sprintf) for every instruction and dropped it when the
+trace is off (up to 7 % in a split-K SummaGEMM run).
+- iss_decoder_insn_t gets label_class; iss_insn_label_class() evaluates the
+  same substring tests once per decoder entry and caches them as bits.
+- snitch_fp_ss.cpp: trace argument saving and dumping only when
+  trace.insn_trace is active, as the integer core does. The saved values are
+  read with *_untimed getters and used only by the trace.
+Behaviour-neutral: same predicates, same trace output when the trace is on.
+(Follows the description of gvsoc_iss_host_speed.patch in softhier-mlir
+SIMULATOR_NOTES; the by-value iss_insn_t copies are not changed here.)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ soft_hier/gvsoc_core.patch | 200 ++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 195 insertions(+), 5 deletions(-)
+
+diff --git a/soft_hier/gvsoc_core.patch b/soft_hier/gvsoc_core.patch
+index d098c8c..1577542 100644
+--- a/soft_hier/gvsoc_core.patch
++++ b/soft_hier/gvsoc_core.patch
+@@ -3408,10 +3408,34 @@ index fb7456f0..4baf57d3 100644
+      if(_this->pending_flush)
+      {
+ diff --git a/models/cpu/iss/src/snitch/decode.cpp b/models/cpu/iss/src/snitch/decode.cpp
+-index 6bf10c9b..a6efa5a0 100644
++index 6bf10c9b..b4d4111f 100644
+ --- a/models/cpu/iss/src/snitch/decode.cpp
+ +++ b/models/cpu/iss/src/snitch/decode.cpp
+-@@ -530,7 +530,7 @@ int Decode::decode_opcode(iss_insn_t *insn, iss_reg_t pc, iss_opcode_t opcode)
++@@ -106,10 +106,7 @@ static inline iss_reg_t fp_offload_exec(Iss *iss, iss_insn_t *insn, iss_reg_t pc
++ 
++         // Record the memory addess for offloaded load/store instrution, 
++         // stall the following instruction which gets access to same memory block.
++-        bool lsu_label = strstr(insn->decoder_item->u.insn.label, "flw")
++-                    || strstr(insn->decoder_item->u.insn.label, "fsw")
++-                    || strstr(insn->decoder_item->u.insn.label, "fld")
++-                    || strstr(insn->decoder_item->u.insn.label, "fsd");
+++        bool lsu_label = iss_insn_label_class(&insn->decoder_item->u.insn) & ISS_LABEL_FP_LSU;
++         if (lsu_label)
++         {
++             iss->mem_map = REG_GET(0) + SIM_GET(0);
++@@ -174,10 +171,7 @@ static inline iss_reg_t int_offload_exec(Iss *iss, iss_insn_t *insn, iss_reg_t p
++         iss_addr_t mem_map;
++         if(!insn->desc->tags[ISA_TAG_FP_OP_ID])
++         {
++-            bool lsu_label = strstr(insn->decoder_item->u.insn.label, "lw")
++-                    || strstr(insn->decoder_item->u.insn.label, "sw")
++-                    || strstr(insn->decoder_item->u.insn.label, "ld")
++-                    || strstr(insn->decoder_item->u.insn.label, "sd");
+++            bool lsu_label = iss_insn_label_class(&insn->decoder_item->u.insn) & ISS_LABEL_INT_LSU;
++             if (lsu_label)
++             {
++                 // Get memory address in the load/store instruction
++@@ -530,7 +524,7 @@ int Decode::decode_opcode(iss_insn_t *insn, iss_reg_t pc, iss_opcode_t opcode)
+  
+  static iss_reg_t iss_exec_insn_illegal(Iss *iss, iss_insn_t *insn, iss_reg_t pc)
+  {
+@@ -3445,7 +3469,7 @@ index aaea7e92..7491d6e6 100644
+      traces.new_trace("wrapper", &this->trace, vp::DEBUG);
+  }
+ diff --git a/models/cpu/iss/src/snitch/snitch.cpp b/models/cpu/iss/src/snitch/snitch.cpp
+-index c7b46b87..d4cb9adb 100644
++index c7b46b87..b8657fe8 100644
+ --- a/models/cpu/iss/src/snitch/snitch.cpp
+ +++ b/models/cpu/iss/src/snitch/snitch.cpp
+ @@ -50,6 +50,9 @@ Iss::Iss(IssWrapper &top)
+@@ -3458,11 +3482,36 @@ index c7b46b87..d4cb9adb 100644
+  
+      // -----------USE MASTER AND SLAVE PORT TO HANDLE OFFLOAD REQUEST------------------
+      this->event = this->top.event_new((vp::Block *)this, handle_event);
++@@ -223,10 +226,7 @@ void Iss::handle_result(vp::Block *__this, OffloadRsp *result)
++         #endif   
++     }
++     // Reset memory address when the instruction finishes execution.
++-    bool lsu_label = strstr(result->insn.decoder_item->u.insn.label, "flw")
++-                    || strstr(result->insn.decoder_item->u.insn.label, "fsw")
++-                    || strstr(result->insn.decoder_item->u.insn.label, "fld")
++-                    || strstr(result->insn.decoder_item->u.insn.label, "fsd");
+++    bool lsu_label = iss_insn_label_class(&result->insn.decoder_item->u.insn) & ISS_LABEL_FP_LSU;
++     if (lsu_label & result->pc==_this->mem_pc)
++     {
++         _this->mem_map = 0x0;
+ diff --git a/models/cpu/iss/src/snitch/snitch_fp_ss.cpp b/models/cpu/iss/src/snitch/snitch_fp_ss.cpp
+-index ab1fe855..86eb4ab2 100644
++index ab1fe855..b7b053e2 100644
+ --- a/models/cpu/iss/src/snitch/snitch_fp_ss.cpp
+ +++ b/models/cpu/iss/src/snitch/snitch_fp_ss.cpp
+-@@ -246,6 +246,16 @@ void Iss::handle_event(vp::Block *__this, vp::ClockEvent *event)
++@@ -171,8 +171,10 @@ void Iss::handle_notif(vp::Block *__this, OffloadReq *req)
++     // Update csr frm in subsystem
++     _this->csr.fcsr.frm = frm;
++ 
++-    // Get input information for trace
++-    if (!_this->ssr.ssr_enable)
+++    // Get input information for trace. Host speed: only when the instruction trace is active, as in
+++    // the integer core (the saved values are read only by the trace).
+++    bool insn_trace_active = _this->trace.insn_trace.get_active();
+++    if (insn_trace_active && !_this->ssr.ssr_enable)
++     {
++         iss_trace_save_args(_this, &insn, _this->trace.saved_args, false);
++     }
++@@ -246,6 +248,16 @@ void Iss::handle_event(vp::Block *__this, vp::ClockEvent *event)
+  {
+      Iss *_this = (Iss *)__this;
+  
+@@ -3479,6 +3528,79 @@ index ab1fe855..86eb4ab2 100644
+      _this->acc_req_ready = true;
+      
+      iss_reg_t pc = _this->acc_req.pc;
++@@ -267,12 +279,18 @@ void Iss::handle_event(vp::Block *__this, vp::ClockEvent *event)
++     error = false;
++     rd = insn.out_regs[0];
++ 
+++    // Host speed: trace work only when the instruction trace is active (values read only by it).
+++    bool insn_trace_active = _this->trace.insn_trace.get_active();
+++
++     // Output the instruction trace for output information.
++     // When SSR is enabled, trace of input data need special handler, because we know the operands after dm_read or dm_write.
++     // Also process the dm_write_full and write computation result again after stall to data lane.
++     if (_this->ssr.ssr_enable)
++     {
++-        iss_trace_save_args(_this, &insn, _this->trace.saved_args, false);
+++        if (insn_trace_active)
+++        {
+++            iss_trace_save_args(_this, &insn, _this->trace.saved_args, false);
+++        }
++ 
++         // Reset for SSR clock events and settings
++         _this->ssr.dm_write_again();
++@@ -280,7 +298,10 @@ void Iss::handle_event(vp::Block *__this, vp::ClockEvent *event)
++         _this->ssr.dm1.dm_not_preload = false;
++         _this->ssr.dm2.dm_not_preload = false;
++     }
++-    iss_trace_dump(_this, &insn, pc);
+++    if (insn_trace_active)
+++    {
+++        iss_trace_dump(_this, &insn, pc);
+++    }
++     _this->trace_iss.msg(vp::Trace::LEVEL_TRACE, "Finish offload IO request (opcode: 0x%llx, pc: 0x%llx, isRead: %d)\n", opcode, pc, isRead);
++      
++     // Assign arguments to result.
++@@ -337,33 +358,13 @@ int Iss::get_latency(iss_insn_t insn, iss_reg_t pc, int timestamp)
++     }
++ 
++     // Determine operation groups dependent on the label of instruction
++-    bool fma_label = strstr(insn.decoder_item->u.insn.label, "add")
++-                    || strstr(insn.decoder_item->u.insn.label, "sub")
++-                    || strstr(insn.decoder_item->u.insn.label, "mul")
++-                    || strstr(insn.decoder_item->u.insn.label, "mac");
++-
++-    bool divsqrt_label = strstr(insn.decoder_item->u.insn.label, "div")
++-                        || strstr(insn.decoder_item->u.insn.label, "sqrt");
++-
++-    bool noncomp_label = strstr(insn.decoder_item->u.insn.label, "sgnj")
++-                        || strstr(insn.decoder_item->u.insn.label, "min")
++-                        || strstr(insn.decoder_item->u.insn.label, "max");
++-
++-    bool conv_label = strstr(insn.decoder_item->u.insn.label, "fmv")
++-                    || strstr(insn.decoder_item->u.insn.label, "fcvt")
++-                    || strstr(insn.decoder_item->u.insn.label, "fcpka")
++-                    || strstr(insn.decoder_item->u.insn.label, "feq")
++-                    || strstr(insn.decoder_item->u.insn.label, "fle")
++-                    || strstr(insn.decoder_item->u.insn.label, "flt")
++-                    || strstr(insn.decoder_item->u.insn.label, "class");
++-
++-    bool dotp_label = strstr(insn.decoder_item->u.insn.label, "dotp")
++-                    || strstr(insn.decoder_item->u.insn.label, "sum");
++-
++-    bool lsu_label = strstr(insn.decoder_item->u.insn.label, "flw")
++-                    || strstr(insn.decoder_item->u.insn.label, "fsw")
++-                    || strstr(insn.decoder_item->u.insn.label, "fld")
++-                    || strstr(insn.decoder_item->u.insn.label, "fsd");
+++    int label_class = iss_insn_label_class(&insn.decoder_item->u.insn);
+++    bool fma_label = label_class & ISS_LABEL_FMA;
+++    bool divsqrt_label = label_class & ISS_LABEL_DIVSQRT;
+++    bool noncomp_label = label_class & ISS_LABEL_NONCOMP;
+++    bool conv_label = label_class & ISS_LABEL_CONV;
+++    bool dotp_label = label_class & ISS_LABEL_DOTP;
+++    bool lsu_label = label_class & ISS_LABEL_FP_LSU;
++ 
++     int latency = insn.latency;
++     int latency_pipe = 0;
+ diff --git a/models/cpu/iss/src/spatz.cpp b/models/cpu/iss/src/spatz.cpp
+ index e4cb6c51..4db4b1a3 100644
+ --- a/models/cpu/iss/src/spatz.cpp
+@@ -3610,3 +3732,71 @@ index e4cb6c51..4db4b1a3 100644
+ +//       regfile(top, *this), mmu(*this), pmp(*this), exception(*this), spatz(*this), memcheck(top, *this), top(top)
+ +// {
+ +// }
++diff --git a/models/cpu/iss/include/types.hpp b/models/cpu/iss/include/types.hpp
++index fe5cd7d1..d68e0a1d 100644
++--- a/models/cpu/iss/include/types.hpp
+++++ b/models/cpu/iss/include/types.hpp
++@@ -28,6 +28,7 @@
++ class Iss;
++ 
++ #include <stdint.h>
+++#include <string.h>
++ #define __STDC_FORMAT_MACROS // This is needed for some old gcc versions
++ #include <inttypes.h>
++ #include <vector>
++@@ -330,6 +331,7 @@ typedef struct iss_decoder_insn_s
++     int power_group;
++     int is_macro_op;
++     bool tags[ISA_NB_TAGS];
+++    int label_class;        // label predicates, computed once by iss_insn_label_class (0: not yet)
++ } iss_decoder_insn_t;
++ 
++ typedef struct iss_decoder_item_s
++@@ -356,6 +358,47 @@ typedef struct iss_decoder_item_s
++ 
++ } iss_decoder_item_t;
++ 
+++// Host speed: the Snitch models classified instructions with strstr() on the label at every
+++// execution (int_offload_exec: four strstr per integer instruction). The label of a decoder entry
+++// never changes, so the same substring tests are evaluated once and cached in label_class.
+++enum
+++{
+++    ISS_LABEL_COMPUTED = 1 << 0,
+++    ISS_LABEL_INT_LSU  = 1 << 1, // "lw" "sw" "ld" "sd"
+++    ISS_LABEL_FP_LSU   = 1 << 2, // "flw" "fsw" "fld" "fsd"
+++    ISS_LABEL_FMA      = 1 << 3, // "add" "sub" "mul" "mac"
+++    ISS_LABEL_DIVSQRT  = 1 << 4, // "div" "sqrt"
+++    ISS_LABEL_NONCOMP  = 1 << 5, // "sgnj" "min" "max"
+++    ISS_LABEL_CONV     = 1 << 6, // "fmv" "fcvt" "fcpka" "feq" "fle" "flt" "class"
+++    ISS_LABEL_DOTP     = 1 << 7, // "dotp" "sum"
+++};
+++
+++static inline int iss_insn_label_class(iss_decoder_insn_t *d)
+++{
+++    int c = d->label_class;
+++    if (c)
+++        return c;
+++    const char *l = d->label;
+++    c = ISS_LABEL_COMPUTED;
+++    if (strstr(l, "lw") || strstr(l, "sw") || strstr(l, "ld") || strstr(l, "sd"))
+++        c |= ISS_LABEL_INT_LSU;
+++    if (strstr(l, "flw") || strstr(l, "fsw") || strstr(l, "fld") || strstr(l, "fsd"))
+++        c |= ISS_LABEL_FP_LSU;
+++    if (strstr(l, "add") || strstr(l, "sub") || strstr(l, "mul") || strstr(l, "mac"))
+++        c |= ISS_LABEL_FMA;
+++    if (strstr(l, "div") || strstr(l, "sqrt"))
+++        c |= ISS_LABEL_DIVSQRT;
+++    if (strstr(l, "sgnj") || strstr(l, "min") || strstr(l, "max"))
+++        c |= ISS_LABEL_NONCOMP;
+++    if (strstr(l, "fmv") || strstr(l, "fcvt") || strstr(l, "fcpka") || strstr(l, "feq")
+++        || strstr(l, "fle") || strstr(l, "flt") || strstr(l, "class"))
+++        c |= ISS_LABEL_CONV;
+++    if (strstr(l, "dotp") || strstr(l, "sum"))
+++        c |= ISS_LABEL_DOTP;
+++    d->label_class = c;
+++    return c;
+++}
+++
++ typedef struct iss_insn_s
++ {
++     iss_reg_t (*fast_handler)(Iss *, iss_insn_t *, iss_reg_t);
